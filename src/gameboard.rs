@@ -239,7 +239,7 @@ impl Game {
 
     /// Save the Panda's brains to file.
     fn save_to_file(&self) {
-        let date = chrono::Local::now().format("%FT%Hh%Mm%Ss");
+        let date = jiff::ZonedDateTime::now().strftime("%FT%Hh%Mm%Ss");
         let file_name = format!(
             "{}/{}_Population-gen{:03}.bc",
             SAVE_DIR, date, self.generation
