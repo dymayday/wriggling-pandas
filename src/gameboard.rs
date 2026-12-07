@@ -8,15 +8,18 @@ use crate::gameboard_controller::InputState;
 use bevy::camera::ScalingMode;
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::input::ButtonState;
-use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use rayon::prelude::*;
+use std::time::{Duration, Instant};
 
 use fluffy_penguin::genetic_algorithm::Population;
 
 // The rate (in Hz) at which our world simulation ticks.
 pub const DESIRED_FPS: f64 = 90.0;
+// Wall-clock time per frame spent simulating extra ticks while fast-forwarding.
+const FAST_FORWARD_BUDGET: Duration = Duration::from_millis(10);
 const SAVE_DIR: &str = "tmp/save/";
 // Game speed value.
 const GAME_SPEED: f32 = DESIRED_FPS as f32 * 2.0;
@@ -40,7 +43,32 @@ const COLOR_ARRAY: [Color; 8] = [WHITE, AQUA, RED, GREEN, BLUE, ORANGE, PURPLE, 
 // Usually set between 0.05 and 0.1 (5 and 10 %).
 const MUTATION_PROBABILITY: f32 = 0.05;
 // Number of HUD lines before the per-panda scores.
-const HUD_HEADER_LINES: usize = 4;
+const HUD_HEADER_LINES: usize = 5;
+// Key bindings, printed to the terminal at start and shown on screen.
+pub const CONTROLS: &[&str] = &[
+    "PageUp/PageDown: change the simulation's speed",
+    "N: reset the speed",
+    "E: finish the current round (fully simulated)",
+    "G + digits + Enter: fast-forward to a generation",
+    "Esc: cancel fast-forward or typing, else quit",
+    "W: parametric mutation (connection weights)",
+    "S: save population, L: load last save",
+    "R: render each ANN to dot/svg in tmp/",
+    "P: screenshot to tmp/screenshot.png",
+];
+// Physical digit keys (top row, numpad), so typing a generation works on any layout.
+const DIGIT_KEYS: [(KeyCode, KeyCode); 10] = [
+    (KeyCode::Digit0, KeyCode::Numpad0),
+    (KeyCode::Digit1, KeyCode::Numpad1),
+    (KeyCode::Digit2, KeyCode::Numpad2),
+    (KeyCode::Digit3, KeyCode::Numpad3),
+    (KeyCode::Digit4, KeyCode::Numpad4),
+    (KeyCode::Digit5, KeyCode::Numpad5),
+    (KeyCode::Digit6, KeyCode::Numpad6),
+    (KeyCode::Digit7, KeyCode::Numpad7),
+    (KeyCode::Digit8, KeyCode::Numpad8),
+    (KeyCode::Digit9, KeyCode::Numpad9),
+];
 
 /// This is our main state data handler.
 #[derive(Resource)]
@@ -52,6 +80,10 @@ pub struct Game {
     generation: usize,
     countdown: usize,
     wrap_world: bool,
+    // Generation to simulate up to as fast as possible.
+    fast_forward: Option<usize>,
+    // Digits typed after pressing G.
+    gen_input: Option<String>,
 }
 
 /// Marks one line of the HUD text.
@@ -79,6 +111,8 @@ impl Game {
             generation: 0,
             countdown: COUNTDOWN,
             wrap_world,
+            fast_forward: None,
+            gen_input: None,
         }
     }
 
@@ -149,6 +183,21 @@ impl Game {
         }
     }
 
+    /// Simulate ticks for up to `budget` toward the fast-forward target, if any.
+    fn run_fast_forward(&mut self, budget: Duration) {
+        let Some(target) = self.fast_forward else {
+            return;
+        };
+        let start = Instant::now();
+        while self.generation < target && start.elapsed() < budget {
+            self.step();
+        }
+        if self.generation >= target {
+            self.fast_forward = None;
+            info!("Fast-forward reached generation {}.", self.generation);
+        }
+    }
+
     /// Update the population from the A.I. engine.
     fn evolve(&mut self) {
         // Let's keep track of how far we can get.
@@ -214,6 +263,7 @@ impl Game {
                 self.generation = population.generation_counter;
                 self.population = population;
                 self.reset_board();
+                self.fast_forward = None;
                 info!("Loading Game from '{}'.", file_name.display());
             }
             Err(e) => error!(
@@ -281,10 +331,26 @@ pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>, state: Res<
                 ));
             }
         });
+
+    commands.spawn((
+        Text::new(CONTROLS.join("\n")),
+        font,
+        TextColor(WHITE),
+        Node {
+            position_type: PositionType::Absolute,
+            bottom: px(5),
+            right: px(10),
+            ..default()
+        },
+    ));
 }
 
 pub fn tick(mut state: ResMut<Game>) {
     state.step();
+}
+
+pub fn fast_forward(mut state: ResMut<Game>) {
+    state.run_fast_forward(FAST_FORWARD_BUDGET);
 }
 
 /// This is where our world is drawn from the abysses.
@@ -312,7 +378,17 @@ pub fn hud(
             0 => format!("{fps:.1} fps\n"),
             1 => format!("Countdown : {:>6}\n", state.countdown),
             2 => format!("Generation : {:>4}\n", state.generation),
-            3 => "Scores :\n".to_string(),
+            3 => match (&state.gen_input, state.fast_forward) {
+                (Some(buf), _) => format!("Go to generation: {buf}_\n"),
+                (None, Some(target)) => format!(
+                    "Fast-forward → gen {target} (now gen {}, {} ticks to next gen)\n",
+                    state.generation,
+                    // `step()` still runs one tick at countdown 0 before evolving.
+                    state.countdown + 1
+                ),
+                (None, None) => "\n".to_string(),
+            },
+            4 => "Scores :\n".to_string(),
             i => {
                 let panda = &state.panda_vector[i - HUD_HEADER_LINES];
                 format!("{:3} : {:4}\n", panda.tag + 1, panda.score)
@@ -321,7 +397,24 @@ pub fn hud(
     }
 }
 
-/// Handle key presses (including OS key repeats), by the key's label so any keyboard layout works.
+/// The digit typed by this key press: from the key's label when it is a digit, else from the
+/// physical key, so unshifted AZERTY digits and NumLock-off numpad keys still work.
+fn typed_digit(event: &KeyboardInput) -> Option<char> {
+    if let Key::Character(c) = &event.logical_key
+        && let [d] = c.as_bytes()
+        && d.is_ascii_digit()
+    {
+        return Some(char::from(*d));
+    }
+    DIGIT_KEYS
+        .iter()
+        .position(|&(top, pad)| event.key_code == top || event.key_code == pad)
+        .map(|i| char::from(b'0' + i as u8))
+}
+
+/// Handle key presses by the key's label, so any keyboard layout works. OS key repeats are
+/// honored (e.g. holding PageUp), except for Esc and E so holding them never chains actions.
+/// While a generation is being typed (after G), keys only edit that input.
 /// Runs before the fixed-step simulation, like the original ggez event loop.
 pub fn keys(
     mut state: ResMut<Game>,
@@ -329,6 +422,7 @@ pub fn keys(
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
 ) {
+    let state = &mut *state;
     for event in events.read() {
         if event.state != ButtonState::Pressed {
             continue;
@@ -338,8 +432,43 @@ pub fn keys(
             Key::PageUp => "pageup".into(),
             Key::PageDown => "pagedown".into(),
             Key::Escape => "escape".into(),
-            _ => continue,
+            Key::Enter => "enter".into(),
+            Key::Backspace => "backspace".into(),
+            _ => String::new(),
         };
+        if event.repeat && (key == "escape" || key == "e") {
+            continue;
+        }
+
+        if let Some(buf) = &mut state.gen_input {
+            if let Some(digit) = typed_digit(event) {
+                buf.push(digit);
+                continue;
+            }
+            match key.as_str() {
+                "backspace" => {
+                    buf.pop();
+                }
+                "escape" => state.gen_input = None,
+                "enter" => {
+                    let parsed = buf.parse::<usize>();
+                    state.gen_input = None;
+                    match parsed {
+                        Ok(n) if n > state.generation => {
+                            state.fast_forward = Some(n);
+                            info!("Fast-forwarding to generation {n}...");
+                        }
+                        _ => warn!(
+                            "Ignored: type a generation above the current one ({}).",
+                            state.generation
+                        ),
+                    }
+                }
+                _ => (),
+            }
+            continue;
+        }
+
         match key.as_str() {
             "l" => state.reload_population_from_last_saved_game(),
             "p" => {
@@ -351,16 +480,12 @@ pub fn keys(
                     .observe(save_to_disk("tmp/screenshot.png"));
             }
             "e" => {
-                info!("Evolving...");
-                state.evolve();
-                if state.generation.is_multiple_of(5) {
-                    info!("Structural Exploration.");
-                    state.population.exploration();
-                } else {
-                    info!("Parametric Exploitation.");
-                    state.population.exploitation();
+                if state.fast_forward.is_none() {
+                    state.fast_forward = Some(state.generation + 1);
+                    info!("Finishing round...");
                 }
             }
+            "g" => state.gen_input = Some(String::new()),
             "r" => {
                 info!("Rendering Specimens...");
                 state.population.render("tmp/", false, false);
@@ -385,9 +510,28 @@ pub fn keys(
                 info!("Reset game speed to {}.", state.speed);
             }
             "escape" => {
-                exit.write(AppExit::Success);
+                if state.fast_forward.take().is_some() {
+                    info!("Fast-forward cancelled.");
+                } else {
+                    exit.write(AppExit::Success);
+                }
             }
             _ => (),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finishing_a_round_runs_it_to_the_next_generation() {
+        let mut game = Game::new(true);
+        game.fast_forward = Some(game.generation + 1);
+        game.run_fast_forward(Duration::MAX);
+        assert_eq!(game.generation, 1);
+        assert_eq!(game.fast_forward, None);
+        assert_eq!(game.countdown, COUNTDOWN);
     }
 }

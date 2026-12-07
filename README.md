@@ -36,4 +36,4 @@ cargo run --release
 
 - [ ] Add a visual indicator when a Panda get shot (a color blinking for example).
 - [ ] Add the ability to load previous games from save files.
-- [ ] Add the ability to fastforward the game / evolution process.
+- [x] Add the ability to fastforward the game / evolution process.
