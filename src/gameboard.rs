@@ -55,6 +55,7 @@ pub const CONTROLS: &[&str] = &[
     "S: save population, L: load last save",
     "R: render each ANN to dot/svg in tmp/",
     "P: screenshot to tmp/screenshot.png",
+    "?: show/hide this panel",
 ];
 // Physical digit keys (top row, numpad), so typing a generation works on any layout.
 const DIGIT_KEYS: [(KeyCode, KeyCode); 10] = [
@@ -85,6 +86,10 @@ pub struct Game {
     // Digits typed after pressing G.
     gen_input: Option<String>,
 }
+
+/// Marks the on-screen list of controls.
+#[derive(Component)]
+pub struct ControlsPanel;
 
 /// Marks one line of the HUD text.
 #[derive(Component)]
@@ -334,6 +339,7 @@ pub fn setup(mut commands: Commands, asset_server: Res<AssetServer>, state: Res<
 
     commands.spawn((
         Text::new(CONTROLS.join("\n")),
+        ControlsPanel,
         font,
         TextColor(WHITE),
         Node {
@@ -421,6 +427,7 @@ pub fn keys(
     mut events: MessageReader<KeyboardInput>,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
+    mut controls_panel: Query<&mut Visibility, With<ControlsPanel>>,
 ) {
     let state = &mut *state;
     for event in events.read() {
@@ -486,6 +493,9 @@ pub fn keys(
                 }
             }
             "g" => state.gen_input = Some(String::new()),
+            "?" => controls_panel
+                .iter_mut()
+                .for_each(|mut v| v.toggle_inherited_hidden()),
             "r" => {
                 info!("Rendering Specimens...");
                 state.population.render("tmp/", false, false);
