@@ -17,21 +17,12 @@ The actual videogame is intended to be played by the A.I. engine ([fluffy-pengui
 
 - Rust compiler: See https://www.rust-lang.org or https://doc.rust-lang.org/book/second-edition/ch01-01-installation.html
 - [Graphviz](http://www.graphviz.org/): used to export to SVG the rendered artificial neural networks.
-- [SDL2](https://github.com/Rust-SDL2/rust-sdl2#linux): used by the graphical engine.
-- Alsa: for audio support you need to install a library called `libasound2-dev`.
+- [Bevy](https://bevyengine.org/) is the game engine. On Linux it needs a few system packages, see [Bevy's Linux dependencies](https://github.com/bevyengine/bevy/blob/main/docs/linux_dependencies.md).
 - C compiler: the gnu C compiler (`gcc` is usally available in your distro) will do just fine.
 
 ## Configuration
 
-The graphic configuration of the game is set up for my gear, so if you encounter some trouble, first you can check if its config match your screen resolution in the file [resources/conf.toml](resources/conf.toml) and change the width and height accordingly
-
-```toml
-[window_mode]
-width = 1920
-height = 1080
-borderless = false
-fullscreen_type = "Desktop"
-```
+The window is resizable; the gameboard scales to fit it.
 
 ## Usage
 
