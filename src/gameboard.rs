@@ -419,7 +419,7 @@ fn typed_digit(event: &KeyboardInput) -> Option<char> {
 }
 
 /// Handle key presses by the key's label, so any keyboard layout works. OS key repeats are
-/// honored (e.g. holding PageUp), except for Esc and E so holding them never chains actions.
+/// honored (e.g. holding PageUp), except for Esc, E and ? so holding them never chains actions.
 /// While a generation is being typed (after G), keys only edit that input.
 /// Runs before the fixed-step simulation, like the original ggez event loop.
 pub fn keys(
@@ -443,7 +443,7 @@ pub fn keys(
             Key::Backspace => "backspace".into(),
             _ => String::new(),
         };
-        if event.repeat && (key == "escape" || key == "e") {
+        if event.repeat && matches!(key.as_str(), "escape" | "e" | "?") {
             continue;
         }
 
