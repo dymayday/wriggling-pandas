@@ -2788,7 +2788,7 @@ dependencies = [
 [[package]]
 name = "fluffy-penguin"
 version = "0.2.2"
-source = "git+https://github.com/dymayday/fluffy-penguin.git?rev=a89cbba#a89cbbaa4a5f9eb5ddfa747df8d04c5f57efa7c1"
+source = "git+https://github.com/dymayday/fluffy-penguin.git?branch=master#f724a6cf246b510cd4a05ccaf970a1251cf019db"
 dependencies = [
  "bincode",
  "fnv",
