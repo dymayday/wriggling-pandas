@@ -9,11 +9,12 @@ use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use fluffy_penguin::genetic_algorithm::Population;
 
 use crate::game::{EVOLVE_INTERVAL, Game};
+use crate::rings;
+use crate::world::World;
 
 pub const TICKS_PER_SECOND: f64 = 90.0;
 /// Wall-clock time per frame spent simulating extra ticks while fast-forwarding.
 const FAST_FORWARD_BUDGET: Duration = Duration::from_millis(10);
-const SAVE_DIR: &str = "tmp/save";
 const FONT_SIZE: f32 = 12.0;
 /// Key bindings, printed to the terminal at start and shown on screen.
 const CONTROLS: &[&str] = &[
@@ -60,27 +61,33 @@ struct Speed(f64);
 #[derive(Component)]
 struct HudLine(usize);
 
-pub fn plugin(app: &mut App) {
+/// Where a mode's saves go: `tmp/save/<W::NAME>`.
+pub fn save_dir<W: World>() -> PathBuf {
+    Path::new("tmp/save").join(W::NAME)
+}
+
+pub fn plugin<W: World>(app: &mut App) {
     print_controls();
     let seed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos() as u64;
-    systems(app, Game::new(seed), PathBuf::from(SAVE_DIR));
+    systems(app, Game::<W>::new(seed), save_dir::<W>());
     app.add_systems(Startup, spawn_hud)
-        .add_systems(Update, hud.after(Simulation));
+        .add_systems(Update, hud::<W>.after(Simulation))
+        .add_plugins(rings::plugin::<W>);
 }
 
 /// Everything but the on-screen text: resources and the tick, key, fast-forward and
-/// autosave systems. `plugin` calls it with a clock-seeded game and `tmp/save`.
-fn systems(app: &mut App, game: Game, save_dir: PathBuf) {
+/// autosave systems. `plugin` calls it with a clock-seeded game and `save_dir::<W>()`.
+fn systems<W: World>(app: &mut App, game: Game<W>, save_dir: PathBuf) {
     app.insert_resource(Time::<Fixed>::from_hz(TICKS_PER_SECOND))
         .insert_resource(Speed(TICKS_PER_SECOND))
         .insert_resource(game)
         .insert_resource(SaveDir(save_dir))
-        .add_systems(FixedUpdate, tick)
-        .add_systems(PreUpdate, keys.after(bevy::input::InputSystems))
-        .add_systems(Update, fast_forward.in_set(Simulation));
+        .add_systems(FixedUpdate, tick::<W>)
+        .add_systems(PreUpdate, keys::<W>.after(bevy::input::InputSystems))
+        .add_systems(Update, fast_forward::<W>.in_set(Simulation));
 }
 
 fn print_controls() {
@@ -136,31 +143,32 @@ fn spawn_hud(mut commands: Commands, asset_server: Res<AssetServer>) {
     ));
 }
 
-/// The round's scores, best first. A specimen's number is its bee's slot, the number `R`
+/// The round's scores, best first. A specimen's number is its actor's slot, the number `R`
 /// gives its brain's file.
-fn scores_table(game: &Game) -> String {
+fn scores_table<W: World>(game: &Game<W>) -> String {
     let mut table = format!(
-        "Scores, generation {}, {} ticks left\nrank  specimen  score  loads",
-        game.generation, game.countdown
+        "Scores, generation {}, {} ticks left\nrank  specimen  score  {}",
+        game.generation,
+        game.countdown,
+        W::TALLY_COLUMN
     );
     for (rank, slot) in game.ranking().into_iter().enumerate() {
-        let bee = &game.garden.bees[slot];
         table += &format!(
             "\n{:4}  {slot:8}  {:5}  {:5}",
             rank + 1,
-            bee.score,
-            bee.deliveries
+            game.world.score(slot),
+            game.world.tally_of(slot)
         );
     }
     table
 }
 
 /// The four HUD lines, top to bottom.
-fn hud_lines(game: &Game) -> [String; 4] {
+fn hud_lines<W: World>(game: &Game<W>) -> [String; 4] {
     let top: Vec<String> = game
         .top(3)
         .into_iter()
-        .map(|slot| format!("{slot}: {}", game.garden.bees[slot].score))
+        .map(|slot| format!("{slot}: {}", game.world.score(slot)))
         .collect();
     let top = if top.is_empty() {
         "-".to_string()
@@ -168,7 +176,7 @@ fn hud_lines(game: &Game) -> [String; 4] {
         top.join("   ")
     };
     let best = match game.best_round {
-        Some((loads, generation)) => format!("{loads} (gen {generation})"),
+        Some((tally, generation)) => format!("{tally} (gen {generation})"),
         None => "-".to_string(),
     };
     let status = match (&game.gen_input, game.fast_forward) {
@@ -185,8 +193,9 @@ fn hud_lines(game: &Game) -> [String; 4] {
             game.generation, game.countdown
         ),
         format!(
-            "Delivered this round {}   Best round {best}",
-            game.delivered()
+            "{} this round {}   Best round {best}",
+            W::TALLY,
+            game.tally()
         ),
         format!("Top 3 (gold, silver, bronze)   {top}"),
         status,
@@ -194,7 +203,7 @@ fn hud_lines(game: &Game) -> [String; 4] {
 }
 
 /// Each line after the first starts on a new line; an empty one takes no room.
-fn hud(game: Res<Game>, mut spans: Query<(&HudLine, &mut TextSpan)>) {
+fn hud<W: World>(game: Res<Game<W>>, mut spans: Query<(&HudLine, &mut TextSpan)>) {
     let lines = hud_lines(&game);
     for (&HudLine(i), mut span) in &mut spans {
         span.0 = match &lines[i] {
@@ -204,13 +213,13 @@ fn hud(game: Res<Game>, mut spans: Query<(&HudLine, &mut TextSpan)>) {
     }
 }
 
-fn tick(mut game: ResMut<Game>, dir: Res<SaveDir>) {
+fn tick<W: World>(mut game: ResMut<Game<W>>, dir: Res<SaveDir>) {
     if game.fast_forward.is_none() && game.step() {
         save(&dir.0, &game);
     }
 }
 
-fn fast_forward(mut game: ResMut<Game>, dir: Res<SaveDir>) {
+fn fast_forward<W: World>(mut game: ResMut<Game<W>>, dir: Res<SaveDir>) {
     if game.run_fast_forward(FAST_FORWARD_BUDGET) {
         save(&dir.0, &game);
     }
@@ -234,7 +243,7 @@ fn save_name(date: &str, generation: usize) -> String {
 
 /// Writes the settled population to a temporary file, reads it back, and only then renames it
 /// to its `.bc` name, so a save that was not written whole never becomes the last save.
-fn save_to(dir: &Path, game: &Game) -> Result<PathBuf, String> {
+fn save_to<W: World>(dir: &Path, game: &Game<W>) -> Result<PathBuf, String> {
     let date = jiff::ZonedDateTime::now().strftime("%FT%Hh%Mm%Ss");
     let generation = game.settled.generation_counter * EVOLVE_INTERVAL;
     let path = dir.join(save_name(&date.to_string(), generation));
@@ -259,7 +268,7 @@ fn save_to(dir: &Path, game: &Game) -> Result<PathBuf, String> {
 }
 
 /// `save_to`, logged.
-fn save(dir: &Path, game: &Game) {
+fn save<W: World>(dir: &Path, game: &Game<W>) {
     match save_to(dir, game) {
         Ok(path) => info!("Saving Population to '{}'.", path.display()),
         Err(e) => warn!("{e}"),
@@ -272,7 +281,7 @@ fn last_save(dir: &Path) -> Option<PathBuf> {
 }
 
 /// Load the newest save in `dir` into the game. On any failure the game is unchanged.
-fn load_last(dir: &Path, game: &mut Game) -> Result<PathBuf, String> {
+fn load_last<W: World>(dir: &Path, game: &mut Game<W>) -> Result<PathBuf, String> {
     let path =
         last_save(dir).ok_or_else(|| format!("No saved game found in '{}'.", dir.display()))?;
     let population = Population::load_from_file(&path.to_string_lossy())
@@ -308,8 +317,8 @@ fn typed_digit(event: &KeyboardInput) -> Option<char> {
 /// Handle key presses by the key's label, so any keyboard layout works. OS key repeats are
 /// honored (e.g. holding the Up arrow), except for Esc, E, ?, R, P, S, L and T so holding them never
 /// chains actions or file writes. While a generation is being typed (after G), keys only edit that input.
-fn keys(
-    mut game: ResMut<Game>,
+fn keys<W: World>(
+    mut game: ResMut<Game<W>>,
     (mut speed, mut time): (ResMut<Speed>, ResMut<Time<Fixed>>),
     dir: Res<SaveDir>,
     mut events: MessageReader<KeyboardInput>,
@@ -427,8 +436,7 @@ fn keys(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bees::garden::{CONTROL_COUNT, ROUND_TICKS, SENSE_COUNT};
-    use crate::game::BEE_COUNT;
+    use crate::bees::garden::{CONTROL_COUNT, Garden, ROUND_TICKS, SENSE_COUNT};
     use bevy::input::ButtonState;
     use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
     use fluffy_penguin::genetic_algorithm::Population;
@@ -448,12 +456,12 @@ mod tests {
         app.add_plugins(MinimalPlugins);
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(frame));
         app.add_message::<KeyboardInput>();
-        systems(&mut app, Game::new(1), dir.to_path_buf());
+        systems(&mut app, Game::<Garden>::new(1), dir.to_path_buf());
         app
     }
 
     fn set_before_evolve(app: &mut App, target: Option<usize>) {
-        let mut game = app.world_mut().resource_mut::<Game>();
+        let mut game = app.world_mut().resource_mut::<Game<Garden>>();
         game.generation = EVOLVE_INTERVAL - 1;
         game.countdown = 1;
         game.fast_forward = target;
@@ -484,13 +492,13 @@ mod tests {
         Key::Character(c.into())
     }
 
-    fn game(app: &App) -> &Game {
-        app.world().resource::<Game>()
+    fn game(app: &App) -> &Game<Garden> {
+        app.world().resource::<Game<Garden>>()
     }
 
     #[test]
     fn hud_lines_follow_the_game() {
-        let mut game = Game::new(1);
+        let mut game = Game::<Garden>::new(1);
         assert_eq!(
             hud_lines(&game),
             [
@@ -500,19 +508,19 @@ mod tests {
                 String::new(),
             ]
         );
-        game.garden.bees[7].score = 60;
-        game.garden.bees[3].score = 110;
-        game.garden.bees[3].deliveries = 2;
+        game.world.bees[7].score = 60;
+        game.world.bees[3].score = 110;
+        game.world.bees[3].deliveries = 2;
         assert_eq!(
             hud_lines(&game)[2],
             "Top 3 (gold, silver, bronze)   3: 110   7: 60"
         );
         let table = scores_table(&game);
         let rows: Vec<&str> = table.lines().collect();
-        assert_eq!(rows.len(), 2 + BEE_COUNT);
+        assert_eq!(rows.len(), 2 + Garden::ACTORS);
         assert_eq!(rows[2], "   1         3    110      2");
         assert_eq!(rows[3], "   2         7     60      0");
-        game.garden.bees[0].deliveries = 2;
+        game.world.bees[0].deliveries = 2;
         game.best_round = Some((23, 38));
         game.fast_forward = Some(50);
         assert_eq!(
@@ -547,7 +555,7 @@ mod tests {
     fn a_save_loads_back_and_the_newest_wins() {
         let dir = temp_dir("roundtrip");
         assert!(last_save(&dir).is_none());
-        let mut game = Game::new(1);
+        let mut game = Game::<Garden>::new(1);
         assert!(load_last(&dir, &mut game).is_err());
         // Within one second, saves order by generation, across a change in the number of digits.
         assert!(save_name("2026-12-07T10h00m00s", 999) < save_name("2026-12-07T10h00m00s", 1_000));
@@ -563,7 +571,7 @@ mod tests {
         assert_eq!(files.len(), 2);
         assert!(files.iter().all(|f| f.extension() == Some("bc".as_ref())));
 
-        let mut other = Game::new(2);
+        let mut other = Game::<Garden>::new(2);
         assert_eq!(load_last(&dir, &mut other), Ok(second));
         assert_eq!(other.generation, 20 * EVOLVE_INTERVAL);
     }
@@ -574,7 +582,7 @@ mod tests {
         // The save directory is a regular file, so neither it nor a file in it can be created.
         let blocked = dir.join("not-a-dir");
         std::fs::write(&blocked, b"plain").unwrap();
-        assert!(save_to(&blocked, &Game::new(1)).is_err());
+        assert!(save_to(&blocked, &Game::<Garden>::new(1)).is_err());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         assert_eq!(std::fs::read(&blocked).unwrap(), b"plain");
     }
@@ -582,10 +590,10 @@ mod tests {
     #[test]
     fn a_save_made_mid_round_holds_settled_brains() {
         let dir = temp_dir("mid-round");
-        let mut game = Game::new(1);
+        let mut game = Game::<Garden>::new(1);
         game.generation = EVOLVE_INTERVAL - 1;
         game.countdown = 1;
-        game.garden.bees[0].score = 5;
+        game.world.bees[0].score = 5;
         assert!(game.step()); // an evolve round: the settled copy holds scored brains
         game.play_tick(); // the live population now holds trials
         assert!(game.population.species[0].fitness.is_nan());
@@ -604,12 +612,12 @@ mod tests {
     fn loading_garbage_leaves_the_game_alone() {
         let dir = temp_dir("garbage");
         std::fs::write(dir.join("9999_Population-gen000000.bc"), b"not a save").unwrap();
-        let mut game = Game::new(1);
+        let mut game = Game::<Garden>::new(1);
         game.generation = 5;
         assert!(load_last(&dir, &mut game).is_err());
         assert_eq!(
             (game.generation, game.population.species.len()),
-            (5, BEE_COUNT)
+            (5, Garden::ACTORS)
         );
 
         // A readable save of an unsafe size is refused the same way.
@@ -621,8 +629,34 @@ mod tests {
         assert!(load_last(&dir, &mut game).is_err());
         assert_eq!(
             (game.generation, game.population.species.len()),
-            (5, BEE_COUNT)
+            (5, Garden::ACTORS)
         );
+    }
+
+    #[test]
+    fn saves_go_to_the_modes_folder() {
+        assert_eq!(save_dir::<Garden>(), PathBuf::from("tmp/save/bees"));
+        // And that is the folder the plugin installs.
+        let mut app = App::new();
+        plugin::<Garden>(&mut app);
+        assert_eq!(app.world().resource::<SaveDir>().0, save_dir::<Garden>());
+    }
+
+    // Pins what already holds: a save is looked for in the mode's folder only.
+
+    #[test]
+    fn a_save_one_folder_up_is_not_seen() {
+        let parent = temp_dir("one-folder-up");
+        let dir = parent.join("bees");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            parent.join("2018-01-01T00h00m00s_Population-gen050.bc"),
+            b"old",
+        )
+        .unwrap();
+        let mut game = Game::<Garden>::new(1);
+        let err = load_last(&dir, &mut game).unwrap_err();
+        assert!(err.starts_with("No saved game found"), "{err}");
     }
 
     #[test]
@@ -671,7 +705,7 @@ mod tests {
         assert_eq!(last_save(&dir).is_some(), EVOLVE_INTERVAL == 1);
         press(&mut app, letter("s"));
         assert!(last_save(&dir).is_some());
-        app.world_mut().resource_mut::<Game>().generation = 77;
+        app.world_mut().resource_mut::<Game<Garden>>().generation = 77;
         app.world_mut().write_message(KeyboardInput {
             key_code: KeyCode::F24,
             logical_key: letter("l"),
@@ -724,7 +758,7 @@ mod tests {
         let mut app = test_app(&dir, Duration::from_secs_f64(2.5 / TICKS_PER_SECOND));
         app.update(); // starts the clock
         {
-            let mut game = app.world_mut().resource_mut::<Game>();
+            let mut game = app.world_mut().resource_mut::<Game<Garden>>();
             game.countdown = 1;
             game.fast_forward = Some(game.generation + 1);
         }

@@ -71,14 +71,14 @@ fn hand_brain(weights: &[[f32; SENSE_COUNT]; CONTROL_COUNT]) -> Network<f32> {
 
 /// Play one full round with every bee using `weights`, without ending the round.
 fn reference_round(weights: &[[f32; SENSE_COUNT]; CONTROL_COUNT]) -> RoundStats {
-    let mut game = Game::new(REFERENCE_SEED);
+    let mut game = Game::<Garden>::new(REFERENCE_SEED);
     for s in &mut game.population.species {
         s.ann = hand_brain(weights);
     }
     for _ in 0..ROUND_TICKS {
         game.play_tick();
     }
-    round_stats(&game.garden)
+    round_stats(&game.world)
 }
 
 const REFERENCE_SEED: u64 = 20_261_207; // chosen before the weights; never changed to get a pass
@@ -239,14 +239,14 @@ fn learning_check() {
         .unwrap()
         .as_nanos() as u64;
     println!("garden seed {seed}");
-    let mut game = Game::new(seed);
+    let mut game = Game::<Garden>::new(seed);
     let mut rounds: Vec<RoundStats> = Vec::new();
     println!("round  pickups  deliveries  drinks  traps  dry   hydrated-deliveries");
     for round in 0..LEARNING_ROUNDS {
         for _ in 0..ROUND_TICKS {
             game.play_tick();
         }
-        let s = round_stats(&game.garden);
+        let s = round_stats(&game.world);
         let share = match s.deliveries {
             0 => "-".to_string(),
             total => format!("{:.2}", s.hydrated_deliveries as f32 / total as f32),

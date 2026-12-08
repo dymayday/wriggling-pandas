@@ -2,6 +2,7 @@ mod app;
 mod bees;
 mod fighter;
 mod game;
+mod rings;
 mod world;
 
 use std::path::{Path, PathBuf};
@@ -14,8 +15,9 @@ use bevy::render::render_resource::{TextureFormat, TextureUsages};
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
 use bevy::window::ExitCondition;
 
-use crate::bees::garden::{ROUND_TICKS, WORLD_HEIGHT, WORLD_WIDTH};
+use crate::bees::garden::Garden;
 use crate::game::Game;
+use crate::world::{ROUND_TICKS, WORLD_HEIGHT, WORLD_WIDTH, World};
 
 /// Ticks between two shots of a burst.
 const BURST_GAP: u32 = 30;
@@ -59,6 +61,11 @@ impl ShotRequest {
 }
 
 fn main() -> AppExit {
+    run::<Garden>(bees::draw::plugin)
+}
+
+/// The whole app for one mode. The window title is `wriggling-pandas: <W::NAME>`.
+fn run<W: World>(drawing: fn(&mut App)) -> AppExit {
     let shot_path = std::env::var_os("WRIGGLING_PANDAS_SHOT").filter(|p| !p.is_empty());
     let mut app = App::new();
     app.add_plugins((
@@ -67,7 +74,7 @@ fn main() -> AppExit {
                 // Screenshots are drawn off screen, with no window: macOS stops drawing a
                 // covered one.
                 primary_window: shot_path.is_none().then(|| Window {
-                    title: "wriggling-pandas: bees".into(),
+                    title: format!("wriggling-pandas: {}", W::NAME),
                     ..default()
                 }),
                 exit_condition: if shot_path.is_some() {
@@ -81,8 +88,8 @@ fn main() -> AppExit {
                 file_path: "resources".into(),
                 ..default()
             }),
-        app::plugin,
-        bees::draw::plugin,
+        app::plugin::<W>,
+        drawing,
     ))
     .add_systems(Startup, spawn_camera);
 
@@ -105,15 +112,15 @@ fn main() -> AppExit {
             started: SystemTime::now(),
             target: RenderTarget::default(),
         })
-        .add_systems(PostStartup, start_fast_forward)
-        .add_systems(Last, take_shots);
+        .add_systems(PostStartup, start_fast_forward::<W>)
+        .add_systems(Last, take_shots::<W>);
     }
 
     app.run()
 }
 
 /// After every start-up system, so it works wherever `app.rs` inserts the `Game`.
-fn start_fast_forward(mut game: ResMut<Game>, shot: Res<ShotRequest>) {
+fn start_fast_forward<W: World>(mut game: ResMut<Game<W>>, shot: Res<ShotRequest>) {
     if let Some(target) = shot.generation {
         game.fast_forward = Some(target);
     }
@@ -160,9 +167,9 @@ fn spawn_camera(
     }
 }
 
-fn take_shots(
+fn take_shots<W: World>(
     mut commands: Commands,
-    game: Res<Game>,
+    game: Res<Game<W>>,
     mut shot: ResMut<ShotRequest>,
     time: Res<Time<Real>>,
     mut exit: MessageWriter<AppExit>,

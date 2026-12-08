@@ -5,7 +5,7 @@ use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
 use crate::bees::garden::{
-    BEE_RADIUS, FLOWER_RADIUS, HIVE, HIVE_RADIUS, POND_RADIUS, TRAP_RADIUS, WORLD_HEIGHT,
+    BEE_RADIUS, FLOWER_RADIUS, Garden, HIVE, HIVE_RADIUS, POND_RADIUS, TRAP_RADIUS, WORLD_HEIGHT,
     WORLD_WIDTH,
 };
 use crate::game::Game;
@@ -30,7 +30,6 @@ const FLOWER_Z: f32 = 3.0;
 const HIVE_Z: f32 = 4.0;
 const SHADOW_Z: f32 = 5.0;
 const BEE_Z: f32 = 6.0;
-const RING_Z: f32 = 7.0;
 
 const LETTERBOX: Color = Color::srgb_u8(38, 64, 34);
 const BEE_DARK: Color = Color::srgb_u8(48, 30, 14);
@@ -45,7 +44,6 @@ pub fn plugin(app: &mut App) {
                 sync_bees,
                 sync_flowers,
                 sync_ponds_and_traps,
-                sync_rings,
                 flutter,
                 ripple_and_pulse,
             )
@@ -68,8 +66,6 @@ struct Wilt; // a taken flower shrinking away
 struct PondSprite(usize); // pond i
 #[derive(Component)]
 struct TrapSprite(usize); // trap i
-#[derive(Component)]
-struct TopRing(usize); // the ring around the bee ranked i this round
 /// A bee's yellow load, shown while it carries.
 #[derive(Component)]
 struct Load;
@@ -120,8 +116,6 @@ struct Art {
     pond: Vec<Shape>,
     ripple: Shape,
     trap: Vec<Shape>,
-    /// Gold, silver, bronze.
-    rings: [Shape; 3],
 }
 
 /// A visible root entity made of `root`, with `parts` as its children.
@@ -418,13 +412,6 @@ fn setup(
         });
     }
 
-    let ring = mesh(Annulus::new(1.7 * BEE_RADIUS, 2.1 * BEE_RADIUS).into());
-    let rings = [(255, 205, 40), (236, 238, 245), (214, 130, 60)].map(|(r, g, b)| Shape {
-        mesh: ring.clone(),
-        color: tone(Color::srgb_u8(r, g, b)),
-        at: Transform::default(),
-    });
-
     commands.insert_resource(Art {
         bee,
         wings,
@@ -435,7 +422,6 @@ fn setup(
         pond,
         ripple,
         trap,
-        rings,
     });
 }
 
@@ -448,7 +434,7 @@ fn shadow_transform(pos: Vec2) -> Transform {
 }
 
 fn sync_bees(
-    game: Res<Game>,
+    game: Res<Game<Garden>>,
     art: Res<Art>,
     mut commands: Commands,
     mut sprites: Query<(Entity, &BeeSprite, &mut Transform), Without<BeeShadow>>,
@@ -456,7 +442,7 @@ fn sync_bees(
     mut parts: Query<(&Faded, &ChildOf, &mut MeshMaterial2d<ColorMaterial>)>,
     mut loads: Query<(&ChildOf, &mut Visibility), With<Load>>,
 ) {
-    let bees = &game.garden.bees;
+    let bees = &game.world.bees;
     let mut have_sprite = vec![false; bees.len()];
     for (e, s, mut t) in &mut sprites {
         match bees.get(s.0) {
@@ -550,7 +536,7 @@ fn spawn_flower<'a>(
 }
 
 fn sync_flowers(
-    game: Res<Game>,
+    game: Res<Game<Garden>>,
     art: Res<Art>,
     time: Res<Time>,
     mut commands: Commands,
@@ -564,7 +550,7 @@ fn sync_flowers(
     } else {
         now
     };
-    let spots = &game.garden.flowers;
+    let spots = &game.world.flowers;
     let mut have = vec![false; spots.len()];
     for (e, f, mut t, mut b) in &mut flowers {
         let Some(&at) = spots.get(f.0) else {
@@ -602,13 +588,13 @@ fn sync_flowers(
 }
 
 fn sync_ponds_and_traps(
-    game: Res<Game>,
+    game: Res<Game<Garden>>,
     art: Res<Art>,
     mut commands: Commands,
     mut ponds: Query<(&PondSprite, &mut Transform), Without<TrapSprite>>,
     mut traps: Query<(&TrapSprite, &mut Transform), Without<PondSprite>>,
 ) {
-    let garden = &game.garden;
+    let garden = &game.world;
     if ponds.is_empty() {
         for (i, p) in garden.ponds.iter().enumerate() {
             spawn_parts(
@@ -636,43 +622,9 @@ fn sync_ponds_and_traps(
     }
 }
 
-/// Rings the round's three best-scoring bees; a rank nobody holds yet shows no ring.
-fn sync_rings(
-    game: Res<Game>,
-    art: Res<Art>,
-    mut commands: Commands,
-    mut rings: Query<(&TopRing, &mut Transform, &mut Visibility)>,
-) {
-    let top = game.top(art.rings.len());
-    let place = |rank: usize| match top.get(rank) {
-        Some(&slot) => (
-            Transform::from_translation(game.garden.bees[slot].pos.extend(RING_Z)),
-            Visibility::Inherited,
-        ),
-        None => (Transform::default(), Visibility::Hidden),
-    };
-    if rings.is_empty() {
-        for (rank, ring) in art.rings.iter().enumerate() {
-            let (at, shown) = place(rank);
-            commands.spawn((
-                TopRing(rank),
-                Mesh2d(ring.mesh.clone()),
-                MeshMaterial2d(ring.color.clone()),
-                at,
-                shown,
-            ));
-        }
-    }
-    for (ring, mut t, mut v) in &mut rings {
-        let (at, shown) = place(ring.0);
-        *t = at;
-        v.set_if_neq(shown);
-    }
-}
-
 /// Sets every wing's `Transform.scale.x` from `wing_scale` at `Time::elapsed_secs()`.
 fn flutter(
-    game: Res<Game>,
+    game: Res<Game<Garden>>,
     time: Res<Time>,
     sprites: Query<&BeeSprite>,
     mut wings: Query<(&ChildOf, &mut Transform), With<Wing>>,
@@ -680,7 +632,7 @@ fn flutter(
     let now = time.elapsed_secs();
     for (child_of, mut t) in &mut wings {
         if let Ok(s) = sprites.get(child_of.parent())
-            && let Some(b) = game.garden.bees.get(s.0)
+            && let Some(b) = game.world.bees.get(s.0)
         {
             t.scale.x = wing_scale(now + s.0 as f32 * WING_OFFSET, b.is_dry());
         }
@@ -727,7 +679,7 @@ mod tests {
 
     use super::*;
     use crate::bees::garden::{CONTROL_COUNT, FLOWER_COUNT, SENSE_COUNT};
-    use crate::game::{BEE_COUNT, Game};
+    use crate::world::World;
 
     fn test_app() -> App {
         let mut app = App::new();
@@ -736,18 +688,11 @@ mod tests {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
             Duration::from_millis(37),
         ));
-        app.insert_resource(Game::new(1));
+        app.insert_resource(Game::<Garden>::new(1));
         app.init_resource::<Art>();
         app.add_systems(
             Update,
-            (
-                sync_bees,
-                sync_flowers,
-                sync_ponds_and_traps,
-                sync_rings,
-                flutter,
-            )
-                .chain(),
+            (sync_bees, sync_flowers, sync_ponds_and_traps, flutter).chain(),
         );
         app
     }
@@ -762,11 +707,14 @@ mod tests {
         app.update();
         assert_eq!(
             (count::<BeeSprite>(&mut app), count::<BeeShadow>(&mut app)),
-            (BEE_COUNT, BEE_COUNT)
+            (Garden::ACTORS, Garden::ACTORS)
         );
         for bees in [16, 64, 24] {
             let saved = Population::new(bees, SENSE_COUNT, CONTROL_COUNT);
-            app.world_mut().resource_mut::<Game>().adopt(saved).unwrap();
+            app.world_mut()
+                .resource_mut::<Game<Garden>>()
+                .adopt(saved)
+                .unwrap();
             app.update();
             assert_eq!(
                 (count::<BeeSprite>(&mut app), count::<BeeShadow>(&mut app)),
@@ -777,9 +725,9 @@ mod tests {
         // A sprite sits on its bee and faces the way the bee faces.
         let pos = Vec2::new(123.0, 45.0);
         {
-            let mut game = app.world_mut().resource_mut::<Game>();
-            game.garden.bees[3].pos = pos;
-            game.garden.bees[3].heading = 1.0;
+            let mut game = app.world_mut().resource_mut::<Game<Garden>>();
+            game.world.bees[3].pos = pos;
+            game.world.bees[3].heading = 1.0;
         }
         app.update();
         let mut sprites = app.world_mut().query::<(&BeeSprite, &Transform)>();
@@ -807,9 +755,9 @@ mod tests {
 
         // While fast-forwarding: snap, full size, no wilting flower left behind.
         {
-            let mut game = app.world_mut().resource_mut::<Game>();
+            let mut game = app.world_mut().resource_mut::<Game<Garden>>();
             game.fast_forward = Some(9);
-            game.garden.flowers[0] = Vec2::new(200.0, 100.0);
+            game.world.flowers[0] = Vec2::new(200.0, 100.0);
         }
         app.update();
         assert_eq!(slot(&mut app), (Vec2::new(200.0, 100.0), 1.0));
@@ -817,60 +765,14 @@ mod tests {
 
         // At watching speed: the old flower wilts and the new one starts small.
         {
-            let mut game = app.world_mut().resource_mut::<Game>();
+            let mut game = app.world_mut().resource_mut::<Game<Garden>>();
             game.fast_forward = None;
-            game.garden.flowers[0] = Vec2::new(400.0, 300.0);
+            game.world.flowers[0] = Vec2::new(400.0, 300.0);
         }
         app.update();
         let (pos, scale) = slot(&mut app);
         assert!(pos == Vec2::new(400.0, 300.0) && scale < 1.0);
         assert_eq!(count::<Wilt>(&mut app), 1);
-    }
-
-    #[test]
-    fn rings_follow_the_top_three() {
-        let mut app = test_app();
-        app.update();
-        let rings = |app: &mut App| {
-            let mut q = app
-                .world_mut()
-                .query::<(&TopRing, &Transform, &Visibility)>();
-            let mut found: Vec<_> = q
-                .iter(app.world())
-                .map(|(r, t, v)| (r.0, t.translation.truncate(), *v))
-                .collect();
-            found.sort_by_key(|f| f.0);
-            found
-        };
-        // Nobody has scored: three rings, none shown.
-        let found = rings(&mut app);
-        assert_eq!(found.len(), 3);
-        assert!(found.iter().all(|f| f.2 == Visibility::Hidden));
-
-        let spots = [
-            Vec2::new(50.0, 60.0),
-            Vec2::new(700.0, 80.0),
-            Vec2::new(300.0, 400.0),
-        ];
-        {
-            let mut game = app.world_mut().resource_mut::<Game>();
-            for (slot, score, pos) in [(8, 20, spots[1]), (3, 70, spots[0]), (20, 10, spots[2])] {
-                game.garden.bees[slot].score = score;
-                game.garden.bees[slot].pos = pos;
-            }
-        }
-        app.update();
-        let found = rings(&mut app);
-        for (rank, spot) in spots.into_iter().enumerate() {
-            assert_eq!(found[rank], (rank, spot, Visibility::Inherited));
-        }
-
-        // The third bee loses its points: its ring goes.
-        app.world_mut().resource_mut::<Game>().garden.bees[20].score = 0;
-        app.update();
-        let found = rings(&mut app);
-        assert_eq!(found[1], (1, spots[1], Visibility::Inherited));
-        assert_eq!(found[2].2, Visibility::Hidden);
     }
 
     #[test]
@@ -884,9 +786,9 @@ mod tests {
         let ponds = [Vec2::new(100.0, 400.0), Vec2::new(800.0, 90.0)];
         let traps = [Vec2::new(640.0, 333.0), Vec2::new(250.0, 120.0)];
         {
-            let mut game = app.world_mut().resource_mut::<Game>();
-            game.garden.ponds = ponds;
-            game.garden.traps = traps;
+            let mut game = app.world_mut().resource_mut::<Game<Garden>>();
+            game.world.ponds = ponds;
+            game.world.traps = traps;
         }
         // Already right on the first frame after the change, and still two of each later.
         for _ in 0..3 {
@@ -918,7 +820,7 @@ mod tests {
         app.update();
         app.update();
         let before = widths(&mut app);
-        assert_eq!(before.len(), 2 * BEE_COUNT);
+        assert_eq!(before.len(), 2 * Garden::ACTORS);
         app.update();
         app.update();
         let after = widths(&mut app);

@@ -4,6 +4,7 @@ use bevy::math::Vec2;
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
+use crate::world::World;
 pub use crate::world::{ROUND_TICKS, WORLD_HEIGHT, WORLD_WIDTH};
 
 pub const HIVE: Vec2 = Vec2::new(WORLD_WIDTH / 2.0, WORLD_HEIGHT / 2.0);
@@ -293,6 +294,43 @@ impl Garden {
                     .iter()
                     .all(|b| p.distance(b.pos) > FLOWER_RADIUS + BEE_RADIUS)
         })
+    }
+}
+
+impl World for Garden {
+    const NAME: &'static str = "bees";
+    const ACTORS: usize = 48;
+    const SENSES: usize = SENSE_COUNT;
+    const CONTROLS: usize = CONTROL_COUNT;
+    const ACTOR_RADIUS: f32 = BEE_RADIUS;
+    const TALLY: &'static str = "Delivered";
+    const TALLY_COLUMN: &'static str = "loads";
+    type Senses = [f32; SENSE_COUNT];
+    type Controls = [f32; CONTROL_COUNT];
+
+    fn new(actors: usize, seed: u64) -> Self {
+        Garden::new(actors, seed)
+    }
+    fn reset(&mut self, actors: usize) {
+        Garden::reset(self, actors);
+    }
+    fn begin_tick(&mut self) {
+        self.drain();
+    }
+    fn senses(&self, actor: usize) -> Self::Senses {
+        Garden::senses(self, actor)
+    }
+    fn advance(&mut self, controls: &[Self::Controls]) {
+        Garden::advance(self, controls);
+    }
+    fn score(&self, actor: usize) -> i32 {
+        self.bees[actor].score
+    }
+    fn position(&self, actor: usize) -> Vec2 {
+        self.bees[actor].pos
+    }
+    fn tally_of(&self, actor: usize) -> u32 {
+        self.bees[actor].deliveries
     }
 }
 
@@ -934,6 +972,39 @@ mod tests {
         g.bees[0].pos = Vec2::ZERO;
         g.bees[0].ticks_since_drink = THIRST_TICKS / 4;
         assert!(near(g.senses(0)[8], 1.0) && near(g.senses(0)[10], 0.75));
+    }
+
+    #[test]
+    fn the_garden_is_the_bee_world() {
+        assert_eq!(
+            (
+                Garden::NAME,
+                Garden::ACTORS,
+                Garden::SENSES,
+                Garden::CONTROLS
+            ),
+            ("bees", 48, SENSE_COUNT, CONTROL_COUNT)
+        );
+        assert_eq!(
+            (Garden::TALLY, Garden::TALLY_COLUMN),
+            ("Delivered", "loads")
+        );
+        assert_eq!(Garden::ACTOR_RADIUS, BEE_RADIUS);
+        let mut garden = <Garden as World>::new(4, 1);
+        garden.bees[2].score = 60;
+        garden.bees[2].deliveries = 1;
+        garden.bees[2].pos = Vec2::new(10.0, 20.0);
+        assert_eq!(
+            (
+                World::score(&garden, 2),
+                garden.tally_of(2),
+                World::position(&garden, 2)
+            ),
+            (60, 1, Vec2::new(10.0, 20.0))
+        );
+        // `begin_tick` is the drain: thirst goes up by one tick.
+        garden.begin_tick();
+        assert_eq!(garden.bees[0].ticks_since_drink, 1);
     }
 
     #[test]
