@@ -6,6 +6,7 @@ mod game;
 mod pair;
 mod reef;
 mod rings;
+mod sumo;
 mod world;
 
 use std::path::{Path, PathBuf};
@@ -22,6 +23,7 @@ use crate::bees::garden::Garden;
 use crate::fighter::arena::Arena;
 use crate::game::{Game, default_counts};
 use crate::reef::lagoon::{FISH_PER_SIDE, Lagoon};
+use crate::sumo::platform::Platform;
 use crate::world::{ROUND_TICKS, WORLD_SIZE, World};
 
 /// Ticks between two shots of a burst.
@@ -70,6 +72,7 @@ enum Mode {
     Fighter,
     Bees,
     Reef,
+    Sumo,
 }
 
 /// The mode named by the first command-line word; no word is the fighter mode.
@@ -78,11 +81,13 @@ fn mode(word: Option<&str>) -> Result<Mode, String> {
         None | Some(Arena::NAME) => Ok(Mode::Fighter),
         Some(Garden::NAME) => Ok(Mode::Bees),
         Some(Lagoon::NAME) => Ok(Mode::Reef),
+        Some(Platform::NAME) => Ok(Mode::Sumo),
         Some(word) => Err(format!(
-            "Unknown mode '{word}'. Modes: {}, {}, {}.",
+            "Unknown mode '{word}'. Modes: {}, {}, {}, {}.",
             Arena::NAME,
             Garden::NAME,
-            Lagoon::NAME
+            Lagoon::NAME,
+            Platform::NAME
         )),
     }
 }
@@ -115,6 +120,11 @@ fn main() -> AppExit {
         Ok(Mode::Bees) => Ok(run::<Garden>(
             bees::draw::plugin,
             default_counts::<Garden>(),
+            WORLD_SIZE,
+        )),
+        Ok(Mode::Sumo) => Ok(run::<Platform>(
+            sumo::draw::plugin,
+            default_counts::<Platform>(),
             WORLD_SIZE,
         )),
         Err(e) => Err(e),
@@ -407,16 +417,20 @@ mod tests {
         assert_eq!(mode(Some(Arena::NAME)), Ok(Mode::Fighter));
         assert_eq!(mode(Some(Garden::NAME)), Ok(Mode::Bees));
         assert_eq!(mode(Some(Lagoon::NAME)), Ok(Mode::Reef));
+        assert_eq!(mode(Some("sumo")), Ok(Mode::Sumo));
         for word in ["Bees", "bee", "--help", "", "lagoon"] {
             let err = mode(Some(word)).unwrap_err();
             assert!(
-                err.contains("fighter") && err.contains("bees") && err.contains("reef"),
+                err.contains("fighter")
+                    && err.contains("bees")
+                    && err.contains("reef")
+                    && err.contains("sumo"),
                 "{err}"
             );
         }
         assert_eq!(
             mode(Some("lagoon")).unwrap_err(),
-            "Unknown mode 'lagoon'. Modes: fighter, bees, reef."
+            "Unknown mode 'lagoon'. Modes: fighter, bees, reef, sumo."
         );
     }
 
