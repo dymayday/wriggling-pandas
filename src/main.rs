@@ -16,6 +16,7 @@ use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_dis
 use bevy::window::ExitCondition;
 
 use crate::bees::garden::Garden;
+use crate::fighter::arena::Arena;
 use crate::game::Game;
 use crate::world::{ROUND_TICKS, WORLD_HEIGHT, WORLD_WIDTH, World};
 
@@ -60,8 +61,35 @@ impl ShotRequest {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Mode {
+    Fighter,
+    Bees,
+}
+
+/// The mode named by the first command-line word; no word is the fighter mode.
+fn mode(word: Option<&str>) -> Result<Mode, String> {
+    match word {
+        None | Some(Arena::NAME) => Ok(Mode::Fighter),
+        Some(Garden::NAME) => Ok(Mode::Bees),
+        Some(word) => Err(format!(
+            "Unknown mode '{word}'. Modes: {}, {}.",
+            Arena::NAME,
+            Garden::NAME
+        )),
+    }
+}
+
 fn main() -> AppExit {
-    run::<Garden>(bees::draw::plugin)
+    let word = std::env::args_os().nth(1);
+    match mode(word.as_deref().map(|w| w.to_string_lossy()).as_deref()) {
+        Ok(Mode::Fighter) => run::<Arena>(fighter::draw::plugin),
+        Ok(Mode::Bees) => run::<Garden>(bees::draw::plugin),
+        Err(e) => {
+            eprintln!("{e}");
+            AppExit::error()
+        }
+    }
 }
 
 /// The whole app for one mode. The window title is `wriggling-pandas: <W::NAME>`.
@@ -249,4 +277,20 @@ fn numbered(path: &Path, i: u32) -> PathBuf {
         Some(ext) => format!("{stem}-{i}.{}", ext.to_string_lossy()),
         None => format!("{stem}-{i}"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_mode_word_picks_the_mode() {
+        assert_eq!(mode(None), Ok(Mode::Fighter));
+        assert_eq!(mode(Some(Arena::NAME)), Ok(Mode::Fighter));
+        assert_eq!(mode(Some(Garden::NAME)), Ok(Mode::Bees));
+        for word in ["Bees", "bee", "--help", "", "reef"] {
+            let err = mode(Some(word)).unwrap_err();
+            assert!(err.contains("fighter") && err.contains("bees"), "{err}");
+        }
+    }
 }
