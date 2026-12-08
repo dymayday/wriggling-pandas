@@ -4,6 +4,8 @@ mod fighter;
 mod game;
 #[cfg(test)]
 mod pair;
+#[allow(dead_code)]
+mod reef;
 mod rings;
 mod world;
 
