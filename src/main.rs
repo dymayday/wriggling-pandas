@@ -67,6 +67,12 @@ impl ShotRequest {
     }
 }
 
+#[derive(Resource, Clone, Copy)]
+enum View {
+    Flat,
+    Own(fn(&mut EntityCommands)),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Mode {
     Fighter,
@@ -106,7 +112,7 @@ fn main() -> AppExit {
             if !options.iter().any(|option| option == "--size") {
                 print!("{}", board_suggestions());
             }
-            run::<Lagoon>(reef::draw::plugin, counts, size)
+            run::<Lagoon>(reef::draw::plugin, View::Flat, counts, size)
         }),
         Ok(_) if !options.is_empty() => Err(format!(
             "Unknown option '{}'. Only the reef mode takes options.",
@@ -114,16 +120,19 @@ fn main() -> AppExit {
         )),
         Ok(Mode::Fighter) => Ok(run::<Arena>(
             fighter::draw::plugin,
+            View::Flat,
             default_counts::<Arena>(),
             WORLD_SIZE,
         )),
         Ok(Mode::Bees) => Ok(run::<Garden>(
             bees::draw::plugin,
+            View::Flat,
             default_counts::<Garden>(),
             WORLD_SIZE,
         )),
         Ok(Mode::Sumo) => Ok(run::<Platform>(
             sumo::draw::plugin,
+            View::Own(sumo::draw::camera),
             default_counts::<Platform>(),
             WORLD_SIZE,
         )),
@@ -219,7 +228,7 @@ fn reef_options(options: &[String]) -> Result<(Vec<usize>, Vec2), String> {
 
 /// The whole app for one mode, with `counts` and `size` as `Game::start` takes them. The
 /// window title is `wriggling-pandas: <W::NAME>`.
-fn run<W: World>(drawing: fn(&mut App), counts: Vec<usize>, size: Vec2) -> AppExit {
+fn run<W: World>(drawing: fn(&mut App), view: View, counts: Vec<usize>, size: Vec2) -> AppExit {
     let shot_path = std::env::var_os("WRIGGLING_PANDAS_SHOT").filter(|p| !p.is_empty());
     let mut app = App::new();
     app.add_plugins((
@@ -245,7 +254,11 @@ fn run<W: World>(drawing: fn(&mut App), counts: Vec<usize>, size: Vec2) -> AppEx
         app::plugin::<W>(counts, size),
         drawing,
     ))
+    .insert_resource(view)
     .add_systems(Startup, spawn_camera::<W>);
+    if let View::Flat = view {
+        app.add_plugins(rings::plugin::<W>);
+    }
 
     if let Some(path) = shot_path {
         let generation = env("WRIGGLING_PANDAS_GEN");
@@ -288,20 +301,27 @@ fn env<T: FromStr>(name: &str) -> Option<T> {
 fn spawn_camera<W: World>(
     mut commands: Commands,
     game: Res<Game<W>>,
+    view: Res<View>,
     shot: Option<ResMut<ShotRequest>>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    let mut camera = commands.spawn((
-        Camera2d,
-        Projection::from(OrthographicProjection {
-            scaling_mode: ScalingMode::AutoMin {
-                min_width: game.world.size().x,
-                min_height: game.world.size().y,
-            },
-            ..OrthographicProjection::default_2d()
-        }),
-        Transform::from_translation((game.world.size() / 2.0).extend(0.0)),
-    ));
+    let mut camera = commands.spawn_empty();
+    match *view {
+        View::Flat => {
+            camera.insert((
+                Camera2d,
+                Projection::from(OrthographicProjection {
+                    scaling_mode: ScalingMode::AutoMin {
+                        min_width: game.world.size().x,
+                        min_height: game.world.size().y,
+                    },
+                    ..OrthographicProjection::default_2d()
+                }),
+                Transform::from_translation((game.world.size() / 2.0).extend(0.0)),
+            ));
+        }
+        View::Own(own) => own(&mut camera),
+    }
     if let Some(mut shot) = shot {
         let mut image = Image::new_target_texture(
             SHOT_SIZE.x,
@@ -432,6 +452,85 @@ mod tests {
             mode(Some("lagoon")).unwrap_err(),
             "Unknown mode 'lagoon'. Modes: fighter, bees, reef, sumo."
         );
+    }
+
+    fn spawned_camera<W: World>(game: Game<W>, view: View, shot: bool) -> (App, Entity) {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Assets<Image>>()
+            .insert_resource(game)
+            .insert_resource(view)
+            .add_systems(Startup, spawn_camera::<W>);
+        if shot {
+            app.insert_resource(ShotRequest {
+                path: PathBuf::from("shot.png"),
+                generation: None,
+                ticks: 0,
+                burst: 1,
+                taken: 0,
+                captured: 0,
+                last_queued: None,
+                started: SystemTime::now(),
+                target: RenderTarget::default(),
+            });
+        }
+        app.update();
+        let cameras: Vec<Entity> = app
+            .world_mut()
+            .query_filtered::<Entity, With<Camera>>()
+            .iter(app.world())
+            .collect();
+        assert_eq!(cameras.len(), 1);
+        (app, cameras[0])
+    }
+
+    fn assert_shot_lands_on(app: &App, camera: Entity, shot: bool) {
+        let entity = app.world().entity(camera);
+        assert_eq!(entity.contains::<IsDefaultUiCamera>(), shot);
+        if shot {
+            let RenderTarget::Image(expected) = &app.world().resource::<ShotRequest>().target
+            else {
+                panic!("the shot request names no image target");
+            };
+            let Some(RenderTarget::Image(drawn_on)) = entity.get::<RenderTarget>() else {
+                panic!("the camera draws on no image");
+            };
+            assert_eq!(drawn_on, expected);
+        }
+    }
+
+    #[test]
+    fn each_view_spawns_its_own_camera() {
+        let board = Vec2::new(1920.0, 1080.0);
+        for shot in [false, true] {
+            let game = Game::<Lagoon>::start(&default_counts::<Lagoon>(), board, 1);
+            let (app, camera) = spawned_camera(game, View::Flat, shot);
+            let entity = app.world().entity(camera);
+            assert!(entity.contains::<Camera2d>());
+            assert_eq!(
+                entity.get::<Transform>().unwrap().translation,
+                (board / 2.0).extend(0.0)
+            );
+            let Some(Projection::Orthographic(projection)) = entity.get::<Projection>() else {
+                panic!("a flat view is orthographic");
+            };
+            assert!(matches!(
+                projection.scaling_mode,
+                ScalingMode::AutoMin { min_width, min_height }
+                    if Vec2::new(min_width, min_height) == board
+            ));
+            assert_shot_lands_on(&app, camera, shot);
+
+            let (app, camera) = spawned_camera(
+                Game::<Platform>::new(1),
+                View::Own(sumo::draw::camera),
+                shot,
+            );
+            let entity = app.world().entity(camera);
+            assert!(entity.contains::<Camera3d>());
+            assert!(!entity.contains::<Camera2d>());
+            assert_shot_lands_on(&app, camera, shot);
+        }
     }
 
     fn options(words: &str) -> Result<(Vec<usize>, Vec2), String> {

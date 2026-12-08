@@ -9,7 +9,6 @@ use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use fluffy_penguin::genetic_algorithm::Population;
 
 use crate::game::{EVOLVE_INTERVAL, Game};
-use crate::rings;
 use crate::world::World;
 
 pub const TICKS_PER_SECOND: f64 = 90.0;
@@ -88,8 +87,7 @@ pub fn plugin<W: World>(counts: Vec<usize>, size: Vec2) -> impl Fn(&mut App) {
             .as_nanos() as u64;
         systems(app, Game::<W>::start(&counts, size, seed), save_dir::<W>());
         app.add_systems(Startup, spawn_hud::<W>)
-            .add_systems(Update, (hud::<W>, scores_panel::<W>).after(Simulation))
-            .add_plugins(rings::plugin::<W>);
+            .add_systems(Update, (hud::<W>, scores_panel::<W>).after(Simulation));
     }
 }
 
