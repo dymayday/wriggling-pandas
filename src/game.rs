@@ -652,19 +652,20 @@ mod tests {
             )
         };
         let before = fingerprint(&game);
-        let good_left = || Population::new(3, 2, 1);
+        // One population, offered in every refused set: it is not the live one.
+        let good_left = Population::new(3, 2, 1);
         let good_right = || Population::new(2, 1, 1);
-        assert_ne!(weights(&good_left()), weights(&game.populations[0]));
-        let mut left_at_3 = good_left();
+        assert_ne!(weights(&good_left), weights(&game.populations[0]));
+        let mut left_at_3 = good_left.clone();
         left_at_3.generation_counter = 3;
         let mut right_at_4 = good_right();
         right_at_4.generation_counter = 4;
         for bad in [
-            vec![good_left()],
-            vec![good_left(), good_right(), good_right()],
-            vec![good_left(), Population::new(2, 2, 1)],
-            vec![good_left(), Population::new(2, 1, 2)],
-            vec![good_left(), Population::new(2, 1, 1).shrink_to(1)],
+            vec![good_left.clone()],
+            vec![good_left.clone(), good_right(), good_right()],
+            vec![good_left.clone(), Population::new(2, 2, 1)],
+            vec![good_left.clone(), Population::new(2, 1, 2)],
+            vec![good_left.clone(), Population::new(2, 1, 1).shrink_to(1)],
             vec![left_at_3, right_at_4],
         ] {
             let one_brain = bad.len() == 2 && bad[1].species.len() == 1;

@@ -650,7 +650,11 @@ fn follow<S: Component>(
         match spots.get(slot(s)) {
             Some(at) => {
                 have[slot(s)] = true;
-                t.translation = at.extend(z);
+                // Written only when it moved: a write makes Bevy place every child again.
+                let target = at.extend(z);
+                if t.translation != target {
+                    t.translation = target;
+                }
             }
             None => commands.entity(e).despawn(),
         }
@@ -902,6 +906,10 @@ mod tests {
             game.world.shelters = vec![Vec2::splat(SHELTER_RADIUS)];
             game.world.clumps[1] = vec![last];
         }
+        app.update();
+        let few = pieces(&mut app);
+        assert_eq!(few.len(), (CLUMP_COUNT - 1) * CLUMP_PIECES);
+        assert_eq!(spots::<FoodSprite>(&mut app), sorted(few));
         eat(&mut app, last);
         app.update();
         let now = pieces(&mut app);

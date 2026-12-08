@@ -463,7 +463,7 @@ mod tests {
     use fluffy_penguin::genetic_algorithm::Population;
 
     use super::*;
-    use crate::game::Game;
+    use crate::game::{EVOLVE_INTERVAL, Game};
     use crate::world::ROUND_TICKS;
 
     /// Open water: the middle of the reef, far from the scene's one shelter.
@@ -867,6 +867,17 @@ mod tests {
         let (p1, h1) = (l.prey[0].pos, l.hunters[0].pos);
         tick_with(&mut l, &[[-1.0, 0.0]; 2]);
         assert_eq!((l.prey[0].pos, l.hunters[0].pos), (p1, h1));
+
+        // Finite controls beyond the bounds are the bounds.
+        let moved = |controls: [f32; CONTROL_COUNT]| {
+            let mut l = scene(1, 1);
+            (l.prey[0].pos, l.hunters[0].pos) = (p0, h0);
+            tick_with(&mut l, &[controls; 2]);
+            let (p, h) = (&l.prey[0], &l.hunters[0]);
+            (p.pos, p.heading, h.pos, h.heading)
+        };
+        assert_eq!(moved([7.0, 7.0]), moved([1.0, 1.0]));
+        assert_eq!(moved([7.0, -7.0]), moved([1.0, -1.0]));
     }
 
     #[test]
@@ -941,6 +952,13 @@ mod tests {
                     .all(|h| within(h.pos, HUNTER_RADIUS))
             );
         }
+
+        // The round ends on an evolve round: both sides evolve, each at its own size.
+        game.generation = EVOLVE_INTERVAL - 1;
+        assert!(game.end_round());
+        assert_eq!(game.counts(), [3, 2]);
+        assert_eq!((game.world.prey.len(), game.world.hunters.len()), (3, 2));
+        game.play_tick();
     }
 
     #[test]
@@ -954,6 +972,19 @@ mod tests {
         let s = l.prey_senses(0);
         assert_eq!((s[1], s[4]), (0.0, 0.0), "the parked hunter is out of view");
         assert_eq!((s[2], s[5], s[6]), (0.0, 0.0, 0.0));
+        assert_eq!((s[0], s[3], s[7]), (0.0, 0.0, 1.0), "no food in the water");
+
+        // A piece ahead to one side, half the food range away: that eye only, and the constant.
+        for (x, seen, blind) in [(-1.0, 0, 3), (1.0, 3, 0)] {
+            let ahead = Vec2::new(x, 1.0).normalize();
+            l.clumps = vec![vec![
+                OPEN + ahead * (PREY_RADIUS + FOOD_RADIUS + FOOD_RANGE / 2.0),
+            ]];
+            let s = l.prey_senses(0);
+            assert!((s[seen] - 0.5).abs() < 1e-6, "{s:?}");
+            assert_eq!((s[blind], s[7]), (0.0, 1.0), "{s:?}");
+        }
+        l.clumps.clear();
 
         // A hunter ahead and to the right, at two distances.
         let closeness = 1.0 - gap / SHELTER_RANGE;

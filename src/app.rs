@@ -401,8 +401,9 @@ fn last_save<W: World>(dir: &Path) -> Option<PathBuf> {
         .ok()?
         .filter_map(Result::ok)
         .filter(|entry| entry.file_name().to_str().is_some_and(is_save_stem))
+        // The entry itself, not what a link points at: that could be a folder still staged.
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
         .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
         .max()
 }
 
@@ -422,6 +423,10 @@ fn load_last<W: World>(dir: &Path, game: &mut Game<W>) -> Result<PathBuf, String
     let populations = files
         .iter()
         .map(|file| {
+            // Only a file is opened: anything else (a pipe, say) could block the game.
+            if !file.is_file() {
+                return Err(format!("Fail to load '{}': not a file", file.display()));
+            }
             Population::load_from_file(&file.to_string_lossy())
                 .map_err(|e| format!("Fail to load '{}': {e:?}", file.display()))
         })
@@ -1108,10 +1113,12 @@ right\nrank  specimen  score  right\n   1         0      7      4\n   2         
         {
             let mut live = app.world_mut().resource_mut::<Game<Pair>>();
             live.generation = 77;
-            assert_ne!(
-                specimen_0(&live.populations[1]),
-                specimen_0(&game.settled[1])
-            );
+            for side in 0..Pair::SIDES.len() {
+                assert_ne!(
+                    specimen_0(&live.populations[side]),
+                    specimen_0(&game.settled[side])
+                );
+            }
         }
         press(&mut app, letter("l"));
         let live = app.world().resource::<Game<Pair>>();
@@ -1134,6 +1141,8 @@ right\nrank  specimen  score  right\n   1         0      7      4\n   2         
             "{}",
             latest.display()
         );
+        // And `L` knows the clock's name for a save.
+        assert_eq!(last_save::<Pair>(&dir), Some(latest));
 
         // One side: a file, as ever.
         let bees = Game::<Garden>::new(1);
@@ -1207,6 +1216,22 @@ right\nrank  specimen  score  right\n   1         0      7      4\n   2         
     }
 
     #[test]
+    fn a_staging_folder_already_there_is_left_alone() {
+        let dir = temp_dir("staging-taken");
+        let stem = save_stem("2026-12-07T10h00m00s", 10);
+        let staging = format!("{stem}.{}.tmp", std::process::id());
+        std::fs::create_dir(dir.join(&staging)).unwrap();
+        std::fs::write(dir.join(&staging).join("left.bc"), b"plain").unwrap();
+        assert!(save_as(&dir, &stem, &Game::<Pair>::new(1)).is_err());
+        assert_eq!(names(&dir), [staging.as_str()]);
+        assert_eq!(names(&dir.join(&staging)), ["left.bc"]);
+        assert_eq!(
+            std::fs::read(dir.join(&staging).join("left.bc")).unwrap(),
+            b"plain"
+        );
+    }
+
+    #[test]
     fn only_whole_saves_of_the_right_kind_are_loaded() {
         let [a, b, c, d, e] = ["10", "11", "12", "13", "15"]
             .map(|h| save_stem(&format!("2026-12-07T{h}h00m00s"), 10));
@@ -1224,6 +1249,14 @@ right\nrank  specimen  score  right\n   1         0      7      4\n   2         
         std::fs::write(dir.join(format!("{c}.bc")), b"plain").unwrap();
         std::fs::write(dir.join(&d), b"plain").unwrap();
         assert_eq!(last_save::<Pair>(&dir), Some(dir.join(&a)));
+        #[cfg(unix)]
+        {
+            // A link named as a save, even to a whole one, is not a save.
+            let link = dir.join(save_stem("2026-12-07T16h00m00s", 10));
+            std::os::unix::fs::symlink(dir.join(&a), &link).unwrap();
+            assert_eq!(last_save::<Pair>(&dir), Some(dir.join(&a)));
+            std::fs::remove_file(&link).unwrap();
+        }
 
         // A newest save that is not whole, or whose sides disagree, changes nothing.
         let newest = dir.join(&e);
@@ -1246,6 +1279,16 @@ right\nrank  specimen  score  right\n   1         0      7      4\n   2         
         let err = load_last(&dir, &mut other).unwrap_err();
         assert!(err.contains("right.bc"), "{err}");
         assert_eq!(state(&other), before);
+
+        // A side that is not a file (a folder here) is not opened.
+        std::fs::create_dir(newest.join("right.bc")).unwrap();
+        let err = load_last(&dir, &mut other).unwrap_err();
+        assert!(
+            err.contains("right.bc") && err.contains("not a file"),
+            "{err}"
+        );
+        assert_eq!(state(&other), before);
+        std::fs::remove_dir(newest.join("right.bc")).unwrap();
 
         std::fs::write(newest.join("right.bc"), b"garbage").unwrap();
         let err = load_last(&dir, &mut other).unwrap_err();
