@@ -6,7 +6,7 @@ The project aims at improving my skills in Rust and in game dev just for fun.
 
 The actual videogame is intended to be played by the A.I. engine ([fluffy-penguin](https://github.com/dymayday/fluffy-penguin)), an artificial neural network combined with a genetic algorithm.
 
-It is one program with two modes, two games the same engine learns to play. In each, every
+It is one program with three modes, three games the same engine learns to play. In each, every
 actor is flown by a small neural network from the engine, and the engine tunes and reshapes
 those networks round after round.
 
@@ -15,6 +15,14 @@ bullets hits another panda, and loses 77 each time it is hit.
 
 **bees**: a garden where bees learn to forage. A bee scores by carrying nectar from flowers to
 the hive and by drinking at a pond when thirsty, and loses its load to a trap.
+
+**reef**: a lagoon where two groups of fish evolve against each other, each group with its own
+population of brains. Small silver prey feed on clouds of plankton. Bigger, darker hunters feed
+on prey. A prey scores for each piece of plankton it eats, and loses points each time it is
+caught (it comes back at once inside a coral) and each time it goes too long without eating. A
+hunter scores for each catch, then digests for a moment: its belly shows orange and it cannot
+catch. A prey inside a coral clump can be neither seen nor caught, and a hunter cannot swim in.
+Hunters are faster in a straight line; prey turn much tighter.
 
 ## Requirements
 
@@ -28,6 +36,7 @@ the hive and by drinking at a pond when thirsty, and loses its load to a trap.
 ```bash
 cargo run --release -- fighter   # the pandas
 cargo run --release -- bees      # the bees
+cargo run --release -- reef      # the reef
 ```
 
 With no word, `cargo run --release` starts the fighters. Any other word prints the modes and
@@ -35,7 +44,7 @@ exits with an error.
 
 ## Keys
 
-The same in both modes:
+The same in every mode:
 
 - Up/Down arrows: double or halve the simulation's speed
 - `N`: back to normal speed
@@ -44,7 +53,8 @@ The same in both modes:
 - `Esc`: cancel the typing or the fast-forward, else quit
 - `S`: save the last settled population (the brains as they stood after the last 10th round, or at the start or the last load if there was none since; rounds played after that are not in the save), `L`: load the last save
 - `T`: print the round's scores to the terminal, best first
-- `R`: render each brain to dot/svg in `tmp/<mode>/` (needs Graphviz)
+- `R`: render each brain to dot/svg in `tmp/<mode>/` (needs Graphviz); the reef's go to
+  `tmp/reef/prey/` and `tmp/reef/hunters/`
 - `P`: screenshot to `tmp/screenshot.png`
 - `?`: show or hide the controls panel
 
@@ -52,25 +62,40 @@ The three best-scoring pandas or bees of the round wear a gold, a silver and a b
 the HUD gives their specimen numbers and scores; one whose score is not above zero wears none. A
 specimen's number is the one `R` gives its brain's file.
 
+The reef shows all of this once per group. Its HUD has two blocks under the generation line:
+the plankton eaten this round and in the best round with the top three prey, then the prey
+caught this round and in the best round with the top three hunters. The three best prey and
+the three best hunters wear the rings. `T` prints two tables, `prey` then `hunters`, whose last
+columns are the pieces a prey ate (`meals`) and a hunter's catches (`catch`). A specimen's
+number counts within its group: prey 3 and hunter 3 are two fish.
+
 A generation is one round: every brain tries new weights, and keeps them if it scored at least
 as well as before. Every 10th round the engine also keeps the best brains and refills the
 population with their children, each one structural change away; the population is saved then.
 
 ## Saves
 
-Saves are per mode, in `tmp/save/<mode>/`: `tmp/save/fighter/` and `tmp/save/bees/`. Saves of
-the old fighter game (before the modes) are not loaded.
+Saves are per mode, in `tmp/save/<mode>/`: `tmp/save/fighter/`, `tmp/save/bees/` and
+`tmp/save/reef/`. A fighter or bee save is one file. A reef save is one folder, holding
+`prey.bc` and `hunters.bc`; `L` loads both or nothing. Saves of the old fighter game (before
+the modes) are not loaded.
 
 ## Tests
 
 ```bash
-cargo test --release                            # the rules, the senses, the loop, the app
-cargo test --release -- --ignored --nocapture   # the bees' learning check: trains 300 rounds, minutes
+cargo test --release                                            # the rules, the senses, the loop, the app
+cargo test --release learning_check -- --ignored --nocapture    # the bees' learning check: trains 300 rounds, minutes
+cargo test --release learning_report -- --ignored --nocapture   # the reef's learning report: the same
 ```
 
 The learning check trains a fresh swarm and asserts that late rounds deliver nectar, drink and
 stay hydrated. With the engine's current weight tuner it passes on some runs and misses on
 others, mostly on water.
+
+The learning report trains fresh prey and hunters against each other and prints, round by
+round, what the prey ate, how often they were caught, how long they hid and what the hunters
+caught. It then compares the first and the last round's fish against fixed opponents. It asserts
+only that the prey learn to feed: in an arms race nothing else is promised on a given run.
 
 ## Pictures without a hand on the keyboard
 
@@ -83,4 +108,4 @@ others, mostly on water.
 - `WRIGGLING_PANDAS_BURST=<k>`: take `k` screenshots, each due 30 ticks after the one
   before was due and taken on the first frame drawn from then on, named `<stem>-<i>.<ext>`.
 
-For example `WRIGGLING_PANDAS_SHOT=tmp/bees.png cargo run --release -- bees`.
+For example `WRIGGLING_PANDAS_SHOT=tmp/reef.png WRIGGLING_PANDAS_GEN=100 cargo run --release -- reef`.
