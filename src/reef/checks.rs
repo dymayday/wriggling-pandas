@@ -8,7 +8,7 @@ use crate::reef::lagoon::{
     CONTROL_COUNT, DANGER_RANGE, HUNGER_POINTS, HUNGER_TICKS, HUNTER_RADIUS, HUNTER_SENSES, Lagoon,
     PREY_RADIUS, PREY_SENSES, SHELTER_RADIUS,
 };
-use crate::world::{ROUND_TICKS, WORLD_HEIGHT, WORLD_WIDTH, World};
+use crate::world::{ROUND_TICKS, WORLD_HEIGHT, WORLD_SIZE, WORLD_WIDTH, World};
 
 /// Chosen before the weights; never changed to get a pass.
 const SEEDS: [u64; 4] = [20_261_207, 20_261_208, 20_261_209, 20_261_210];
@@ -238,7 +238,7 @@ fn coral_scene(
     (hunter_pos, hunter_heading): (Vec2, f32),
     ticks: u32,
 ) -> Vec<Moment> {
-    let mut l = Lagoon::new(&[1, 1], SEEDS[0]);
+    let mut l = Lagoon::new(&[1, 1], WORLD_SIZE, SEEDS[0]);
     l.shelters = vec![CORAL];
     l.clumps.clear();
     (l.prey[0].pos, l.prey[0].heading) = (prey_pos, prey_heading);

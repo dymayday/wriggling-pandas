@@ -42,6 +42,18 @@ cargo run --release -- reef      # the reef
 With no word, `cargo run --release` starts the fighters. Any other word prints the modes and
 exits with an error.
 
+The reef takes options after its word, in any order: `--prey <count>` and `--hunters <count>`
+set each population's size at the start, from 2 to 200 fish (40 prey and 16 hunters when not
+set), and `--size <width>x<height>` sets the board. Each side must be between 400 and 4000,
+and the board must be large enough for the six coral clumps (960x540 when not set). The other
+modes take no options.
+
+```bash
+cargo run --release -- reef --prey 150 --hunters 40 --size 1920x1080
+```
+
+A loaded save brings its own population sizes, and keeps the board the game started with.
+
 ## Keys
 
 The same in every mode:

@@ -40,7 +40,7 @@ impl World for Pair {
     type Senses = Vec<f32>;
     type Controls = [f32; 1];
 
-    fn new(counts: &[usize], _seed: u64) -> Self {
+    fn new(counts: &[usize], _size: Vec2, _seed: u64) -> Self {
         let mut pair = Pair {
             counts: Vec::new(),
             last_controls: Vec::new(),
