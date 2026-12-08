@@ -1,10 +1,11 @@
 use std::f32::consts::TAU;
+use std::ops::RangeInclusive;
 
 use bevy::math::Vec2;
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
-use crate::world::{Eyes, Side, WORLD_HEIGHT, WORLD_WIDTH, World};
+use crate::world::{Eyes, Side, WORLD_SIZE, World};
 
 pub const PREY_RADIUS: f32 = 5.0;
 pub const HUNTER_RADIUS: f32 = 9.0;
@@ -40,18 +41,28 @@ const SHELTER_SPACING: f32 = (3.0 * SHELTER_RADIUS).max(2.0 * (SHELTER_RADIUS + 
 const CLUMP_WALL: f32 = CLUMP_RADIUS + FOOD_RADIUS;
 const CLUMP_KEEP_OUT: f32 = SHELTER_RADIUS + CLUMP_RADIUS + PREY_RADIUS + FOOD_RADIUS; // strictly farther
 const HUNTER_KEEP_OUT: f32 = SHELTER_RADIUS + HUNTER_RADIUS + HUNTER_START_CLEARANCE;
-/// The area in which a centre kept `margin` from every wall may fall.
-const fn band(margin: f32) -> f32 {
-    assert!(2.0 * margin < WORLD_HEIGHT.min(WORLD_WIDTH)); // both extents positive
-    (WORLD_WIDTH - 2.0 * margin) * (WORLD_HEIGHT - 2.0 * margin)
+/// The fish a side may start with: the engine evolves no population of fewer than 2, and the
+/// drawing gives at most this many fish of a side each its own depth.
+pub const FISH_PER_SIDE: RangeInclusive<usize> = 2..=200;
+/// The shortest and longest side a board may have. The drawing's widest patch of water fits
+/// in the shortest; the longest keeps the drawing's water, which grows with the board, small.
+pub const BOARD_SIDES: (f32, f32) = (400.0, 4000.0);
+/// True when the discs that placed shelters forbid (`keep_out` around each) can never cover
+/// the band in which a centre kept `margin` from every wall of a `size` board may fall, so
+/// a spot always exists.
+const fn room(size: Vec2, margin: f32, keep_out: f32) -> bool {
+    2.0 * margin < size.x
+        && 2.0 * margin < size.y
+        && SHELTER_COUNT as f32 * 3.2 * keep_out * keep_out
+            < (size.x - 2.0 * margin) * (size.y - 2.0 * margin)
 }
-const fn discs(radius: f32) -> f32 {
-    SHELTER_COUNT as f32 * 3.2 * radius * radius
+/// True when shelters, clumps and hunters can always be placed on a `size` board.
+const fn fits(size: Vec2) -> bool {
+    room(size, SHELTER_WALL, SHELTER_SPACING)
+        && room(size, CLUMP_WALL, CLUMP_KEEP_OUT)
+        && room(size, HUNTER_RADIUS, HUNTER_KEEP_OUT)
 }
-// The discs that placed shelters forbid can never cover the band, so a spot always exists.
-const _: () = assert!(discs(SHELTER_SPACING) < band(SHELTER_WALL));
-const _: () = assert!(discs(CLUMP_KEEP_OUT) < band(CLUMP_WALL));
-const _: () = assert!(discs(HUNTER_KEEP_OUT) < band(HUNTER_RADIUS));
+const _: () = assert!(fits(WORLD_SIZE));
 const _: () = assert!(
     PREY_RADIUS > 0.0
         && HUNTER_RADIUS > 0.0
@@ -94,6 +105,7 @@ pub struct Lagoon {
     pub hunters: Vec<Hunter>,
     pub shelters: Vec<Vec2>,
     pub clumps: Vec<Vec<Vec2>>, // the pieces left in each clump
+    size: Vec2,
     rng: StdRng,
 }
 
@@ -110,6 +122,24 @@ impl AsRef<[f32]> for Senses {
 }
 
 impl Lagoon {
+    /// Why the reef cannot be played on a `size` board.
+    pub fn check_size(size: Vec2) -> Result<(), String> {
+        let (shortest, longest) = BOARD_SIDES;
+        if size.min_element() < shortest || size.max_element() > longest {
+            Err(format!(
+                "Each side of the reef's board must be between {shortest} and {longest}, not {}x{}.",
+                size.x, size.y
+            ))
+        } else if !fits(size) {
+            Err(format!(
+                "A {}x{} board is too small for the reef's {SHELTER_COUNT} shelters.",
+                size.x, size.y
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
     /// True when `at` is no farther from a shelter's centre than the shelter's radius.
     pub fn is_sheltered(&self, at: Vec2) -> bool {
         self.shelters
@@ -237,7 +267,7 @@ impl Lagoon {
     /// prey's reach, its pieces uniform over its disc.
     fn new_clump(&mut self) -> Vec<Vec2> {
         let shelters = &self.shelters;
-        let centre = random_spot(&mut self.rng, CLUMP_WALL, |p| {
+        let centre = random_spot(&mut self.rng, self.size, CLUMP_WALL, |p| {
             shelters.iter().all(|&s| p.distance(s) > CLUMP_KEEP_OUT)
         });
         (0..CLUMP_PIECES)
@@ -258,8 +288,10 @@ impl Lagoon {
 }
 
 /// Turn by `turn` times the full turn, then move by `thrust` times the top speed along the new
-/// heading, then stay `radius` inside the walls. A control that is not finite is 0.
+/// heading, then stay `radius` inside the walls of a `size` board. A control that is not
+/// finite is 0.
 fn swim(
+    size: Vec2,
     pos: &mut Vec2,
     heading: &mut f32,
     control: [f32; CONTROL_COUNT],
@@ -271,7 +303,7 @@ fn swim(
     *heading = (*heading + steer.clamp(-1.0, 1.0) * turn).rem_euclid(TAU);
     let step = Vec2::new(heading.sin(), heading.cos()) * thrust.clamp(0.0, 1.0) * speed;
     let edge = Vec2::splat(radius);
-    *pos = (*pos + step).clamp(edge, Vec2::new(WORLD_WIDTH, WORLD_HEIGHT) - edge);
+    *pos = (*pos + step).clamp(edge, size - edge);
 }
 
 impl World for Lagoon {
@@ -298,23 +330,28 @@ impl World for Lagoon {
     type Senses = Senses;
     type Controls = [f32; CONTROL_COUNT];
 
-    fn new(counts: &[usize], seed: u64) -> Self {
+    fn new(counts: &[usize], size: Vec2, seed: u64) -> Self {
         let mut lagoon = Self {
             prey: Vec::new(),
             hunters: Vec::new(),
             shelters: Vec::new(),
             clumps: Vec::new(),
+            size,
             rng: StdRng::seed_from_u64(seed),
         };
         lagoon.reset(counts);
         lagoon
     }
 
+    fn size(&self) -> Vec2 {
+        self.size
+    }
+
     fn reset(&mut self, counts: &[usize]) {
         self.shelters.clear();
         for _ in 0..SHELTER_COUNT {
             let shelters = &self.shelters;
-            let spot = random_spot(&mut self.rng, SHELTER_WALL, |p| {
+            let spot = random_spot(&mut self.rng, self.size, SHELTER_WALL, |p| {
                 shelters.iter().all(|&s| p.distance(s) >= SHELTER_SPACING)
             });
             self.shelters.push(spot);
@@ -332,10 +369,10 @@ impl World for Lagoon {
                 sheltered_ticks: 0,
             })
             .collect();
-        let shelters = &self.shelters;
+        let (shelters, size) = (&self.shelters, self.size);
         self.hunters = (0..counts[1])
             .map(|_| Hunter {
-                pos: random_spot(rng, HUNTER_RADIUS, |p| {
+                pos: random_spot(rng, size, HUNTER_RADIUS, |p| {
                     shelters.iter().all(|&s| p.distance(s) >= HUNTER_KEEP_OUT)
                 }),
                 heading: rng.random_range(0.0..TAU),
@@ -381,6 +418,7 @@ impl World for Lagoon {
         let (prey_controls, hunter_controls) = controls.split_at(self.prey.len());
         for (p, &c) in self.prey.iter_mut().zip(prey_controls) {
             swim(
+                self.size,
                 &mut p.pos,
                 &mut p.heading,
                 c,
@@ -392,6 +430,7 @@ impl World for Lagoon {
         let clear = SHELTER_RADIUS + HUNTER_RADIUS;
         for (h, &c) in self.hunters.iter_mut().zip(hunter_controls) {
             swim(
+                self.size,
                 &mut h.pos,
                 &mut h.heading,
                 c,
@@ -443,12 +482,13 @@ impl World for Lagoon {
     }
 }
 
-/// Rejection sampling: a uniform spot at least `margin` from every wall where `free` holds.
-fn random_spot(rng: &mut StdRng, margin: f32, free: impl Fn(Vec2) -> bool) -> Vec2 {
+/// Rejection sampling: a uniform spot on a `size` board, at least `margin` from every wall,
+/// where `free` holds.
+fn random_spot(rng: &mut StdRng, size: Vec2, margin: f32, free: impl Fn(Vec2) -> bool) -> Vec2 {
     loop {
         let p = Vec2::new(
-            rng.random_range(margin..=WORLD_WIDTH - margin),
-            rng.random_range(margin..=WORLD_HEIGHT - margin),
+            rng.random_range(margin..=size.x - margin),
+            rng.random_range(margin..=size.y - margin),
         );
         if free(p) {
             return p;
@@ -464,7 +504,7 @@ mod tests {
 
     use super::*;
     use crate::game::{EVOLVE_INTERVAL, Game};
-    use crate::world::ROUND_TICKS;
+    use crate::world::{ROUND_TICKS, WORLD_HEIGHT, WORLD_WIDTH};
 
     /// Open water: the middle of the reef, far from the scene's one shelter.
     const OPEN: Vec2 = Vec2::new(WORLD_WIDTH / 2.0, WORLD_HEIGHT / 2.0);
@@ -472,7 +512,7 @@ mod tests {
     /// Task 4's shape: one shelter in a corner, no clump; every prey on the shelter's centre,
     /// every hunter parked in the far corner, every fish facing +y and unscored.
     fn scene(prey: usize, hunters: usize) -> Lagoon {
-        let mut l = Lagoon::new(&[prey, hunters], 1);
+        let mut l = Lagoon::new(&[prey, hunters], WORLD_SIZE, 1);
         l.shelters = vec![Vec2::splat(SHELTER_WALL)];
         l.clumps.clear();
         for p in &mut l.prey {
@@ -546,7 +586,7 @@ mod tests {
 
     #[test]
     fn the_last_piece_brings_a_new_clump() {
-        let mut l = Lagoon::new(&[1, 0], 3);
+        let mut l = Lagoon::new(&[1, 0], WORLD_SIZE, 3);
         let piece = OPEN;
         l.clumps = vec![vec![piece]];
         l.prey[0].pos = piece;
@@ -560,7 +600,7 @@ mod tests {
 
     #[test]
     fn placed_food_is_inside_and_out_of_reach() {
-        let mut l = Lagoon::new(&counts(), 7);
+        let mut l = Lagoon::new(&counts(), WORLD_SIZE, 7);
         for _ in 0..1_000_usize.div_ceil(CLUMP_COUNT) {
             l.reset(&counts());
             assert_eq!(l.clumps.len(), CLUMP_COUNT);
@@ -571,7 +611,7 @@ mod tests {
 
     #[test]
     fn shelters_keep_their_distances() {
-        let mut l = Lagoon::new(&counts(), 2);
+        let mut l = Lagoon::new(&counts(), WORLD_SIZE, 2);
         let wall = SHELTER_RADIUS + 2.0 * HUNTER_RADIUS;
         let spacing = (3.0 * SHELTER_RADIUS).max(2.0 * (SHELTER_RADIUS + HUNTER_RADIUS));
         let within = |p: Vec2, m: f32| {
@@ -602,7 +642,7 @@ mod tests {
     #[test]
     fn a_catch_scores_both_ways_and_moves_the_prey() {
         // The full reef (the hunter where it started, clear of coral), then Task 4's shape.
-        let mut full = Lagoon::new(&[1, 1], 4);
+        let mut full = Lagoon::new(&[1, 1], WORLD_SIZE, 4);
         full.prey[0].pos = full.hunters[0].pos;
         let mut small = scene(1, 1);
         small.prey[0].pos = OPEN;
@@ -758,7 +798,7 @@ mod tests {
 
     #[test]
     fn a_hunter_never_enters_coral_or_leaves_the_water() {
-        let mut l = Lagoon::new(&[0, 1], 5);
+        let mut l = Lagoon::new(&[0, 1], WORLD_SIZE, 5);
         let clear = SHELTER_RADIUS + HUNTER_RADIUS;
         let drive = |l: &mut Lagoon, start: Vec2, heading: f32, turn: f32| {
             (l.hunters[0].pos, l.hunters[0].heading) = (start, heading);
@@ -834,7 +874,7 @@ mod tests {
 
     #[test]
     fn a_prey_that_never_moves_ends_on_the_hiding_score() {
-        let mut l = Lagoon::new(&counts(), 6);
+        let mut l = Lagoon::new(&counts(), WORLD_SIZE, 6);
         for _ in 0..ROUND_TICKS {
             tick(&mut l);
         }
@@ -915,7 +955,10 @@ mod tests {
 
     #[test]
     fn the_same_seed_plays_the_same_round() {
-        let (mut a, mut b) = (Lagoon::new(&counts(), 7), Lagoon::new(&counts(), 7));
+        let (mut a, mut b) = (
+            Lagoon::new(&counts(), WORLD_SIZE, 7),
+            Lagoon::new(&counts(), WORLD_SIZE, 7),
+        );
         let fish = a.prey.len() + a.hunters.len();
         for t in 0..ROUND_TICKS {
             tick_with(&mut a, &busy(t, fish));
@@ -959,6 +1002,69 @@ mod tests {
         assert_eq!(game.counts(), [3, 2]);
         assert_eq!((game.world.prey.len(), game.world.hunters.len()), (3, 2));
         game.play_tick();
+    }
+
+    #[test]
+    fn the_reef_takes_other_boards() {
+        let (shortest, longest) = BOARD_SIDES;
+        for size in [
+            Vec2::new(700.0, 600.0),
+            Vec2::new(shortest, 1090.0),
+            Vec2::new(longest, shortest),
+            Vec2::splat(longest),
+        ] {
+            assert_eq!(Lagoon::check_size(size), Ok(()));
+            let mut game = Game::<Lagoon>::start(&[7, 3], size, 5);
+            assert_eq!((game.world.size(), game.counts()), (size, vec![7, 3]));
+            let within = |p: Vec2, r: f32| p.cmpge(Vec2::splat(r)).all() && p.cmple(size - r).all();
+            assert!(game.world.shelters.iter().all(|&s| within(s, SHELTER_WALL)));
+            for _ in 0..ROUND_TICKS {
+                game.play_tick();
+                assert!(game.world.prey.iter().all(|p| within(p.pos, PREY_RADIUS)));
+                assert!(
+                    game.world
+                        .hunters
+                        .iter()
+                        .all(|h| within(h.pos, HUNTER_RADIUS))
+                );
+                assert!(
+                    game.world
+                        .clumps
+                        .iter()
+                        .flatten()
+                        .all(|&f| within(f, FOOD_RADIUS))
+                );
+            }
+            // A new round is laid out on the same board.
+            game.end_round();
+            assert!(game.world.shelters.iter().all(|&s| within(s, SHELTER_WALL)));
+            // A loaded save brings its own counts and keeps the board.
+            game.adopt(vec![
+                Population::new(2, PREY_SENSES, CONTROL_COUNT),
+                Population::new(5, HUNTER_SENSES, CONTROL_COUNT),
+            ])
+            .unwrap();
+            assert_eq!((game.world.size(), game.counts()), (size, vec![2, 5]));
+            assert!(
+                game.world
+                    .hunters
+                    .iter()
+                    .all(|h| within(h.pos, HUNTER_RADIUS))
+            );
+        }
+    }
+
+    #[test]
+    fn the_reef_refuses_boards_out_of_bounds_or_too_small() {
+        let (shortest, longest) = BOARD_SIDES;
+        for size in [
+            Vec2::new(shortest - 1.0, 1000.0),
+            Vec2::new(1000.0, longest + 1.0),
+            Vec2::splat(640.0), // in bounds, but six shelters may not fit
+        ] {
+            assert!(Lagoon::check_size(size).is_err(), "{size}");
+        }
+        assert_eq!(Lagoon::check_size(WORLD_SIZE), Ok(()));
     }
 
     #[test]
@@ -1037,7 +1143,7 @@ mod tests {
 
     #[test]
     fn senses_stay_in_range() {
-        let mut l = Lagoon::new(&counts(), 3);
+        let mut l = Lagoon::new(&counts(), WORLD_SIZE, 3);
         let fish = l.prey.len() + l.hunters.len();
         for t in 0..500 {
             l.begin_tick();

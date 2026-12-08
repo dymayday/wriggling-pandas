@@ -292,7 +292,7 @@ impl World for Garden {
     type Senses = [f32; SENSE_COUNT];
     type Controls = [f32; CONTROL_COUNT];
 
-    fn new(counts: &[usize], seed: u64) -> Self {
+    fn new(counts: &[usize], _size: Vec2, seed: u64) -> Self {
         Garden::new(counts[0], seed)
     }
     fn reset(&mut self, counts: &[usize]) {
@@ -971,7 +971,7 @@ mod tests {
             ("bees", "Delivered", "loads")
         );
         assert_eq!(side.radius, BEE_RADIUS);
-        let mut garden = <Garden as World>::new(&[4], 1);
+        let mut garden = <Garden as World>::new(&[4], crate::world::WORLD_SIZE, 1);
         garden.bees[2].score = 60;
         garden.bees[2].deliveries = 1;
         garden.bees[2].pos = Vec2::new(10.0, 20.0);

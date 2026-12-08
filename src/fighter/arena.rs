@@ -59,7 +59,7 @@ impl World for Arena {
     type Senses = [f32; AI_ENGINE_INPUT_LEN];
     type Controls = [f32; AI_ENGINE_OUTPUT_LEN];
 
-    fn new(counts: &[usize], seed: u64) -> Self {
+    fn new(counts: &[usize], _size: Vec2, seed: u64) -> Self {
         let mut arena = Arena {
             pandas: Vec::new(),
             bullets: Vec::new(),
@@ -132,7 +132,7 @@ mod tests {
 
     /// `n` pandas standing 300 apart on one line (out of each other's sight), no bullets.
     fn arena(n: usize) -> Arena {
-        let mut a = <Arena as World>::new(&[n], 1);
+        let mut a = <Arena as World>::new(&[n], crate::world::WORLD_SIZE, 1);
         for (i, p) in a.pandas.iter_mut().enumerate() {
             p.pos = Vec2::new(100.0 + 300.0 * i as f32, 270.0);
         }
@@ -259,7 +259,7 @@ mod tests {
     #[test]
     fn the_same_seed_plays_the_same_round() {
         let play = || {
-            let mut a = <Arena as World>::new(&[8], 7);
+            let mut a = <Arena as World>::new(&[8], crate::world::WORLD_SIZE, 7);
             // Forward, turning, sensors opening, firing.
             let busy = [1.0, 0.0, 0.5, 0.0, 0.3, 0.0, 1.0];
             for _ in 0..200 {
@@ -273,7 +273,7 @@ mod tests {
         assert!(first.1 > 0, "pandas that fire leave bullets");
         // The seed is what places the pandas.
         let layout = |seed: u64| -> Vec<Vec2> {
-            let a = <Arena as World>::new(&[8], seed);
+            let a = <Arena as World>::new(&[8], crate::world::WORLD_SIZE, seed);
             a.pandas.iter().map(|p| p.pos).collect()
         };
         assert_eq!(layout(7), layout(7));
@@ -282,7 +282,7 @@ mod tests {
 
     #[test]
     fn reset_starts_the_round_over() {
-        let mut a = <Arena as World>::new(&[8], 7);
+        let mut a = <Arena as World>::new(&[8], crate::world::WORLD_SIZE, 7);
         let first: Vec<Vec2> = a.pandas.iter().map(|p| p.pos).collect();
         for _ in 0..10 {
             a.advance(&[[1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 1.0]; 8]);

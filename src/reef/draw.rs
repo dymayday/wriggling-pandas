@@ -13,9 +13,9 @@ use rand::{RngExt, SeedableRng};
 use crate::app::Simulation;
 use crate::game::Game;
 use crate::reef::lagoon::{
-    DIGEST_TICKS, FOOD_RADIUS, HUNTER_RADIUS, Lagoon, PREY_RADIUS, SHELTER_RADIUS,
+    DIGEST_TICKS, FISH_PER_SIDE, FOOD_RADIUS, HUNTER_RADIUS, Lagoon, PREY_RADIUS, SHELTER_RADIUS,
 };
-use crate::world::{WORLD_HEIGHT, WORLD_WIDTH};
+use crate::world::{WORLD_SIZE, World};
 
 /// Tail beats per second: prey, hunters.
 const TAIL_BEATS: [f32; 2] = [3.2, 1.3];
@@ -39,9 +39,15 @@ const FISH_Z: [f32; 2] = [5.0, 6.0];
 /// A fish's shadow, under every fish of its kind.
 const SHADOW_DEPTH: f32 = 0.5;
 /// Between two fish of a kind, so the parts of two overlapping fish do not mix.
-const SLOT_DEPTH: f32 = 0.01;
+const SLOT_DEPTH: f32 = 0.002;
 /// Between two parts of one fish.
-const PART_DEPTH: f32 = 0.0015;
+const PART_DEPTH: f32 = 0.0003;
+/// A fish's parts (`part(0)` to `part(5)`) stay under the next fish of its kind, and the most
+/// fish of a kind stay under the other kind's shadows.
+const _: () = assert!(
+    5.0 * PART_DEPTH < SLOT_DEPTH
+        && FISH_Z[0] + *FISH_PER_SIDE.end() as f32 * SLOT_DEPTH < FISH_Z[1] - SHADOW_DEPTH
+);
 
 const LETTERBOX: Color = Color::srgb_u8(9, 38, 62);
 
@@ -144,6 +150,7 @@ struct Art {
 
 fn setup(
     mut commands: Commands,
+    game: Res<Game<Lagoon>>,
     mut art: ResMut<Art>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
@@ -173,12 +180,16 @@ fn setup(
     let glow = fading(mesh(soft_disc(0.0)));
     let patch = fading(mesh(soft_disc(0.5)));
     let mut rng = StdRng::seed_from_u64(0);
+    let size = game.world.size();
     let spot = |rng: &mut StdRng, margin: Vec2| {
         Vec2::new(
-            rng.random_range(margin.x..WORLD_WIDTH - margin.x),
-            rng.random_range(margin.y..WORLD_HEIGHT - margin.y),
+            rng.random_range(margin.x..size.x - margin.x),
+            rng.random_range(margin.y..size.y - margin.y),
         )
     };
+    // As many of a thing as the default board has, per unit of area.
+    let area = size.element_product() / WORLD_SIZE.element_product();
+    let per_area = |n: usize| (n as f32 * area).round() as usize;
 
     // Water, all inside the world: deep and sunlit patches, sand showing through, pebbles,
     // then what moves: streaks of light and drifting specks. Each part gets its own depth, so
@@ -186,21 +197,22 @@ fn setup(
     let mut water = Vec::new();
     let mut depth = WATER_Z;
     let mut lay = |shape: Shape, sway: Option<(Vec2, f32, f32)>| {
-        depth += 0.0005;
+        // Smaller steps on a bigger board, so the water stays as deep as on the default one.
+        depth += 0.0005 / area.max(1.0);
         let mut shape = shape;
         shape.at.translation.z = depth;
         water.push((shape, sway));
     };
     lay(
         Shape {
-            mesh: mesh(Rectangle::new(WORLD_WIDTH, WORLD_HEIGHT).into()),
+            mesh: mesh(Rectangle::from_size(size).into()),
             color: tone(28, 116, 160, 255),
-            at: Transform::from_xyz(WORLD_WIDTH / 2.0, WORLD_HEIGHT / 2.0, 0.0),
+            at: Transform::from_translation((size / 2.0).extend(0.0)),
         },
         None,
     );
     let deep = tone(10, 66, 120, 120);
-    for _ in 0..14 {
+    for _ in 0..per_area(14) {
         let half = Vec2::new(rng.random_range(80.0..150.0), rng.random_range(45.0..80.0));
         lay(
             patch(spot(&mut rng, half).extend(0.0), half, 0.0, &deep),
@@ -209,12 +221,12 @@ fn setup(
     }
     // The light falls left of the middle: lighter and lighter towards it.
     let light = tone(150, 232, 236, 120);
-    let sun = Vec2::new(0.42 * WORLD_WIDTH, 0.58 * WORLD_HEIGHT);
-    let pool = Vec2::new(sun.x, WORLD_HEIGHT - sun.y);
+    let sun = Vec2::new(0.42, 0.58) * size;
+    let pool = Vec2::new(sun.x, size.y - sun.y);
     lay(glow(sun.extend(0.0), pool, 0.0, &light), None);
     lay(glow(sun.extend(0.0), pool * 0.5, 0.0, &light), None);
     let sand = [tone(232, 212, 150, 96), tone(246, 232, 184, 90)];
-    for _ in 0..10 {
+    for _ in 0..per_area(10) {
         let r = rng.random_range(40.0..84.0);
         let half = Vec2::new(r, r * rng.random_range(0.4..0.7));
         let (at, angle) = (spot(&mut rng, Vec2::splat(r)), rng.random_range(-0.5..0.5));
@@ -226,14 +238,14 @@ fn setup(
         tone(120, 190, 208, 130),
         tone(232, 220, 176, 120),
     ];
-    for i in 0..260 {
+    for i in 0..per_area(260) {
         let r = rng.random_range(0.6..1.9);
         let at = spot(&mut rng, Vec2::splat(3.0));
         lay(round(at.extend(0.0), r, &pebbles[i % 3]), None);
     }
     // Streaks of light, three to a set, swaying a little apart.
     let streak = tone(226, 250, 255, 40);
-    for _ in 0..30 {
+    for _ in 0..per_area(30) {
         let reach = Vec2::new(5.0, 1.2);
         let at = spot(&mut rng, Vec2::new(30.0, 12.0));
         let angle = rng.random_range(-0.2..0.2);
@@ -249,7 +261,7 @@ fn setup(
     }
     // Specks carried to and fro by the swell, nearly in step.
     let speck = tone(214, 240, 248, 90);
-    for _ in 0..110 {
+    for _ in 0..per_area(110) {
         let reach = Vec2::new(rng.random_range(8.0..16.0), rng.random_range(2.0..5.0));
         let at = spot(&mut rng, reach + 2.0);
         let r = rng.random_range(0.45..1.1);
@@ -506,10 +518,10 @@ fn soft_disc(core: f32) -> Mesh {
     .with_inserted_indices(Indices::U32(indices))
 }
 
-/// How far above its side's layer the fish in `slot` is drawn. It wraps, so that no crowd of
-/// fish climbs into the next layer.
+/// How far above its side's layer the fish in `slot` is drawn. It wraps, so that a loaded
+/// crowd of more fish than a side may start with never climbs into the next layer.
 fn slot_depth(slot: usize) -> f32 {
-    (slot % 40) as f32 * SLOT_DEPTH
+    (slot % FISH_PER_SIDE.end()) as f32 * SLOT_DEPTH
 }
 
 /// A fish's sprite: on the fish, its +y (the nose) along the fish's forward `(sin h, cos h)`.
@@ -752,15 +764,21 @@ mod tests {
     use fluffy_penguin::genetic_algorithm::Population;
 
     use super::*;
+    use bevy::mesh::VertexAttributeValues;
+
     use crate::reef::lagoon::{
-        CLUMP_COUNT, CLUMP_PIECES, CONTROL_COUNT, HUNTER_SENSES, PREY_SENSES, SHELTER_COUNT,
+        BOARD_SIDES, CLUMP_COUNT, CLUMP_PIECES, CONTROL_COUNT, HUNTER_SENSES, PREY_SENSES,
+        SHELTER_COUNT,
     };
-    use crate::world::World;
 
     /// The reef's drawing as the game runs it, without a window: the assets are stored but
     /// never drawn, no simulation tick is played, and after the first update every update
     /// moves the app's clock by 37 ms.
     fn test_app() -> App {
+        test_app_with(Game::<Lagoon>::new(1))
+    }
+
+    fn test_app_with(game: Game<Lagoon>) -> App {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
@@ -768,7 +786,7 @@ mod tests {
         ));
         app.init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<ColorMaterial>>();
-        app.insert_resource(Game::<Lagoon>::new(1));
+        app.insert_resource(game);
         plugin(&mut app);
         app
     }
@@ -900,7 +918,7 @@ mod tests {
         assert_eq!(spots::<FoodSprite>(&mut app), sorted(left));
 
         // The last piece of a clump: a full clump comes elsewhere.
-        let last = Vec2::new(WORLD_WIDTH / 2.0, WORLD_HEIGHT / 2.0);
+        let last = WORLD_SIZE / 2.0;
         {
             let mut game = lagoon(&mut app);
             game.world.shelters = vec![Vec2::splat(SHELTER_RADIUS)];
@@ -1003,6 +1021,68 @@ mod tests {
     }
 
     #[test]
+    fn every_fish_a_side_may_start_with_has_its_own_depth() {
+        let depths: Vec<f32> = (0..*FISH_PER_SIDE.end()).map(slot_depth).collect();
+        assert!(depths.windows(2).all(|w| w[1] - w[0] >= SLOT_DEPTH * 0.99));
+        // With 150 prey, prey 0 and 120 start on the same coral.
+        assert_ne!(slot_depth(0), slot_depth(120));
+    }
+
+    #[test]
+    fn the_water_fills_the_board_under_the_food() {
+        let counts: Vec<usize> = Lagoon::SIDES.iter().map(|s| s.actors).collect();
+        let parts = [
+            WORLD_SIZE,
+            Vec2::new(BOARD_SIDES.1, 1000.0),
+            Vec2::new(BOARD_SIDES.0, 1090.0),
+        ]
+        .map(|size| {
+            let mut app = test_app_with(Game::start(&counts, size, 1));
+            app.update();
+            // The water: every mesh that is not a sprite or a part of one.
+            let mut water = app.world_mut().query_filtered::<(&Mesh2d, &Transform), (
+                Without<ChildOf>,
+                Without<FishSprite>,
+                Without<FoodSprite>,
+                Without<CoralSprite>,
+            )>();
+            let water: Vec<(Handle<Mesh>, Transform)> = water
+                .iter(app.world())
+                .map(|(mesh, t)| (mesh.0.clone(), *t))
+                .collect();
+            assert!(
+                water
+                    .iter()
+                    .all(|(_, t)| (WATER_Z..FOOD_Z).contains(&t.translation.z)),
+                "{size}"
+            );
+            // The bottom fills the board.
+            let (mesh, bottom) = water
+                .iter()
+                .min_by(|a, b| a.1.translation.z.total_cmp(&b.1.translation.z))
+                .unwrap();
+            let mesh = app.world().resource::<Assets<Mesh>>().get(mesh).unwrap();
+            let Some(VertexAttributeValues::Float32x3(corners)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!("the bottom has no corners");
+            };
+            let half = corners
+                .iter()
+                .fold(Vec2::ZERO, |half, c| half.max(Vec2::new(c[0], c[1]).abs()));
+            assert_eq!(half * bottom.scale.truncate(), size / 2.0);
+            assert_eq!(bottom.translation.truncate(), size / 2.0);
+            assert!(water.iter().all(|(_, t)| {
+                let at = t.translation.truncate();
+                at.cmpge(Vec2::ZERO).all() && at.cmple(size).all()
+            }));
+            water.len()
+        });
+        // Nearly 8 times the area, nearly 8 times the water.
+        assert!(parts[1] > 7 * parts[0], "{parts:?}");
+    }
+
+    #[test]
     fn animations_are_bounded() {
         let mut app = test_app();
         app.world_mut().resource_mut::<Time<Virtual>>().pause();
@@ -1037,11 +1117,7 @@ mod tests {
                     );
                     let at = t.translation.truncate();
                     assert!(at.cmpge(reach).all(), "{at} {reach}");
-                    assert!(
-                        (at + reach)
-                            .cmple(Vec2::new(WORLD_WIDTH, WORLD_HEIGHT))
-                            .all()
-                    );
+                    assert!((at + reach).cmple(WORLD_SIZE).all());
                 }
                 swaying += 1;
             }

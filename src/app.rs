@@ -70,16 +70,19 @@ pub fn save_dir<W: World>() -> PathBuf {
     Path::new("tmp/save").join(W::NAME)
 }
 
-pub fn plugin<W: World>(app: &mut App) {
-    print_controls();
-    let seed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos() as u64;
-    systems(app, Game::<W>::new(seed), save_dir::<W>());
-    app.add_systems(Startup, spawn_hud::<W>)
-        .add_systems(Update, hud::<W>.after(Simulation))
-        .add_plugins(rings::plugin::<W>);
+/// The game, with `counts` and `size` as `Game::start` takes them.
+pub fn plugin<W: World>(counts: Vec<usize>, size: Vec2) -> impl Fn(&mut App) {
+    move |app| {
+        print_controls();
+        let seed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos() as u64;
+        systems(app, Game::<W>::start(&counts, size, seed), save_dir::<W>());
+        app.add_systems(Startup, spawn_hud::<W>)
+            .add_systems(Update, hud::<W>.after(Simulation))
+            .add_plugins(rings::plugin::<W>);
+    }
 }
 
 /// Everything but the on-screen text: resources and the tick, key, fast-forward and
@@ -598,6 +601,7 @@ mod tests {
     use super::*;
     use crate::bees::garden::{CONTROL_COUNT, Garden, ROUND_TICKS, SENSE_COUNT};
     use crate::pair::Pair;
+    use crate::world::WORLD_SIZE;
     use bevy::input::ButtonState;
     use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
     use fluffy_penguin::genetic_algorithm::Population;
@@ -802,7 +806,7 @@ mod tests {
         assert_eq!(save_dir::<Garden>(), PathBuf::from("tmp/save/bees"));
         // And that is the folder the plugin installs.
         let mut app = App::new();
-        plugin::<Garden>(&mut app);
+        plugin::<Garden>(vec![Garden::SIDES[0].actors], WORLD_SIZE)(&mut app);
         assert_eq!(app.world().resource::<SaveDir>().0, save_dir::<Garden>());
     }
 

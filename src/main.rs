@@ -20,9 +20,9 @@ use bevy::window::ExitCondition;
 
 use crate::bees::garden::Garden;
 use crate::fighter::arena::Arena;
-use crate::game::Game;
-use crate::reef::lagoon::Lagoon;
-use crate::world::{ROUND_TICKS, WORLD_HEIGHT, WORLD_WIDTH, World};
+use crate::game::{Game, default_counts};
+use crate::reef::lagoon::{FISH_PER_SIDE, Lagoon};
+use crate::world::{ROUND_TICKS, WORLD_SIZE, World};
 
 /// Ticks between two shots of a burst.
 const BURST_GAP: u32 = 30;
@@ -88,20 +88,89 @@ fn mode(word: Option<&str>) -> Result<Mode, String> {
 }
 
 fn main() -> AppExit {
-    let word = std::env::args_os().nth(1);
-    match mode(word.as_deref().map(|w| w.to_string_lossy()).as_deref()) {
-        Ok(Mode::Fighter) => run::<Arena>(fighter::draw::plugin),
-        Ok(Mode::Bees) => run::<Garden>(bees::draw::plugin),
-        Ok(Mode::Reef) => run::<Lagoon>(reef::draw::plugin),
-        Err(e) => {
-            eprintln!("{e}");
-            AppExit::error()
-        }
-    }
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let (word, options) = match args.split_first() {
+        Some((word, options)) => (Some(word.as_str()), options),
+        None => (None, &[][..]),
+    };
+    let started = match mode(word) {
+        Ok(Mode::Reef) => reef_options(options)
+            .map(|(counts, size)| run::<Lagoon>(reef::draw::plugin, counts, size)),
+        Ok(_) if !options.is_empty() => Err(format!(
+            "Unknown option '{}'. Only the reef mode takes options.",
+            options[0]
+        )),
+        Ok(Mode::Fighter) => Ok(run::<Arena>(
+            fighter::draw::plugin,
+            default_counts::<Arena>(),
+            WORLD_SIZE,
+        )),
+        Ok(Mode::Bees) => Ok(run::<Garden>(
+            bees::draw::plugin,
+            default_counts::<Garden>(),
+            WORLD_SIZE,
+        )),
+        Err(e) => Err(e),
+    };
+    started.unwrap_or_else(|e| {
+        eprintln!("{e}");
+        AppExit::error()
+    })
 }
 
-/// The whole app for one mode. The window title is `wriggling-pandas: <W::NAME>`.
-fn run<W: World>(drawing: fn(&mut App)) -> AppExit {
+/// The words after `reef`, in pairs and in any order: `--prey <count>`, `--hunters <count>`
+/// and `--size <width>x<height>`. A side not named starts with `Side::actors` fish, and the
+/// board is `WORLD_SIZE` unless named.
+fn reef_options(options: &[String]) -> Result<(Vec<usize>, Vec2), String> {
+    let mut counts = default_counts::<Lagoon>();
+    let mut size = WORLD_SIZE;
+    let mut options = options.iter();
+    while let Some(option) = options.next() {
+        let side = match option.as_str() {
+            "--prey" => Some(0),
+            "--hunters" => Some(1),
+            "--size" => None,
+            _ => {
+                return Err(format!(
+                    "Unknown option '{option}'. The reef takes --prey <count>, \
+                     --hunters <count> and --size <width>x<height>."
+                ));
+            }
+        };
+        let value = options
+            .next()
+            .ok_or_else(|| format!("'{option}' needs a value."))?;
+        if let Some(side) = side {
+            counts[side] = value
+                .parse()
+                .ok()
+                .filter(|count| FISH_PER_SIDE.contains(count))
+                .ok_or_else(|| {
+                    format!(
+                        "'{option} {value}': a count must be between {} and {}.",
+                        FISH_PER_SIDE.start(),
+                        FISH_PER_SIDE.end()
+                    )
+                })?;
+        } else {
+            size = value
+                .split_once('x')
+                .and_then(|(w, h)| Some(UVec2::new(w.parse().ok()?, h.parse().ok()?).as_vec2()))
+                .ok_or_else(|| {
+                    format!("'--size {value}' is not <width>x<height>, like 1920x1080.")
+                })?;
+            Lagoon::check_size(size)?;
+        }
+    }
+    Ok((counts, size))
+}
+
+/// The whole app for one mode, with `counts` and `size` as `Game::start` takes them. The
+/// window title is `wriggling-pandas: <W::NAME>`.
+fn run<W: World>(drawing: fn(&mut App), counts: Vec<usize>, size: Vec2) -> AppExit {
     let shot_path = std::env::var_os("WRIGGLING_PANDAS_SHOT").filter(|p| !p.is_empty());
     let mut app = App::new();
     app.add_plugins((
@@ -124,10 +193,10 @@ fn run<W: World>(drawing: fn(&mut App)) -> AppExit {
                 file_path: "resources".into(),
                 ..default()
             }),
-        app::plugin::<W>,
+        app::plugin::<W>(counts, size),
         drawing,
     ))
-    .add_systems(Startup, spawn_camera);
+    .add_systems(Startup, spawn_camera::<W>);
 
     if let Some(path) = shot_path {
         let generation = env("WRIGGLING_PANDAS_GEN");
@@ -167,8 +236,9 @@ fn env<T: FromStr>(name: &str) -> Option<T> {
     std::env::var(name).ok()?.parse().ok()
 }
 
-fn spawn_camera(
+fn spawn_camera<W: World>(
     mut commands: Commands,
+    game: Res<Game<W>>,
     shot: Option<ResMut<ShotRequest>>,
     mut images: ResMut<Assets<Image>>,
 ) {
@@ -176,12 +246,12 @@ fn spawn_camera(
         Camera2d,
         Projection::from(OrthographicProjection {
             scaling_mode: ScalingMode::AutoMin {
-                min_width: WORLD_WIDTH,
-                min_height: WORLD_HEIGHT,
+                min_width: game.world.size().x,
+                min_height: game.world.size().y,
             },
             ..OrthographicProjection::default_2d()
         }),
-        Transform::from_xyz(WORLD_WIDTH / 2.0, WORLD_HEIGHT / 2.0, 0.0),
+        Transform::from_translation((game.world.size() / 2.0).extend(0.0)),
     ));
     if let Some(mut shot) = shot {
         let mut image = Image::new_target_texture(
@@ -308,6 +378,52 @@ mod tests {
         assert_eq!(
             mode(Some("lagoon")).unwrap_err(),
             "Unknown mode 'lagoon'. Modes: fighter, bees, reef."
+        );
+    }
+
+    fn options(words: &str) -> Result<(Vec<usize>, Vec2), String> {
+        let words: Vec<String> = words.split_whitespace().map(String::from).collect();
+        reef_options(&words)
+    }
+
+    #[test]
+    fn options_set_the_counts_and_the_board() {
+        assert_eq!(options(""), Ok((default_counts::<Lagoon>(), WORLD_SIZE)));
+        assert_eq!(
+            options("--size 1920x1080 --hunters 10 --prey 60"),
+            Ok((vec![60, 10], Vec2::new(1920.0, 1080.0)))
+        );
+        let (fewest, most) = (*FISH_PER_SIDE.start(), *FISH_PER_SIDE.end());
+        assert_eq!(
+            options(&format!("--hunters {fewest} --prey {most}")),
+            Ok((vec![most, fewest], WORLD_SIZE))
+        );
+    }
+
+    #[test]
+    fn bad_options_are_refused() {
+        let (fewest, most) = (*FISH_PER_SIDE.start(), *FISH_PER_SIDE.end());
+        for words in [
+            "--prey".to_string(),
+            format!("--prey {}", fewest - 1),
+            format!("--hunters {}", most + 1),
+            "--prey -3".into(),
+            "--prey many".into(),
+            "--sharks 3".into(),
+            "prey 3".into(),
+            "--size 1920".into(),
+            "--size 1920x".into(),
+            "--size x1080".into(),
+            "--size 1920x1080x2".into(),
+            "--size 100x100".into(),
+            "--size".into(),
+        ] {
+            assert!(options(&words).is_err(), "{words}");
+        }
+        assert_eq!(
+            options("--sharks 3").unwrap_err(),
+            "Unknown option '--sharks'. The reef takes --prey <count>, --hunters <count> and \
+             --size <width>x<height>."
         );
     }
 }

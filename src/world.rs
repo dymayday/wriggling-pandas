@@ -2,6 +2,8 @@ use bevy::math::Vec2;
 
 pub const WORLD_WIDTH: f32 = 960.0;
 pub const WORLD_HEIGHT: f32 = 540.0;
+/// The board every world is played on, unless it is a reef started on another.
+pub const WORLD_SIZE: Vec2 = Vec2::new(WORLD_WIDTH, WORLD_HEIGHT);
 pub const ROUND_TICKS: u32 = 5_000;
 
 /// One group of actors with its own population of brains.
@@ -35,8 +37,13 @@ pub trait World: Send + Sync + 'static {
     /// `CONTROLS` values.
     type Controls: Default + AsMut<[f32]> + Send;
 
-    /// A world with `counts[s]` actors on side `s`, in the state `reset(counts)` leaves.
-    fn new(counts: &[usize], seed: u64) -> Self;
+    /// A world with `counts[s]` actors on side `s` on a `size` board, in the state
+    /// `reset(counts)` leaves. Only the reef can be played on another board than `WORLD_SIZE`.
+    fn new(counts: &[usize], size: Vec2, seed: u64) -> Self;
+    /// The board, from (0, 0) to `size()`.
+    fn size(&self) -> Vec2 {
+        WORLD_SIZE
+    }
     /// Start a round over. The random stream goes on, it is not re-seeded.
     fn reset(&mut self, counts: &[usize]);
     /// Runs once at the start of every tick, before any `senses`. Does nothing by default.

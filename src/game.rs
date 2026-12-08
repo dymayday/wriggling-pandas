@@ -1,6 +1,7 @@
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
+use bevy::math::Vec2;
 use bevy::prelude::Resource;
 use fluffy_penguin::genetic_algorithm::{Population, Specimen};
 use rayon::prelude::*;
@@ -29,15 +30,28 @@ pub struct Game<W: World> {
     pub best_round: Vec<Option<(u32, usize)>>,
 }
 
+/// Every side's `Side::actors`: how many brains a fresh population has.
+pub fn default_counts<W: World>() -> Vec<usize> {
+    W::SIDES.iter().map(|side| side.actors).collect()
+}
+
 impl<W: World> Game<W> {
+    /// Fresh populations of `side.actors` brains on the `WORLD_SIZE` board.
+    #[cfg(test)]
     pub fn new(seed: u64) -> Self {
+        Self::start(&default_counts::<W>(), crate::world::WORLD_SIZE, seed)
+    }
+
+    /// Fresh populations of `counts[s]` brains, at least 2 each, on a `size` board the world
+    /// can be played on.
+    pub fn start(counts: &[usize], size: Vec2, seed: u64) -> Self {
         let populations: Vec<Population<f32>> = W::SIDES
             .iter()
-            .map(|side| Population::new(side.actors, side.senses, W::CONTROLS))
+            .zip(counts)
+            .map(|(side, &count)| Population::new(count, side.senses, W::CONTROLS))
             .collect();
-        let counts: Vec<usize> = W::SIDES.iter().map(|side| side.actors).collect();
         Self {
-            world: W::new(&counts, seed),
+            world: W::new(counts, size, seed),
             settled: populations.clone(),
             populations,
             generation: 0,
