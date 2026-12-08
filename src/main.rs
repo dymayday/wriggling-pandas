@@ -4,7 +4,6 @@ mod fighter;
 mod game;
 #[cfg(test)]
 mod pair;
-#[allow(dead_code)]
 mod reef;
 mod rings;
 mod world;
@@ -22,6 +21,7 @@ use bevy::window::ExitCondition;
 use crate::bees::garden::Garden;
 use crate::fighter::arena::Arena;
 use crate::game::Game;
+use crate::reef::lagoon::Lagoon;
 use crate::world::{ROUND_TICKS, WORLD_HEIGHT, WORLD_WIDTH, World};
 
 /// Ticks between two shots of a burst.
@@ -69,6 +69,7 @@ impl ShotRequest {
 enum Mode {
     Fighter,
     Bees,
+    Reef,
 }
 
 /// The mode named by the first command-line word; no word is the fighter mode.
@@ -76,10 +77,12 @@ fn mode(word: Option<&str>) -> Result<Mode, String> {
     match word {
         None | Some(Arena::NAME) => Ok(Mode::Fighter),
         Some(Garden::NAME) => Ok(Mode::Bees),
+        Some(Lagoon::NAME) => Ok(Mode::Reef),
         Some(word) => Err(format!(
-            "Unknown mode '{word}'. Modes: {}, {}.",
+            "Unknown mode '{word}'. Modes: {}, {}, {}.",
             Arena::NAME,
-            Garden::NAME
+            Garden::NAME,
+            Lagoon::NAME
         )),
     }
 }
@@ -89,6 +92,7 @@ fn main() -> AppExit {
     match mode(word.as_deref().map(|w| w.to_string_lossy()).as_deref()) {
         Ok(Mode::Fighter) => run::<Arena>(fighter::draw::plugin),
         Ok(Mode::Bees) => run::<Garden>(bees::draw::plugin),
+        Ok(Mode::Reef) => run::<Lagoon>(reef::draw::plugin),
         Err(e) => {
             eprintln!("{e}");
             AppExit::error()
@@ -293,9 +297,14 @@ mod tests {
         assert_eq!(mode(None), Ok(Mode::Fighter));
         assert_eq!(mode(Some(Arena::NAME)), Ok(Mode::Fighter));
         assert_eq!(mode(Some(Garden::NAME)), Ok(Mode::Bees));
-        for word in ["Bees", "bee", "--help", "", "reef"] {
+        assert_eq!(mode(Some(Lagoon::NAME)), Ok(Mode::Reef));
+        for word in ["Bees", "bee", "--help", "", "lagoon"] {
             let err = mode(Some(word)).unwrap_err();
             assert!(err.contains("fighter") && err.contains("bees"), "{err}");
         }
+        assert_eq!(
+            mode(Some("lagoon")).unwrap_err(),
+            "Unknown mode 'lagoon'. Modes: fighter, bees, reef."
+        );
     }
 }
