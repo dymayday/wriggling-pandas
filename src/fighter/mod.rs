@@ -1,6 +1,10 @@
 //! This is where all our actors will be stored.
 
+pub mod arena;
 mod bullet;
+pub mod colors;
+pub mod draw;
+pub mod input;
 mod panda;
 mod sensor;
 
@@ -8,13 +12,11 @@ pub use self::bullet::*;
 pub use self::panda::*;
 pub use self::sensor::*;
 
-use crate::color_picker::BLACK2;
-use crate::gameboard_controller::InputState;
+use crate::fighter::colors::BLACK2;
+use crate::fighter::input::InputState;
+use crate::world::{WORLD_HEIGHT, WORLD_WIDTH};
 use bevy::prelude::*;
 
-// The size of the gameboard in world units. The camera scales it to fit the window.
-pub const WORLD_WIDTH: f32 = 960.0;
-pub const WORLD_HEIGHT: f32 = 540.0;
 // The area around a panda that trigger some score.
 const HITBOX_SIZE: f32 = 5.0;
 // The radius of the hitbox.

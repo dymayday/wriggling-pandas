@@ -1,0 +1,827 @@
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use bevy::input::ButtonState;
+use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
+use bevy::prelude::*;
+use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use fluffy_penguin::genetic_algorithm::Population;
+
+use crate::game::{EVOLVE_INTERVAL, Game};
+use crate::rings;
+use crate::world::World;
+
+pub const TICKS_PER_SECOND: f64 = 90.0;
+/// Wall-clock time per frame spent simulating extra ticks while fast-forwarding.
+const FAST_FORWARD_BUDGET: Duration = Duration::from_millis(10);
+const FONT_SIZE: f32 = 12.0;
+/// Key bindings, printed to the terminal at start and shown on screen.
+const CONTROLS: &[&str] = &[
+    "Up/Down arrows: change the simulation's speed",
+    "N: reset the speed",
+    "E: finish the current round",
+    "G + digits + Enter: fast-forward to a generation",
+    "Esc: cancel fast-forward or typing, else quit",
+    "S: save the last settled population, L: load last save",
+    "T: print the scores to the terminal",
+    "R: render each brain to dot/svg in tmp/<mode>/ (needs Graphviz)",
+    "P: screenshot to tmp/screenshot.png",
+    "?: show/hide this panel",
+];
+/// Physical digit keys (top row, numpad), so typing a generation works on any layout.
+const DIGIT_KEYS: [(KeyCode, KeyCode); 10] = [
+    (KeyCode::Digit0, KeyCode::Numpad0),
+    (KeyCode::Digit1, KeyCode::Numpad1),
+    (KeyCode::Digit2, KeyCode::Numpad2),
+    (KeyCode::Digit3, KeyCode::Numpad3),
+    (KeyCode::Digit4, KeyCode::Numpad4),
+    (KeyCode::Digit5, KeyCode::Numpad5),
+    (KeyCode::Digit6, KeyCode::Numpad6),
+    (KeyCode::Digit7, KeyCode::Numpad7),
+    (KeyCode::Digit8, KeyCode::Numpad8),
+    (KeyCode::Digit9, KeyCode::Numpad9),
+];
+
+/// The systems that change the game state in `Update`. What shows the game runs after them.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Simulation;
+
+/// Where saves go. A resource so tests can point it at a temporary directory.
+#[derive(Resource)]
+struct SaveDir(PathBuf);
+/// With this resource the evolve rounds are not saved: a screenshot run must not become the
+/// save that `L` loads next.
+#[derive(Resource)]
+pub struct NoAutosave;
+/// Marks the controls panel.
+#[derive(Component)]
+struct ControlsPanel;
+/// The current ticks per real second. Kept here because Bevy stores the timestep rounded
+/// to whole nanoseconds, so reading the rate back from it would drift.
+#[derive(Resource)]
+struct Speed(f64);
+/// One line of the HUD, by its index in `hud_lines`.
+#[derive(Component)]
+struct HudLine(usize);
+
+/// Where a mode's saves go: `tmp/save/<W::NAME>`.
+pub fn save_dir<W: World>() -> PathBuf {
+    Path::new("tmp/save").join(W::NAME)
+}
+
+pub fn plugin<W: World>(app: &mut App) {
+    print_controls();
+    let seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos() as u64;
+    systems(app, Game::<W>::new(seed), save_dir::<W>());
+    app.add_systems(Startup, spawn_hud)
+        .add_systems(Update, hud::<W>.after(Simulation))
+        .add_plugins(rings::plugin::<W>);
+}
+
+/// Everything but the on-screen text: resources and the tick, key, fast-forward and
+/// autosave systems. `plugin` calls it with a clock-seeded game and `save_dir::<W>()`.
+fn systems<W: World>(app: &mut App, game: Game<W>, save_dir: PathBuf) {
+    app.insert_resource(Time::<Fixed>::from_hz(TICKS_PER_SECOND))
+        .insert_resource(Speed(TICKS_PER_SECOND))
+        .insert_resource(game)
+        .insert_resource(SaveDir(save_dir))
+        .add_systems(FixedUpdate, tick::<W>)
+        .add_systems(PreUpdate, keys::<W>.after(bevy::input::InputSystems))
+        .add_systems(Update, fast_forward::<W>.in_set(Simulation));
+}
+
+fn print_controls() {
+    println!();
+    println!("{:*<70}", "");
+    println!("* {: ^66} *", "Welcome !");
+    println!("* {: <66} *", "How to play:");
+    for line in CONTROLS {
+        println!("* {: <66} *", line);
+    }
+    println!("{:*<70}", "");
+    println!();
+}
+
+fn spawn_hud(mut commands: Commands, asset_server: Res<AssetServer>) {
+    let font = TextFont {
+        font: asset_server.load("FiraSans-Regular.ttf").into(),
+        font_size: FontSize::Px(FONT_SIZE),
+        ..default()
+    };
+    let backdrop = BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6));
+    commands
+        .spawn((
+            Text::default(),
+            font.clone(),
+            backdrop,
+            Node {
+                position_type: PositionType::Absolute,
+                top: px(5),
+                left: px(10),
+                padding: UiRect::all(px(4)),
+                ..default()
+            },
+        ))
+        .with_children(|parent| {
+            for i in 0..4 {
+                parent.spawn((TextSpan::default(), font.clone(), HudLine(i)));
+            }
+        });
+
+    commands.spawn((
+        Text::new(CONTROLS.join("\n")),
+        ControlsPanel,
+        font,
+        backdrop,
+        Node {
+            position_type: PositionType::Absolute,
+            bottom: px(5),
+            right: px(10),
+            padding: UiRect::all(px(4)),
+            ..default()
+        },
+    ));
+}
+
+/// The round's scores, best first. A specimen's number is its actor's slot, the number `R`
+/// gives its brain's file.
+fn scores_table<W: World>(game: &Game<W>) -> String {
+    let mut table = format!(
+        "Scores, generation {}, {} ticks left\nrank  specimen  score  {}",
+        game.generation,
+        game.countdown,
+        W::TALLY_COLUMN
+    );
+    for (rank, slot) in game.ranking().into_iter().enumerate() {
+        table += &format!(
+            "\n{:4}  {slot:8}  {:5}  {:5}",
+            rank + 1,
+            game.world.score(slot),
+            game.world.tally_of(slot)
+        );
+    }
+    table
+}
+
+/// The four HUD lines, top to bottom.
+fn hud_lines<W: World>(game: &Game<W>) -> [String; 4] {
+    let top: Vec<String> = game
+        .top(3)
+        .into_iter()
+        .map(|slot| format!("{slot}: {}", game.world.score(slot)))
+        .collect();
+    let top = if top.is_empty() {
+        "-".to_string()
+    } else {
+        top.join("   ")
+    };
+    let best = match game.best_round {
+        Some((tally, generation)) => format!("{tally} (gen {generation})"),
+        None => "-".to_string(),
+    };
+    let status = match (&game.gen_input, game.fast_forward) {
+        (Some(typed), _) => format!("Go to generation: {typed}_"),
+        (None, Some(target)) => format!(
+            "Fast-forward → gen {target} (now gen {}, {} ticks to next gen)",
+            game.generation, game.countdown
+        ),
+        (None, None) => String::new(),
+    };
+    [
+        format!(
+            "Generation {}   Countdown {}",
+            game.generation, game.countdown
+        ),
+        format!(
+            "{} this round {}   Best round {best}",
+            W::TALLY,
+            game.tally()
+        ),
+        format!("Top 3 (gold, silver, bronze)   {top}"),
+        status,
+    ]
+}
+
+/// Each line after the first starts on a new line; an empty one takes no room.
+fn hud<W: World>(game: Res<Game<W>>, mut spans: Query<(&HudLine, &mut TextSpan)>) {
+    let lines = hud_lines(&game);
+    for (&HudLine(i), mut span) in &mut spans {
+        span.0 = match &lines[i] {
+            line if i == 0 || line.is_empty() => line.clone(),
+            line => format!("\n{line}"),
+        };
+    }
+}
+
+fn tick<W: World>(mut game: ResMut<Game<W>>, dir: Res<SaveDir>, off: Option<Res<NoAutosave>>) {
+    if game.fast_forward.is_none() && game.step() && off.is_none() {
+        save(&dir.0, &game);
+    }
+}
+
+fn fast_forward<W: World>(
+    mut game: ResMut<Game<W>>,
+    dir: Res<SaveDir>,
+    off: Option<Res<NoAutosave>>,
+) {
+    if game.run_fast_forward(FAST_FORWARD_BUDGET) && off.is_none() {
+        save(&dir.0, &game);
+    }
+}
+
+/// The generation typed after G, if it is ahead of the current one.
+fn target_generation(typed: &str, current: usize) -> Option<usize> {
+    typed.parse().ok().filter(|&n| n > current)
+}
+
+/// Ticks per second after the Up arrow (`faster`) or the Down arrow.
+fn changed_speed(hz: f64, faster: bool) -> f64 {
+    let hz = if faster { hz * 2.0 } else { hz / 2.0 };
+    hz.clamp(22.5, 1_440.0)
+}
+
+/// The file name of a save: `<date>_Population-gen<NNNNNN>.bc`.
+fn save_name(date: &str, generation: usize) -> String {
+    format!("{date}_Population-gen{generation:06}.bc")
+}
+
+/// Writes the settled population to a temporary file, reads it back, and only then renames it
+/// to its `.bc` name, so a save that was not written whole never becomes the last save.
+fn save_to<W: World>(dir: &Path, game: &Game<W>) -> Result<PathBuf, String> {
+    let date = jiff::ZonedDateTime::now().strftime("%FT%Hh%Mm%Ss");
+    let generation = game.settled.generation_counter * EVOLVE_INTERVAL;
+    let path = dir.join(save_name(&date.to_string(), generation));
+    // The process id keeps two running games from sharing one temporary file.
+    let temp = path.with_extension(format!("bc.{}.tmp", std::process::id()));
+    let temp_name = temp.to_string_lossy();
+    let published = game
+        .settled
+        .save_to_file(&temp_name)
+        .map_err(|e| format!("{e:?}"))
+        .and_then(|()| {
+            Population::<f32>::load_from_file(&temp_name)
+                .map(drop)
+                .map_err(|e| format!("it does not read back: {e:?}"))
+        })
+        .and_then(|()| std::fs::rename(&temp, &path).map_err(|e| e.to_string()));
+    if let Err(e) = published {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("Fail to save to '{}': {e}", path.display()));
+    }
+    Ok(path)
+}
+
+/// `save_to`, logged.
+fn save<W: World>(dir: &Path, game: &Game<W>) {
+    match save_to(dir, game) {
+        Ok(path) => info!("Saving Population to '{}'.", path.display()),
+        Err(e) => warn!("{e}"),
+    }
+}
+
+fn last_save(dir: &Path) -> Option<PathBuf> {
+    let pattern = format!("{}/*.bc", glob::Pattern::escape(&dir.to_string_lossy()));
+    glob::glob(&pattern).ok()?.filter_map(Result::ok).max()
+}
+
+/// Load the newest save in `dir` into the game. On any failure the game is unchanged.
+fn load_last<W: World>(dir: &Path, game: &mut Game<W>) -> Result<PathBuf, String> {
+    let path =
+        last_save(dir).ok_or_else(|| format!("No saved game found in '{}'.", dir.display()))?;
+    let population = Population::load_from_file(&path.to_string_lossy())
+        .map_err(|e| format!("Fail to load '{}': {e:?}", path.display()))?;
+    game.adopt(population)
+        .map_err(|e| format!("Refused '{}': {e}", path.display()))?;
+    Ok(path)
+}
+
+/// Runs `<name> -V`.
+fn has_program(name: &str) -> bool {
+    Command::new(name)
+        .arg("-V")
+        .output()
+        .is_ok_and(|out| out.status.success())
+}
+
+/// The digit typed by this key press: from the key's label when it is a digit, else from the
+/// physical key, so unshifted AZERTY digits and NumLock-off numpad keys still work.
+fn typed_digit(event: &KeyboardInput) -> Option<char> {
+    if let Key::Character(c) = &event.logical_key
+        && let [d] = c.as_bytes()
+        && d.is_ascii_digit()
+    {
+        return Some(char::from(*d));
+    }
+    DIGIT_KEYS
+        .iter()
+        .position(|&(top, pad)| event.key_code == top || event.key_code == pad)
+        .map(|i| char::from(b'0' + i as u8))
+}
+
+/// Handle key presses by the key's label, so any keyboard layout works. OS key repeats are
+/// honored (e.g. holding the Up arrow), except for Esc, E, ?, R, P, S, L and T so holding them never
+/// chains actions or file writes. While a generation is being typed (after G), keys only edit that input.
+fn keys<W: World>(
+    mut game: ResMut<Game<W>>,
+    (mut speed, mut time): (ResMut<Speed>, ResMut<Time<Fixed>>),
+    dir: Res<SaveDir>,
+    mut events: MessageReader<KeyboardInput>,
+    mut commands: Commands,
+    mut exit: MessageWriter<AppExit>,
+    mut controls_panel: Query<&mut Visibility, With<ControlsPanel>>,
+) {
+    let game = &mut *game;
+    for event in events.read() {
+        if event.state != ButtonState::Pressed {
+            continue;
+        }
+        let key = match &event.logical_key {
+            Key::Character(c) => c.to_lowercase(),
+            Key::ArrowUp => "arrowup".into(),
+            Key::ArrowDown => "arrowdown".into(),
+            Key::Escape => "escape".into(),
+            Key::Enter => "enter".into(),
+            Key::Backspace => "backspace".into(),
+            _ => String::new(),
+        };
+        if event.repeat
+            && matches!(
+                key.as_str(),
+                "escape" | "e" | "?" | "r" | "p" | "s" | "l" | "t"
+            )
+        {
+            continue;
+        }
+
+        if let Some(buf) = &mut game.gen_input {
+            if let Some(digit) = typed_digit(event) {
+                buf.push(digit);
+                continue;
+            }
+            match key.as_str() {
+                "backspace" => {
+                    buf.pop();
+                }
+                "escape" => game.gen_input = None,
+                "enter" => {
+                    let target = target_generation(buf, game.generation);
+                    game.gen_input = None;
+                    match target {
+                        Some(n) => {
+                            game.fast_forward = Some(n);
+                            info!("Fast-forwarding to generation {n}...");
+                        }
+                        None => warn!(
+                            "Ignored: type a generation above the current one ({}).",
+                            game.generation
+                        ),
+                    }
+                }
+                _ => (),
+            }
+            continue;
+        }
+
+        match key.as_str() {
+            "l" => match load_last(&dir.0, game) {
+                Ok(path) => info!("Loading Game from '{}'.", path.display()),
+                Err(e) => warn!("{e}"),
+            },
+            "p" => {
+                if let Err(e) = std::fs::create_dir_all("tmp") {
+                    warn!("Fail to create 'tmp/' for the screenshot: {e}");
+                }
+                commands
+                    .spawn(Screenshot::primary_window())
+                    .observe(save_to_disk("tmp/screenshot.png"));
+            }
+            "e" => {
+                if game.fast_forward.is_none() {
+                    game.fast_forward = Some(game.generation + 1);
+                    info!("Finishing round...");
+                }
+            }
+            "g" => game.gen_input = Some(String::new()),
+            "?" => controls_panel
+                .iter_mut()
+                .for_each(|mut v| v.toggle_inherited_hidden()),
+            "r" => {
+                // Per mode: both modes name their files by specimen and generation.
+                let dir = format!("tmp/{}/", W::NAME);
+                if !has_program("dot") {
+                    warn!("Cannot render: Graphviz's 'dot' is not installed.");
+                } else if let Err(e) = std::fs::create_dir_all(&dir) {
+                    warn!("Fail to create '{dir}' for the rendering: {e}");
+                } else {
+                    info!("Rendering Specimens to '{dir}'...");
+                    game.population.render(&dir, false, false);
+                }
+            }
+            "s" => save(&dir.0, game),
+            "t" => println!("{}", scores_table(game)),
+            "arrowup" | "arrowdown" | "n" => {
+                speed.0 = match key.as_str() {
+                    "n" => TICKS_PER_SECOND,
+                    up_or_down => changed_speed(speed.0, up_or_down == "arrowup"),
+                };
+                time.set_timestep_hz(speed.0);
+                info!("{} ticks per second.", speed.0);
+            }
+            "escape" => {
+                if game.fast_forward.take().is_some() {
+                    info!("Fast-forward cancelled.");
+                } else {
+                    exit.write(AppExit::Success);
+                }
+            }
+            _ => (),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bees::garden::{CONTROL_COUNT, Garden, ROUND_TICKS, SENSE_COUNT};
+    use bevy::input::ButtonState;
+    use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
+    use fluffy_penguin::genetic_algorithm::Population;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("wriggling-pandas-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A windowless app with the real systems, saving into `dir`. The first `app.update()`
+    /// only starts the app's clock; each later one moves it by exactly `frame`. So with
+    /// `Duration::ZERO` no fixed tick ever runs.
+    fn test_app(dir: &Path, frame: Duration) -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(frame));
+        app.add_message::<KeyboardInput>();
+        systems(&mut app, Game::<Garden>::new(1), dir.to_path_buf());
+        app
+    }
+
+    fn set_before_evolve(app: &mut App, target: Option<usize>) {
+        let mut game = app.world_mut().resource_mut::<Game<Garden>>();
+        game.generation = EVOLVE_INTERVAL - 1;
+        game.countdown = 1;
+        game.fast_forward = target;
+    }
+
+    /// The last save, which must be of the first structure step and hold a settled population:
+    /// no tick of the next round has proposed new weights (which would make the fitness NaN).
+    fn assert_settled_evolve_save(dir: &Path) {
+        let saved =
+            Population::<f32>::load_from_file(&last_save(dir).unwrap().to_string_lossy()).unwrap();
+        assert_eq!(saved.generation_counter, 1);
+        assert!(!saved.species[0].fitness.is_nan());
+    }
+
+    fn press(app: &mut App, key: Key) {
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::F24,
+            logical_key: key,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.update();
+    }
+
+    fn letter(c: &str) -> Key {
+        Key::Character(c.into())
+    }
+
+    fn game(app: &App) -> &Game<Garden> {
+        app.world().resource::<Game<Garden>>()
+    }
+
+    #[test]
+    fn hud_lines_follow_the_game() {
+        let mut game = Game::<Garden>::new(1);
+        assert_eq!(
+            hud_lines(&game),
+            [
+                format!("Generation 0   Countdown {ROUND_TICKS}"),
+                "Delivered this round 0   Best round -".to_string(),
+                "Top 3 (gold, silver, bronze)   -".to_string(),
+                String::new(),
+            ]
+        );
+        game.world.bees[7].score = 60;
+        game.world.bees[3].score = 110;
+        game.world.bees[3].deliveries = 2;
+        assert_eq!(
+            hud_lines(&game)[2],
+            "Top 3 (gold, silver, bronze)   3: 110   7: 60"
+        );
+        let table = scores_table(&game);
+        let rows: Vec<&str> = table.lines().collect();
+        assert_eq!(rows.len(), 2 + Garden::ACTORS);
+        assert_eq!(rows[1], "rank  specimen  score  loads");
+        assert_eq!(rows[2], "   1         3    110      2");
+        assert_eq!(rows[3], "   2         7     60      0");
+        game.world.bees[0].deliveries = 2;
+        game.best_round = Some((23, 38));
+        game.fast_forward = Some(50);
+        assert_eq!(
+            hud_lines(&game)[1],
+            "Delivered this round 4   Best round 23 (gen 38)"
+        );
+        assert_eq!(
+            hud_lines(&game)[3],
+            format!("Fast-forward → gen 50 (now gen 0, {ROUND_TICKS} ticks to next gen)")
+        );
+        game.gen_input = Some("12".into());
+        assert_eq!(hud_lines(&game)[3], "Go to generation: 12_");
+    }
+
+    #[test]
+    fn target_generation_must_be_ahead() {
+        assert_eq!(target_generation("12", 3), Some(12));
+        for bad in ["", "3", "2", "99999999999999999999999999"] {
+            assert_eq!(target_generation(bad, 3), None);
+        }
+    }
+
+    #[test]
+    fn speed_doubles_and_halves_within_bounds() {
+        assert_eq!(changed_speed(90.0, true), 180.0);
+        assert_eq!(changed_speed(90.0, false), 45.0);
+        assert_eq!(changed_speed(1_440.0, true), 1_440.0);
+        assert_eq!(changed_speed(22.5, false), 22.5);
+    }
+
+    #[test]
+    fn a_save_loads_back_and_the_newest_wins() {
+        let dir = temp_dir("roundtrip");
+        assert!(last_save(&dir).is_none());
+        let mut game = Game::<Garden>::new(1);
+        assert!(load_last(&dir, &mut game).is_err());
+        // Within one second, saves order by generation, across a change in the number of digits.
+        assert!(save_name("2026-12-07T10h00m00s", 999) < save_name("2026-12-07T10h00m00s", 1_000));
+        game.settled.generation_counter = 19;
+        let first = save_to(&dir, &game).unwrap();
+        game.settled.generation_counter = 20;
+        let second = save_to(&dir, &game).unwrap();
+        assert!(first != second && last_save(&dir) == Some(second.clone()));
+        let files: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(files.len(), 2);
+        assert!(files.iter().all(|f| f.extension() == Some("bc".as_ref())));
+
+        let mut other = Game::<Garden>::new(2);
+        assert_eq!(load_last(&dir, &mut other), Ok(second));
+        assert_eq!(other.generation, 20 * EVOLVE_INTERVAL);
+    }
+
+    #[test]
+    fn a_failed_save_creates_nothing() {
+        let dir = temp_dir("blocked");
+        // The save directory is a regular file, so neither it nor a file in it can be created.
+        let blocked = dir.join("not-a-dir");
+        std::fs::write(&blocked, b"plain").unwrap();
+        assert!(save_to(&blocked, &Game::<Garden>::new(1)).is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        assert_eq!(std::fs::read(&blocked).unwrap(), b"plain");
+    }
+
+    #[test]
+    fn a_save_made_mid_round_holds_settled_brains() {
+        let dir = temp_dir("mid-round");
+        let mut game = Game::<Garden>::new(1);
+        game.generation = EVOLVE_INTERVAL - 1;
+        game.countdown = 1;
+        game.world.bees[0].score = 5;
+        assert!(game.step()); // an evolve round: the settled copy holds scored brains
+        game.play_tick(); // the live population now holds trials
+        assert!(game.population.species[0].fitness.is_nan());
+
+        let path = save_to(&dir, &game).unwrap();
+        let saved = Population::<f32>::load_from_file(&path.to_string_lossy()).unwrap();
+        let weights = |p: &Population<f32>| -> Vec<f32> {
+            p.species[0].ann.genome.iter().map(|n| n.w).collect()
+        };
+        assert!(!saved.species[0].fitness.is_nan());
+        assert_eq!(weights(&saved), weights(&game.settled));
+        assert_ne!(weights(&saved), weights(&game.population));
+    }
+
+    #[test]
+    fn loading_garbage_leaves_the_game_alone() {
+        let dir = temp_dir("garbage");
+        std::fs::write(dir.join("9999_Population-gen000000.bc"), b"not a save").unwrap();
+        let mut game = Game::<Garden>::new(1);
+        game.generation = 5;
+        assert!(load_last(&dir, &mut game).is_err());
+        assert_eq!(
+            (game.generation, game.population.species.len()),
+            (5, Garden::ACTORS)
+        );
+
+        // A readable save of an unsafe size is refused the same way.
+        let dir = temp_dir("unsafe");
+        Population::new(2, SENSE_COUNT, CONTROL_COUNT)
+            .shrink_to(1)
+            .save_to_file(&dir.join("9999_Population-gen000000.bc").to_string_lossy())
+            .unwrap();
+        assert!(load_last(&dir, &mut game).is_err());
+        assert_eq!(
+            (game.generation, game.population.species.len()),
+            (5, Garden::ACTORS)
+        );
+    }
+
+    #[test]
+    fn saves_go_to_the_modes_folder() {
+        assert_eq!(save_dir::<Garden>(), PathBuf::from("tmp/save/bees"));
+        // And that is the folder the plugin installs.
+        let mut app = App::new();
+        plugin::<Garden>(&mut app);
+        assert_eq!(app.world().resource::<SaveDir>().0, save_dir::<Garden>());
+    }
+
+    // Pins what already holds: a save is looked for in the mode's folder only.
+
+    #[test]
+    fn a_save_one_folder_up_is_not_seen() {
+        let parent = temp_dir("one-folder-up");
+        let dir = parent.join("bees");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            parent.join("2018-01-01T00h00m00s_Population-gen050.bc"),
+            b"old",
+        )
+        .unwrap();
+        let mut game = Game::<Garden>::new(1);
+        let err = load_last(&dir, &mut game).unwrap_err();
+        assert!(err.starts_with("No saved game found"), "{err}");
+    }
+
+    #[test]
+    fn missing_program_is_detected() {
+        assert!(!has_program("wriggling-pandas-no-such-program"));
+    }
+
+    #[test]
+    fn keys_reach_the_game() {
+        let dir = temp_dir("keys");
+        let mut app = test_app(&dir, Duration::ZERO);
+        let panel = app
+            .world_mut()
+            .spawn((ControlsPanel, Visibility::Inherited))
+            .id();
+        // Bevy stores the timestep in whole nanoseconds, so compare timesteps, not rates.
+        let step_of = |hz: f64| Duration::from_secs_f64(1.0 / hz);
+        let timestep = |app: &App| app.world().resource::<Time<Fixed>>().timestep();
+
+        press(&mut app, Key::ArrowUp);
+        assert_eq!(timestep(&app), step_of(180.0));
+        press(&mut app, Key::ArrowDown);
+        press(&mut app, Key::ArrowDown);
+        assert_eq!(timestep(&app), step_of(45.0));
+        press(&mut app, letter("n"));
+        assert_eq!(timestep(&app), step_of(90.0));
+
+        press(&mut app, letter("?"));
+        assert_eq!(
+            app.world().get::<Visibility>(panel),
+            Some(&Visibility::Hidden)
+        );
+
+        // E finishes the round and stops before the next one. (No assertion between the key
+        // and the loop: the same frame already fast-forwards for its time budget.)
+        press(&mut app, letter("e"));
+        while game(&app).fast_forward.is_some() {
+            app.update();
+        }
+        assert_eq!(
+            (game(&app).generation, game(&app).countdown),
+            (1, ROUND_TICKS)
+        );
+
+        // Nothing is saved by starting, nor by a round that was not an evolve round.
+        assert_eq!(last_save(&dir).is_some(), EVOLVE_INTERVAL == 1);
+        press(&mut app, letter("s"));
+        assert!(last_save(&dir).is_some());
+        app.world_mut().resource_mut::<Game<Garden>>().generation = 77;
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::F24,
+            logical_key: letter("l"),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: true,
+            window: Entity::PLACEHOLDER,
+        });
+        app.update();
+        assert_eq!(game(&app).generation, 77); // a held L does not load again and again
+        press(&mut app, letter("l"));
+        assert_eq!(game(&app).generation, usize::from(EVOLVE_INTERVAL == 1));
+
+        press(&mut app, letter("g"));
+        press(&mut app, letter("7"));
+        press(&mut app, Key::Escape); // cancels the typing only
+        assert_eq!(
+            (game(&app).gen_input.clone(), game(&app).fast_forward),
+            (None, None)
+        );
+        press(&mut app, letter("g"));
+        for digit in ["9", "9", "9"] {
+            press(&mut app, letter(digit));
+        }
+        press(&mut app, Key::Enter); // far enough ahead that one frame cannot reach it
+        assert_eq!(game(&app).fast_forward, Some(999));
+        press(&mut app, Key::Escape); // cancels the fast-forward, does not quit
+        assert_eq!(game(&app).fast_forward, None);
+        assert!(app.should_exit().is_none());
+
+        press(&mut app, Key::Escape); // nothing left to cancel: quit
+        assert!(app.should_exit().is_some());
+    }
+
+    #[test]
+    fn fast_forward_saves_an_evolve_round_at_once() {
+        let dir = temp_dir("autosave-fast");
+        let mut app = test_app(&dir, Duration::ZERO);
+        set_before_evolve(&mut app, Some(EVOLVE_INTERVAL + 5));
+        app.update(); // the one remaining tick ends the round; the target is still ahead
+        assert_settled_evolve_save(&dir);
+        assert_eq!(game(&app).fast_forward, Some(EVOLVE_INTERVAL + 5));
+    }
+
+    #[test]
+    fn no_autosave_saves_no_evolve_round() {
+        let dir = temp_dir("no-autosave");
+        // Fast-forwarding, then at normal speed: the two systems that save.
+        let two_ticks = Duration::from_secs_f64(2.5 / TICKS_PER_SECOND);
+        for (frame, target) in [
+            (Duration::ZERO, Some(EVOLVE_INTERVAL + 5)),
+            (two_ticks, None),
+        ] {
+            let mut app = test_app(&dir, frame);
+            app.insert_resource(NoAutosave);
+            set_before_evolve(&mut app, target);
+            for _ in 0..4 {
+                if game(&app).generation == EVOLVE_INTERVAL {
+                    break;
+                }
+                app.update();
+            }
+            assert_eq!(game(&app).generation, EVOLVE_INTERVAL);
+            assert_eq!(last_save(&dir), None);
+        }
+    }
+
+    #[test]
+    fn fixed_ticks_wait_while_fast_forwarding() {
+        let dir = temp_dir("gate");
+        // Each frame has clock for two fixed ticks. Without the gate they would run first, end
+        // the round, and play a tick of the target round before the fast-forward could stop.
+        let mut app = test_app(&dir, Duration::from_secs_f64(2.5 / TICKS_PER_SECOND));
+        app.update(); // starts the clock
+        {
+            let mut game = app.world_mut().resource_mut::<Game<Garden>>();
+            game.countdown = 1;
+            game.fast_forward = Some(game.generation + 1);
+        }
+        let target = game(&app).generation + 1;
+        app.update();
+        assert_eq!(
+            (game(&app).generation, game(&app).fast_forward),
+            (target, None)
+        );
+        assert_eq!(game(&app).countdown, ROUND_TICKS);
+    }
+
+    #[test]
+    fn normal_speed_saves_an_evolve_round_before_the_next_tick() {
+        let dir = temp_dir("autosave-fixed");
+        // Two and a half ticks of clock per frame: the frame that ends the round also plays a
+        // tick of the next one, and the save must have been written in between.
+        let mut app = test_app(&dir, Duration::from_secs_f64(2.5 / TICKS_PER_SECOND));
+        set_before_evolve(&mut app, None);
+        for _ in 0..4 {
+            if game(&app).generation == EVOLVE_INTERVAL {
+                break;
+            }
+            app.update();
+        }
+        assert_eq!(game(&app).generation, EVOLVE_INTERVAL);
+        assert!(game(&app).countdown < ROUND_TICKS); // the next round has started in the game...
+        assert!(game(&app).population.species[0].fitness.is_nan());
+        assert_settled_evolve_save(&dir); // ...but not in the save
+    }
+}
