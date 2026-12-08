@@ -134,7 +134,7 @@ mod tests {
         app.add_systems(Update, sync_score_list);
         app.update();
         let list = rows(&mut app);
-        assert_eq!(list.len(), Arena::ACTORS);
+        assert_eq!(list.len(), Arena::SIDES[0].actors);
         assert_eq!(list[0], (0, "  0 :    0\n".to_string()));
         assert_eq!(list[4], (4, "  4 :    0\n".to_string()));
         // A score that changes later shows.
@@ -144,10 +144,10 @@ mod tests {
 
         // A loaded swarm of another size: the arena and the list have exactly that many pandas.
         for pandas in [5, 40] {
-            let saved = Population::new(pandas, Arena::SENSES, Arena::CONTROLS);
+            let saved = Population::new(pandas, Arena::SIDES[0].senses, Arena::CONTROLS);
             app.world_mut()
                 .resource_mut::<Game<Arena>>()
-                .adopt(saved)
+                .adopt(vec![saved])
                 .unwrap();
             app.update();
             app.update();

@@ -712,13 +712,13 @@ mod tests {
         app.update();
         assert_eq!(
             (count::<BeeSprite>(&mut app), count::<BeeShadow>(&mut app)),
-            (Garden::ACTORS, Garden::ACTORS)
+            (Garden::SIDES[0].actors, Garden::SIDES[0].actors)
         );
         for bees in [16, 64, 24] {
             let saved = Population::new(bees, SENSE_COUNT, CONTROL_COUNT);
             app.world_mut()
                 .resource_mut::<Game<Garden>>()
-                .adopt(saved)
+                .adopt(vec![saved])
                 .unwrap();
             app.update();
             assert_eq!(
@@ -825,7 +825,7 @@ mod tests {
         app.update();
         app.update();
         let before = widths(&mut app);
-        assert_eq!(before.len(), 2 * Garden::ACTORS);
+        assert_eq!(before.len(), 2 * Garden::SIDES[0].actors);
         app.update();
         app.update();
         let after = widths(&mut app);

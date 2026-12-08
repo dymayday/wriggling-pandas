@@ -2,7 +2,7 @@
 
 use super::colors::COLOR_ARRAY;
 use super::{AI_ENGINE_INPUT_LEN, AI_ENGINE_OUTPUT_LEN, Body, Bullet, HITBOX_RADIUS, Panda};
-use crate::world::World;
+use crate::world::{Side, World};
 use bevy::math::Vec2;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
@@ -47,28 +47,31 @@ impl Arena {
 
 impl World for Arena {
     const NAME: &'static str = "fighter";
-    const ACTORS: usize = 32;
-    const SENSES: usize = AI_ENGINE_INPUT_LEN;
+    const SIDES: &'static [Side] = &[Side {
+        name: "pandas",
+        actors: 32,
+        senses: AI_ENGINE_INPUT_LEN,
+        radius: HITBOX_RADIUS,
+        tally: "Hits",
+        tally_column: "hits",
+    }];
     const CONTROLS: usize = AI_ENGINE_OUTPUT_LEN;
-    const ACTOR_RADIUS: f32 = HITBOX_RADIUS;
-    const TALLY: &'static str = "Hits";
-    const TALLY_COLUMN: &'static str = "hits";
     type Senses = [f32; AI_ENGINE_INPUT_LEN];
     type Controls = [f32; AI_ENGINE_OUTPUT_LEN];
 
-    fn new(actors: usize, seed: u64) -> Self {
+    fn new(counts: &[usize], seed: u64) -> Self {
         let mut arena = Arena {
             pandas: Vec::new(),
             bullets: Vec::new(),
             rng: StdRng::seed_from_u64(seed),
         };
-        arena.reset(actors);
+        arena.reset(counts);
         arena
     }
 
-    fn reset(&mut self, actors: usize) {
+    fn reset(&mut self, counts: &[usize]) {
         let rng = &mut self.rng;
-        self.pandas = (0..actors)
+        self.pandas = (0..counts[0])
             .map(|tag| Panda::new(tag, COLOR_ARRAY[tag % COLOR_ARRAY.len()], rng))
             .collect();
         self.bullets.clear();
@@ -129,7 +132,7 @@ mod tests {
 
     /// `n` pandas standing 300 apart on one line (out of each other's sight), no bullets.
     fn arena(n: usize) -> Arena {
-        let mut a = <Arena as World>::new(n, 1);
+        let mut a = <Arena as World>::new(&[n], 1);
         for (i, p) in a.pandas.iter_mut().enumerate() {
             p.pos = Vec2::new(100.0 + 300.0 * i as f32, 270.0);
         }
@@ -145,13 +148,15 @@ mod tests {
 
     #[test]
     fn the_arena_is_the_fighter_world() {
+        let side = &Arena::SIDES[0];
+        assert_eq!(Arena::SIDES.len(), 1);
         assert_eq!(
-            (Arena::NAME, Arena::ACTORS, Arena::SENSES, Arena::CONTROLS),
+            (Arena::NAME, side.actors, side.senses, Arena::CONTROLS),
             ("fighter", 32, 8, 7)
         );
         assert_eq!(
-            (Arena::TALLY, Arena::TALLY_COLUMN, Arena::ACTOR_RADIUS),
-            ("Hits", "hits", 2.5)
+            (side.name, side.tally, side.tally_column, side.radius),
+            ("pandas", "Hits", "hits", 2.5)
         );
     }
 
@@ -254,7 +259,7 @@ mod tests {
     #[test]
     fn the_same_seed_plays_the_same_round() {
         let play = || {
-            let mut a = <Arena as World>::new(8, 7);
+            let mut a = <Arena as World>::new(&[8], 7);
             // Forward, turning, sensors opening, firing.
             let busy = [1.0, 0.0, 0.5, 0.0, 0.3, 0.0, 1.0];
             for _ in 0..200 {
@@ -268,7 +273,7 @@ mod tests {
         assert!(first.1 > 0, "pandas that fire leave bullets");
         // The seed is what places the pandas.
         let layout = |seed: u64| -> Vec<Vec2> {
-            let a = <Arena as World>::new(8, seed);
+            let a = <Arena as World>::new(&[8], seed);
             a.pandas.iter().map(|p| p.pos).collect()
         };
         assert_eq!(layout(7), layout(7));
@@ -277,7 +282,7 @@ mod tests {
 
     #[test]
     fn reset_starts_the_round_over() {
-        let mut a = <Arena as World>::new(8, 7);
+        let mut a = <Arena as World>::new(&[8], 7);
         let first: Vec<Vec2> = a.pandas.iter().map(|p| p.pos).collect();
         for _ in 0..10 {
             a.advance(&[[1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 1.0]; 8]);
@@ -285,7 +290,7 @@ mod tests {
         assert!(!a.bullets.is_empty());
         a.pandas[0].score = 99;
         a.pandas[0].hits = 3;
-        a.reset(5);
+        a.reset(&[5]);
         assert_eq!(a.pandas.len(), 5);
         assert!(a.bullets.is_empty());
         for i in 0..5 {
@@ -305,13 +310,13 @@ mod tests {
     #[test]
     fn the_shell_plays_a_fighter_round_through_an_evolve() {
         let mut game = Game::<Arena>::new(1);
-        assert_eq!(game.population.species.len(), Arena::ACTORS);
+        assert_eq!(game.populations[0].species.len(), Arena::SIDES[0].actors);
         // An ordinary round: no evolve.
         for _ in 0..ROUND_TICKS {
             assert!(!game.step());
         }
         assert_eq!((game.generation, game.countdown), (1, ROUND_TICKS));
-        assert_eq!(game.population.generation_counter, 0);
+        assert_eq!(game.populations[0].generation_counter, 0);
         // An evolve round.
         game.generation = EVOLVE_INTERVAL - 1;
         let mut ticks = 0;
@@ -326,14 +331,14 @@ mod tests {
         );
         assert_eq!(
             (
-                game.population.generation_counter,
-                game.settled.generation_counter
+                game.populations[0].generation_counter,
+                game.settled[0].generation_counter
             ),
             (1, 1)
         );
-        assert_eq!(game.world.pandas.len(), Arena::ACTORS);
+        assert_eq!(game.world.pandas.len(), Arena::SIDES[0].actors);
         assert!(game.world.bullets.is_empty());
-        assert!((0..Arena::ACTORS).all(|i| game.world.score(i) == 0));
+        assert!((0..Arena::SIDES[0].actors).all(|i| game.world.score(i) == 0));
     }
 
     #[test]
@@ -342,7 +347,7 @@ mod tests {
         game.generation = 4;
         game.world.pandas[0].score = 33;
         let bees = Population::new(48, 12, 3);
-        assert!(game.adopt(bees).is_err());
+        assert!(game.adopt(vec![bees]).is_err());
         // Refused, and nothing changed: the brains are still the fighter's own.
         assert_eq!(
             (
@@ -350,21 +355,28 @@ mod tests {
                 game.world.pandas.len(),
                 game.world.score(0)
             ),
-            (4, Arena::ACTORS, 33)
+            (4, Arena::SIDES[0].actors, 33)
         );
         assert_eq!(
-            (game.population.species.len(), game.settled.species.len()),
-            (Arena::ACTORS, Arena::ACTORS)
+            (
+                game.populations[0].species.len(),
+                game.settled[0].species.len()
+            ),
+            (Arena::SIDES[0].actors, Arena::SIDES[0].actors)
         );
     }
 
     #[test]
     fn two_pandas_have_two_ranks() {
         let mut game = Game::<Arena>::new(1);
-        game.adopt(Population::new(2, Arena::SENSES, Arena::CONTROLS))
-            .unwrap();
+        game.adopt(vec![Population::new(
+            2,
+            Arena::SIDES[0].senses,
+            Arena::CONTROLS,
+        )])
+        .unwrap();
         game.world.pandas[1].score = 33;
-        assert_eq!(game.ranking(), [1, 0]);
-        assert_eq!(game.top(3), [1]);
+        assert_eq!(game.ranking(0), [1, 0]);
+        assert_eq!(game.top(0, 3), [1]);
     }
 }
