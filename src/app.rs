@@ -154,14 +154,15 @@ fn scores_table<W: World>(game: &Game<W>) -> String {
         "Scores, generation {}, {} ticks left\nrank  specimen  score  {}",
         game.generation,
         game.countdown,
-        W::TALLY_COLUMN
+        W::SIDES[0].tally_column
     );
-    for (rank, slot) in game.ranking().into_iter().enumerate() {
+    for (rank, specimen) in game.ranking(0).into_iter().enumerate() {
+        let actor = game.actor(0, specimen);
         table += &format!(
-            "\n{:4}  {slot:8}  {:5}  {:5}",
+            "\n{:4}  {specimen:8}  {:5}  {:5}",
             rank + 1,
-            game.world.score(slot),
-            game.world.tally_of(slot)
+            game.world.score(actor),
+            game.world.tally_of(actor)
         );
     }
     table
@@ -170,16 +171,16 @@ fn scores_table<W: World>(game: &Game<W>) -> String {
 /// The four HUD lines, top to bottom.
 fn hud_lines<W: World>(game: &Game<W>) -> [String; 4] {
     let top: Vec<String> = game
-        .top(3)
+        .top(0, 3)
         .into_iter()
-        .map(|slot| format!("{slot}: {}", game.world.score(slot)))
+        .map(|specimen| format!("{specimen}: {}", game.world.score(game.actor(0, specimen))))
         .collect();
     let top = if top.is_empty() {
         "-".to_string()
     } else {
         top.join("   ")
     };
-    let best = match game.best_round {
+    let best = match game.best_round[0] {
         Some((tally, generation)) => format!("{tally} (gen {generation})"),
         None => "-".to_string(),
     };
@@ -198,8 +199,8 @@ fn hud_lines<W: World>(game: &Game<W>) -> [String; 4] {
         ),
         format!(
             "{} this round {}   Best round {best}",
-            W::TALLY,
-            game.tally()
+            W::SIDES[0].tally,
+            game.tally(0)
         ),
         format!("Top 3 (gold, silver, bronze)   {top}"),
         status,
@@ -253,13 +254,12 @@ fn save_name(date: &str, generation: usize) -> String {
 /// to its `.bc` name, so a save that was not written whole never becomes the last save.
 fn save_to<W: World>(dir: &Path, game: &Game<W>) -> Result<PathBuf, String> {
     let date = jiff::ZonedDateTime::now().strftime("%FT%Hh%Mm%Ss");
-    let generation = game.settled.generation_counter * EVOLVE_INTERVAL;
+    let generation = game.settled[0].generation_counter * EVOLVE_INTERVAL;
     let path = dir.join(save_name(&date.to_string(), generation));
     // The process id keeps two running games from sharing one temporary file.
     let temp = path.with_extension(format!("bc.{}.tmp", std::process::id()));
     let temp_name = temp.to_string_lossy();
-    let published = game
-        .settled
+    let published = game.settled[0]
         .save_to_file(&temp_name)
         .map_err(|e| format!("{e:?}"))
         .and_then(|()| {
@@ -294,7 +294,7 @@ fn load_last<W: World>(dir: &Path, game: &mut Game<W>) -> Result<PathBuf, String
         last_save(dir).ok_or_else(|| format!("No saved game found in '{}'.", dir.display()))?;
     let population = Population::load_from_file(&path.to_string_lossy())
         .map_err(|e| format!("Fail to load '{}': {e:?}", path.display()))?;
-    game.adopt(population)
+    game.adopt(vec![population])
         .map_err(|e| format!("Refused '{}': {e}", path.display()))?;
     Ok(path)
 }
@@ -418,7 +418,7 @@ fn keys<W: World>(
                     warn!("Fail to create '{dir}' for the rendering: {e}");
                 } else {
                     info!("Rendering Specimens to '{dir}'...");
-                    game.population.render(&dir, false, false);
+                    game.populations[0].render(&dir, false, false);
                 }
             }
             "s" => save(&dir.0, game),
@@ -528,12 +528,12 @@ mod tests {
         );
         let table = scores_table(&game);
         let rows: Vec<&str> = table.lines().collect();
-        assert_eq!(rows.len(), 2 + Garden::ACTORS);
+        assert_eq!(rows.len(), 2 + Garden::SIDES[0].actors);
         assert_eq!(rows[1], "rank  specimen  score  loads");
         assert_eq!(rows[2], "   1         3    110      2");
         assert_eq!(rows[3], "   2         7     60      0");
         game.world.bees[0].deliveries = 2;
-        game.best_round = Some((23, 38));
+        game.best_round = vec![Some((23, 38))];
         game.fast_forward = Some(50);
         assert_eq!(
             hud_lines(&game)[1],
@@ -571,9 +571,9 @@ mod tests {
         assert!(load_last(&dir, &mut game).is_err());
         // Within one second, saves order by generation, across a change in the number of digits.
         assert!(save_name("2026-12-07T10h00m00s", 999) < save_name("2026-12-07T10h00m00s", 1_000));
-        game.settled.generation_counter = 19;
+        game.settled[0].generation_counter = 19;
         let first = save_to(&dir, &game).unwrap();
-        game.settled.generation_counter = 20;
+        game.settled[0].generation_counter = 20;
         let second = save_to(&dir, &game).unwrap();
         assert!(first != second && last_save(&dir) == Some(second.clone()));
         let files: Vec<PathBuf> = std::fs::read_dir(&dir)
@@ -608,7 +608,7 @@ mod tests {
         game.world.bees[0].score = 5;
         assert!(game.step()); // an evolve round: the settled copy holds scored brains
         game.play_tick(); // the live population now holds trials
-        assert!(game.population.species[0].fitness.is_nan());
+        assert!(game.populations[0].species[0].fitness.is_nan());
 
         let path = save_to(&dir, &game).unwrap();
         let saved = Population::<f32>::load_from_file(&path.to_string_lossy()).unwrap();
@@ -616,8 +616,8 @@ mod tests {
             p.species[0].ann.genome.iter().map(|n| n.w).collect()
         };
         assert!(!saved.species[0].fitness.is_nan());
-        assert_eq!(weights(&saved), weights(&game.settled));
-        assert_ne!(weights(&saved), weights(&game.population));
+        assert_eq!(weights(&saved), weights(&game.settled[0]));
+        assert_ne!(weights(&saved), weights(&game.populations[0]));
     }
 
     #[test]
@@ -628,8 +628,8 @@ mod tests {
         game.generation = 5;
         assert!(load_last(&dir, &mut game).is_err());
         assert_eq!(
-            (game.generation, game.population.species.len()),
-            (5, Garden::ACTORS)
+            (game.generation, game.populations[0].species.len()),
+            (5, Garden::SIDES[0].actors)
         );
 
         // A readable save of an unsafe size is refused the same way.
@@ -640,8 +640,8 @@ mod tests {
             .unwrap();
         assert!(load_last(&dir, &mut game).is_err());
         assert_eq!(
-            (game.generation, game.population.species.len()),
-            (5, Garden::ACTORS)
+            (game.generation, game.populations[0].species.len()),
+            (5, Garden::SIDES[0].actors)
         );
     }
 
@@ -821,7 +821,7 @@ mod tests {
         }
         assert_eq!(game(&app).generation, EVOLVE_INTERVAL);
         assert!(game(&app).countdown < ROUND_TICKS); // the next round has started in the game...
-        assert!(game(&app).population.species[0].fitness.is_nan());
+        assert!(game(&app).populations[0].species[0].fitness.is_nan());
         assert_settled_evolve_save(&dir); // ...but not in the save
     }
 }

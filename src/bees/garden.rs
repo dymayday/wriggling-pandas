@@ -4,7 +4,7 @@ use bevy::math::Vec2;
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
-use crate::world::World;
+use crate::world::{Eyes, Side, World};
 pub use crate::world::{ROUND_TICKS, WORLD_HEIGHT, WORLD_WIDTH};
 
 pub const HIVE: Vec2 = Vec2::new(WORLD_WIDTH / 2.0, WORLD_HEIGHT / 2.0);
@@ -145,43 +145,24 @@ impl Garden {
         let (forward, right) = (Vec2::new(sin, cos), Vec2::new(cos, -sin));
         // Positive when `d` points to the bee's right.
         let bearing = |d: Vec2| d.dot(right).atan2(d.dot(forward));
-        // [left, right]: the closeness of the nearest of `things` in each eye's wedge and range.
-        // Closeness never rises with centre distance, so the nearest thing has the highest.
-        let eyes = |things: &[Vec2], radius: f32, range: f32| {
-            let mut seen = [0.0_f32; 2];
-            for &t in things {
-                let d = t - b.pos;
-                let gap = (d.length() - radius - BEE_RADIUS).max(0.0);
-                if gap >= range {
-                    continue;
-                }
-                let closeness = 1.0 - gap / range;
-                let on_top = d.length() < 1e-3;
-                let deg = bearing(d).to_degrees();
-                for (eye, wedge) in [
-                    -EYE_OUTER_DEG..=EYE_INNER_DEG,
-                    -EYE_INNER_DEG..=EYE_OUTER_DEG,
-                ]
-                .iter()
-                .enumerate()
-                {
-                    if on_top || wedge.contains(&deg) {
-                        seen[eye] = seen[eye].max(closeness);
-                    }
-                }
-            }
-            seen
+        let eyes = Eyes {
+            pos: b.pos,
+            heading: b.heading,
+            radius: BEE_RADIUS,
+            inner_deg: EYE_INNER_DEG,
+            outer_deg: EYE_OUTER_DEG,
         };
 
         let flowers = if b.carrying {
             [0.0; 2]
         } else {
-            eyes(&self.flowers, FLOWER_RADIUS, EYE_RANGE)
+            eyes.nearest(self.flowers.iter().copied(), FLOWER_RADIUS, EYE_RANGE)
         };
         let want_water = (1.0 - 2.0 * b.thirst()).max(0.0);
-        let ponds =
-            eyes(&self.ponds, POND_RADIUS, WORLD_WIDTH.hypot(WORLD_HEIGHT)).map(|c| c * want_water);
-        let traps = eyes(&self.traps, TRAP_RADIUS, EYE_RANGE);
+        let ponds = eyes
+            .nearest(self.ponds, POND_RADIUS, WORLD_WIDTH.hypot(WORLD_HEIGHT))
+            .map(|c| c * want_water);
+        let traps = eyes.nearest(self.traps, TRAP_RADIUS, EYE_RANGE);
         let to_hive = HIVE - b.pos;
         let (hive_sin, hive_cos) = if b.carrying && to_hive.length() >= 1e-3 {
             bearing(to_hive).sin_cos()
@@ -299,20 +280,23 @@ impl Garden {
 
 impl World for Garden {
     const NAME: &'static str = "bees";
-    const ACTORS: usize = 48;
-    const SENSES: usize = SENSE_COUNT;
+    const SIDES: &'static [Side] = &[Side {
+        name: "bees",
+        actors: 48,
+        senses: SENSE_COUNT,
+        radius: BEE_RADIUS,
+        tally: "Delivered",
+        tally_column: "loads",
+    }];
     const CONTROLS: usize = CONTROL_COUNT;
-    const ACTOR_RADIUS: f32 = BEE_RADIUS;
-    const TALLY: &'static str = "Delivered";
-    const TALLY_COLUMN: &'static str = "loads";
     type Senses = [f32; SENSE_COUNT];
     type Controls = [f32; CONTROL_COUNT];
 
-    fn new(actors: usize, seed: u64) -> Self {
-        Garden::new(actors, seed)
+    fn new(counts: &[usize], seed: u64) -> Self {
+        Garden::new(counts[0], seed)
     }
-    fn reset(&mut self, actors: usize) {
-        Garden::reset(self, actors);
+    fn reset(&mut self, counts: &[usize]) {
+        Garden::reset(self, counts[0]);
     }
     fn begin_tick(&mut self) {
         self.drain();
@@ -976,21 +960,18 @@ mod tests {
 
     #[test]
     fn the_garden_is_the_bee_world() {
+        let side = &Garden::SIDES[0];
+        assert_eq!(Garden::SIDES.len(), 1);
         assert_eq!(
-            (
-                Garden::NAME,
-                Garden::ACTORS,
-                Garden::SENSES,
-                Garden::CONTROLS
-            ),
+            (Garden::NAME, side.actors, side.senses, Garden::CONTROLS),
             ("bees", 48, SENSE_COUNT, CONTROL_COUNT)
         );
         assert_eq!(
-            (Garden::TALLY, Garden::TALLY_COLUMN),
-            ("Delivered", "loads")
+            (side.name, side.tally, side.tally_column),
+            ("bees", "Delivered", "loads")
         );
-        assert_eq!(Garden::ACTOR_RADIUS, BEE_RADIUS);
-        let mut garden = <Garden as World>::new(4, 1);
+        assert_eq!(side.radius, BEE_RADIUS);
+        let mut garden = <Garden as World>::new(&[4], 1);
         garden.bees[2].score = 60;
         garden.bees[2].deliveries = 1;
         garden.bees[2].pos = Vec2::new(10.0, 20.0);

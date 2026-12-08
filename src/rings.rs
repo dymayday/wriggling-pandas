@@ -29,7 +29,10 @@ fn setup<W: World>(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
 ) {
-    art.mesh = meshes.add(Annulus::new(1.7 * W::ACTOR_RADIUS, 2.1 * W::ACTOR_RADIUS));
+    art.mesh = meshes.add(Annulus::new(
+        1.7 * W::SIDES[0].radius,
+        2.1 * W::SIDES[0].radius,
+    ));
     art.colors = [(255, 205, 40), (236, 238, 245), (214, 130, 60)]
         .map(|(r, g, b)| materials.add(Color::srgb_u8(r, g, b)));
 }
@@ -41,10 +44,12 @@ fn sync_rings<W: World>(
     mut commands: Commands,
     mut rings: Query<(&TopRing, &mut Transform, &mut Visibility)>,
 ) {
-    let top = game.top(art.colors.len());
+    let top = game.top(0, art.colors.len());
     let place = |rank: usize| match top.get(rank) {
-        Some(&slot) => (
-            Transform::from_translation(game.world.position(slot).extend(RING_Z)),
+        Some(&specimen) => (
+            Transform::from_translation(
+                game.world.position(game.actor(0, specimen)).extend(RING_Z),
+            ),
             Visibility::Inherited,
         ),
         None => (Transform::default(), Visibility::Hidden),

@@ -2,6 +2,8 @@ mod app;
 mod bees;
 mod fighter;
 mod game;
+#[cfg(test)]
+mod pair;
 mod rings;
 mod world;
 

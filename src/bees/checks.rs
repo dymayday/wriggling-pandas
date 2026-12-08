@@ -72,7 +72,7 @@ fn hand_brain(weights: &[[f32; SENSE_COUNT]; CONTROL_COUNT]) -> Network<f32> {
 /// Play one full round with every bee using `weights`, without ending the round.
 fn reference_round(weights: &[[f32; SENSE_COUNT]; CONTROL_COUNT]) -> RoundStats {
     let mut game = Game::<Garden>::new(REFERENCE_SEED);
-    for s in &mut game.population.species {
+    for s in &mut game.populations[0].species {
         s.ann = hand_brain(weights);
     }
     for _ in 0..ROUND_TICKS {
