@@ -148,9 +148,9 @@ impl Panda {
     }
 
     /// This is where we convert the orders from the A.I. engine to a set of commands to a Panda.
-    /// An output that is NaN is read as 0.
+    /// An output that is NaN or infinite is read as 0.
     pub fn build_input_from_ai(input: &[f32]) -> InputState {
-        let input = |i: usize| if input[i].is_nan() { 0.0 } else { input[i] };
+        let input = |i: usize| if input[i].is_finite() { input[i] } else { 0.0 };
         InputState {
             // Thruster handler.
             yaxis: input(0).abs() - input(1).abs(),

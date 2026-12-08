@@ -94,6 +94,7 @@ impl World for Arena {
             .chain(self.bullets.iter().map(Bullet::body))
             .collect();
 
+        assert_eq!(controls.len(), self.pandas.len());
         for (panda, control) in self.pandas.iter_mut().zip(controls) {
             panda.handle_input(&Panda::build_input_from_ai(control), &mut self.bullets, DT);
             panda.update(&bodies, DT);
@@ -239,14 +240,14 @@ mod tests {
     }
 
     #[test]
-    fn a_nan_control_is_no_control() {
+    fn a_nan_or_infinite_control_is_no_control() {
         let mut a = arena(2);
-        let before = a.pandas[0].pos;
+        let before = (a.pandas[0].pos, a.pandas[1].pos);
         for _ in 0..10 {
-            a.advance(&[[f32::NAN; 7], STILL]);
+            a.advance(&[[f32::NAN; 7], [f32::INFINITY; 7]]);
         }
-        assert_eq!(a.pandas[0].pos, before);
-        assert!(a.senses(0).iter().all(|v| v.is_finite()));
+        assert_eq!((a.pandas[0].pos, a.pandas[1].pos), before);
+        assert!((0..2).all(|i| a.senses(i).iter().all(|v| v.is_finite())));
         assert!(a.bullets.is_empty());
     }
 

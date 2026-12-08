@@ -140,6 +140,7 @@ fn run<W: World>(drawing: fn(&mut App)) -> AppExit {
             started: SystemTime::now(),
             target: RenderTarget::default(),
         })
+        .insert_resource(app::NoAutosave)
         .add_systems(PostStartup, start_fast_forward::<W>)
         .add_systems(Last, take_shots::<W>);
     }
@@ -245,7 +246,7 @@ fn take_shots<W: World>(
         return;
     }
     let path = shot.path_of(shot.taken);
-    if let Some(dir) = path.parent()
+    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty())
         && let Err(e) = std::fs::create_dir_all(dir)
     {
         warn!("Cannot create {} for the screenshot: {e}", dir.display());

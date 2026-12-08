@@ -42,9 +42,9 @@ The same in both modes:
 - `E`: finish the current round
 - `G`, digits, `Enter`: fast-forward to a generation
 - `Esc`: cancel the typing or the fast-forward, else quit
-- `S`: save the last settled population (the brains as the engine last kept them, not the weights on trial this round), `L`: load the last save
+- `S`: save the last settled population (the brains as they stood after the last 10th round, or at the start or the last load if there was none since; rounds played after that are not in the save), `L`: load the last save
 - `T`: print the round's scores to the terminal, best first
-- `R`: render each brain to dot/svg in `tmp/` (needs Graphviz)
+- `R`: render each brain to dot/svg in `tmp/<mode>/` (needs Graphviz)
 - `P`: screenshot to `tmp/screenshot.png`
 - `?`: show or hide the controls panel
 
@@ -75,9 +75,12 @@ others, mostly on water.
 ## Pictures without a hand on the keyboard
 
 - `WRIGGLING_PANDAS_SHOT=<path>`: save a screenshot there, then quit. It is drawn off screen,
-  2560 by 1440, and no window shows.
+  2560 by 1440, and no window shows. Such a run saves no population, so `L` still loads your
+  own last save.
 - `WRIGGLING_PANDAS_GEN=<n>`: fast-forward to generation `n` first.
-- `WRIGGLING_PANDAS_TICKS=<t>`: take it `t` ticks into the round (default 300, at least 30).
-- `WRIGGLING_PANDAS_BURST=<k>`: take `k` screenshots 30 ticks apart, named `<stem>-<i>.<ext>`.
+- `WRIGGLING_PANDAS_TICKS=<t>`: take it on the first frame drawn `t` ticks or more into the
+  round (default 300, at least 30).
+- `WRIGGLING_PANDAS_BURST=<k>`: take `k` screenshots, each 30 ticks or a little more
+  after the one before, named `<stem>-<i>.<ext>`.
 
 For example `WRIGGLING_PANDAS_SHOT=tmp/bees.png cargo run --release -- bees`.

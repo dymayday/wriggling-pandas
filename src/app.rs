@@ -25,7 +25,7 @@ const CONTROLS: &[&str] = &[
     "Esc: cancel fast-forward or typing, else quit",
     "S: save the last settled population, L: load last save",
     "T: print the scores to the terminal",
-    "R: render each brain to dot/svg in tmp/ (needs Graphviz)",
+    "R: render each brain to dot/svg in tmp/<mode>/ (needs Graphviz)",
     "P: screenshot to tmp/screenshot.png",
     "?: show/hide this panel",
 ];
@@ -50,6 +50,10 @@ pub struct Simulation;
 /// Where saves go. A resource so tests can point it at a temporary directory.
 #[derive(Resource)]
 struct SaveDir(PathBuf);
+/// With this resource the evolve rounds are not saved: a screenshot run must not become the
+/// save that `L` loads next.
+#[derive(Resource)]
+pub struct NoAutosave;
 /// Marks the controls panel.
 #[derive(Component)]
 struct ControlsPanel;
@@ -213,14 +217,18 @@ fn hud<W: World>(game: Res<Game<W>>, mut spans: Query<(&HudLine, &mut TextSpan)>
     }
 }
 
-fn tick<W: World>(mut game: ResMut<Game<W>>, dir: Res<SaveDir>) {
-    if game.fast_forward.is_none() && game.step() {
+fn tick<W: World>(mut game: ResMut<Game<W>>, dir: Res<SaveDir>, off: Option<Res<NoAutosave>>) {
+    if game.fast_forward.is_none() && game.step() && off.is_none() {
         save(&dir.0, &game);
     }
 }
 
-fn fast_forward<W: World>(mut game: ResMut<Game<W>>, dir: Res<SaveDir>) {
-    if game.run_fast_forward(FAST_FORWARD_BUDGET) {
+fn fast_forward<W: World>(
+    mut game: ResMut<Game<W>>,
+    dir: Res<SaveDir>,
+    off: Option<Res<NoAutosave>>,
+) {
+    if game.run_fast_forward(FAST_FORWARD_BUDGET) && off.is_none() {
         save(&dir.0, &game);
     }
 }
@@ -402,13 +410,15 @@ fn keys<W: World>(
                 .iter_mut()
                 .for_each(|mut v| v.toggle_inherited_hidden()),
             "r" => {
+                // Per mode: both modes name their files by specimen and generation.
+                let dir = format!("tmp/{}/", W::NAME);
                 if !has_program("dot") {
                     warn!("Cannot render: Graphviz's 'dot' is not installed.");
-                } else if let Err(e) = std::fs::create_dir_all("tmp") {
-                    warn!("Fail to create 'tmp/' for the rendering: {e}");
+                } else if let Err(e) = std::fs::create_dir_all(&dir) {
+                    warn!("Fail to create '{dir}' for the rendering: {e}");
                 } else {
-                    info!("Rendering Specimens...");
-                    game.population.render("tmp/", false, false);
+                    info!("Rendering Specimens to '{dir}'...");
+                    game.population.render(&dir, false, false);
                 }
             }
             "s" => save(&dir.0, game),
@@ -442,7 +452,8 @@ mod tests {
     use fluffy_penguin::genetic_algorithm::Population;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("bumbling-bees-{}-{name}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("wriggling-pandas-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -518,6 +529,7 @@ mod tests {
         let table = scores_table(&game);
         let rows: Vec<&str> = table.lines().collect();
         assert_eq!(rows.len(), 2 + Garden::ACTORS);
+        assert_eq!(rows[1], "rank  specimen  score  loads");
         assert_eq!(rows[2], "   1         3    110      2");
         assert_eq!(rows[3], "   2         7     60      0");
         game.world.bees[0].deliveries = 2;
@@ -661,7 +673,7 @@ mod tests {
 
     #[test]
     fn missing_program_is_detected() {
-        assert!(!has_program("bumbling-bees-no-such-program"));
+        assert!(!has_program("wriggling-pandas-no-such-program"));
     }
 
     #[test]
@@ -748,6 +760,17 @@ mod tests {
         app.update(); // the one remaining tick ends the round; the target is still ahead
         assert_settled_evolve_save(&dir);
         assert_eq!(game(&app).fast_forward, Some(EVOLVE_INTERVAL + 5));
+    }
+
+    #[test]
+    fn no_autosave_saves_no_evolve_round() {
+        let dir = temp_dir("no-autosave");
+        let mut app = test_app(&dir, Duration::ZERO);
+        app.insert_resource(NoAutosave);
+        set_before_evolve(&mut app, Some(EVOLVE_INTERVAL + 5));
+        app.update();
+        assert_eq!(game(&app).generation, EVOLVE_INTERVAL);
+        assert_eq!(last_save(&dir), None);
     }
 
     #[test]
