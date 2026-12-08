@@ -52,7 +52,15 @@ modes take no options.
 cargo run --release -- reef --prey 150 --hunters 40 --size 1920x1080
 ```
 
+Without `--size`, the reef prints a list of boards in the window's shape, from 960x540 to
+3840x2160. Each comes with populations of the default's density, up to 200 prey with the
+hunters in the default's ratio. Each line can be copied as it is.
+
 A loaded save brings its own population sizes, and keeps the board the game started with.
+
+The plankton grows with the reef: 8 clouds on the default board with 40 prey, and more on a
+bigger board or with more prey, whichever calls for more. A board twice as wide and twice as
+high holds 32 clouds; 200 prey get 40.
 
 ## Keys
 
