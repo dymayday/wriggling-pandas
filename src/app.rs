@@ -1131,7 +1131,8 @@ right\nrank  specimen  score  right\n   1         0      7      4\n   2         
 
         // The clock's save is named by the settled generation, not the live one.
         game.generation = 17;
-        let latest = save_to(&dir, &game).unwrap();
+        let clock_dir = dir.join("by-the-clock"); // alone, so the machine's date decides nothing
+        let latest = save_to(&clock_dir, &game).unwrap();
         assert!(
             latest
                 .file_name()
@@ -1142,7 +1143,7 @@ right\nrank  specimen  score  right\n   1         0      7      4\n   2         
             latest.display()
         );
         // And `L` knows the clock's name for a save.
-        assert_eq!(last_save::<Pair>(&dir), Some(latest));
+        assert_eq!(last_save::<Pair>(&clock_dir), Some(latest));
 
         // One side: a file, as ever.
         let bees = Game::<Garden>::new(1);
