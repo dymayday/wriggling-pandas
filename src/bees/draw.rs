@@ -66,7 +66,7 @@ struct Wilt; // a taken flower shrinking away
 struct PondSprite(usize); // pond i
 #[derive(Component)]
 struct TrapSprite(usize); // trap i
-/// A bee's yellow load, shown while it carries.
+/// A pollen basket on a bee's hind leg, shown while it carries.
 #[derive(Component)]
 struct Load;
 /// A part of a bee that swaps to its faded material while the bee is dry.
@@ -109,7 +109,7 @@ struct Art {
     bee: Vec<(Shape, Handle<ColorMaterial>)>,
     wings: [Shape; 2],
     wing_dry: Handle<ColorMaterial>,
-    load: Shape,
+    load: [Shape; 2],
     shadow: Vec<Shape>,
     /// One flower per petal colour; slot `i` uses `flowers[i % 3]`.
     flowers: [Vec<Shape>; 3],
@@ -252,8 +252,8 @@ fn setup(
         &hive,
     );
 
-    // Bee, modelled facing +y: body and head span -BEE_RADIUS..=BEE_RADIUS, wings stay
-    // within it, only the load sticks out past the nose.
+    // Bee, modelled facing +y: body, head, wings and pollen baskets all stay within
+    // -BEE_RADIUS..=BEE_RADIUS.
     let r = BEE_RADIUS;
     let bee = vec![
         (
@@ -308,11 +308,14 @@ fn setup(
             at: at(0.0, 0.0, 0.01, 0.0),
         },
     ];
-    let load = Shape {
-        mesh: mesh(Circle::new(0.3 * r).into()),
-        color: tone(Color::srgb_u8(255, 228, 50)),
-        at: at(0.0, 0.9 * r, -0.01, 0.0),
-    };
+    // Pollen baskets: a bright ball on each hind leg, out past the body and over the wings.
+    let pollen = mesh(Circle::new(0.32 * r).into());
+    let pollen_color = tone(Color::srgb_u8(255, 236, 60));
+    let load = [-0.5 * r, 0.5 * r].map(|x| Shape {
+        mesh: pollen.clone(),
+        color: pollen_color.clone(),
+        at: at(x, -0.45 * r, 0.04, 0.0),
+    });
 
     // Flowers: five petals around a yellow centre, drawn out to the touch radius.
     let petal = mesh(Ellipse::new(2.8, FLOWER_RADIUS / 2.0).into());
@@ -491,7 +494,9 @@ fn sync_bees(
                             },
                         ));
                     }
-                    p.spawn((art.load.bundle(), Load, Visibility::Hidden));
+                    for l in &art.load {
+                        p.spawn((l.bundle(), Load, Visibility::Hidden));
+                    }
                 });
         }
         if !have_shadow[i] {
