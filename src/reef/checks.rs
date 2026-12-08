@@ -388,7 +388,7 @@ fn learning_report() {
     let last_prey = round(SEEDS[0], &last[0], &ref_hunters);
     let first_hunters = round(SEEDS[0], &ref_prey, &first[1]);
     let last_hunters = round(SEEDS[0], &ref_prey, &last[1]);
-    println!("on seed {}:{:>29}  {HEADER}", SEEDS[0], "");
+    println!("{:>37}  {HEADER}", format!("on seed {}:", SEEDS[0]));
     for (name, t) in [
         ("round 1 prey vs reference hunters", first_prey),
         ("round 300 prey vs reference hunters", last_prey),
