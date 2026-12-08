@@ -765,12 +765,24 @@ mod tests {
     #[test]
     fn no_autosave_saves_no_evolve_round() {
         let dir = temp_dir("no-autosave");
-        let mut app = test_app(&dir, Duration::ZERO);
-        app.insert_resource(NoAutosave);
-        set_before_evolve(&mut app, Some(EVOLVE_INTERVAL + 5));
-        app.update();
-        assert_eq!(game(&app).generation, EVOLVE_INTERVAL);
-        assert_eq!(last_save(&dir), None);
+        // Fast-forwarding, then at normal speed: the two systems that save.
+        let two_ticks = Duration::from_secs_f64(2.5 / TICKS_PER_SECOND);
+        for (frame, target) in [
+            (Duration::ZERO, Some(EVOLVE_INTERVAL + 5)),
+            (two_ticks, None),
+        ] {
+            let mut app = test_app(&dir, frame);
+            app.insert_resource(NoAutosave);
+            set_before_evolve(&mut app, target);
+            for _ in 0..4 {
+                if game(&app).generation == EVOLVE_INTERVAL {
+                    break;
+                }
+                app.update();
+            }
+            assert_eq!(game(&app).generation, EVOLVE_INTERVAL);
+            assert_eq!(last_save(&dir), None);
+        }
     }
 
     #[test]

@@ -80,7 +80,7 @@ others, mostly on water.
 - `WRIGGLING_PANDAS_GEN=<n>`: fast-forward to generation `n` first.
 - `WRIGGLING_PANDAS_TICKS=<t>`: take it on the first frame drawn `t` ticks or more into the
   round (default 300, at least 30).
-- `WRIGGLING_PANDAS_BURST=<k>`: take `k` screenshots, each 30 ticks or a little more
-  after the one before, named `<stem>-<i>.<ext>`.
+- `WRIGGLING_PANDAS_BURST=<k>`: take `k` screenshots, each due 30 ticks after the one
+  before was due and taken on the first frame drawn from then on, named `<stem>-<i>.<ext>`.
 
 For example `WRIGGLING_PANDAS_SHOT=tmp/bees.png cargo run --release -- bees`.
