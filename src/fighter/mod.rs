@@ -3,6 +3,7 @@
 pub mod arena;
 mod bullet;
 pub mod colors;
+pub mod draw;
 pub mod input;
 mod panda;
 mod sensor;

@@ -118,7 +118,9 @@ impl World for Arena {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::WORLD_WIDTH;
+    use crate::game::{EVOLVE_INTERVAL, Game};
+    use crate::world::{ROUND_TICKS, WORLD_WIDTH};
+    use fluffy_penguin::genetic_algorithm::Population;
 
     const STILL: [f32; 7] = [0.0; 7];
     /// Only the trigger.
@@ -297,5 +299,71 @@ mod tests {
         assert!(a.bullets.is_empty());
         a.advance(&[FIRE; 5]);
         assert_eq!(a.bullets.len(), 5);
+    }
+
+    #[test]
+    fn the_shell_plays_a_fighter_round_through_an_evolve() {
+        let mut game = Game::<Arena>::new(1);
+        assert_eq!(game.population.species.len(), Arena::ACTORS);
+        // An ordinary round: no evolve.
+        for _ in 0..ROUND_TICKS {
+            assert!(!game.step());
+        }
+        assert_eq!((game.generation, game.countdown), (1, ROUND_TICKS));
+        assert_eq!(game.population.generation_counter, 0);
+        // An evolve round.
+        game.generation = EVOLVE_INTERVAL - 1;
+        let mut ticks = 0;
+        while !game.step() {
+            ticks += 1;
+            assert!(ticks < ROUND_TICKS, "a round is exactly ROUND_TICKS ticks");
+        }
+        assert_eq!(ticks + 1, ROUND_TICKS);
+        assert_eq!(
+            (game.generation, game.countdown),
+            (EVOLVE_INTERVAL, ROUND_TICKS)
+        );
+        assert_eq!(
+            (
+                game.population.generation_counter,
+                game.settled.generation_counter
+            ),
+            (1, 1)
+        );
+        assert_eq!(game.world.pandas.len(), Arena::ACTORS);
+        assert!(game.world.bullets.is_empty());
+        assert!((0..Arena::ACTORS).all(|i| game.world.score(i) == 0));
+    }
+
+    #[test]
+    fn the_fighter_refuses_a_save_of_another_shape() {
+        let mut game = Game::<Arena>::new(1);
+        game.generation = 4;
+        game.world.pandas[0].score = 33;
+        let bees = Population::new(48, 12, 3);
+        assert!(game.adopt(bees).is_err());
+        // Refused, and nothing changed: the brains are still the fighter's own.
+        assert_eq!(
+            (
+                game.generation,
+                game.world.pandas.len(),
+                game.world.score(0)
+            ),
+            (4, Arena::ACTORS, 33)
+        );
+        assert_eq!(
+            (game.population.species.len(), game.settled.species.len()),
+            (Arena::ACTORS, Arena::ACTORS)
+        );
+    }
+
+    #[test]
+    fn two_pandas_have_two_ranks() {
+        let mut game = Game::<Arena>::new(1);
+        game.adopt(Population::new(2, Arena::SENSES, Arena::CONTROLS))
+            .unwrap();
+        game.world.pandas[1].score = 33;
+        assert_eq!(game.ranking(), [1, 0]);
+        assert_eq!(game.top(3), [1]);
     }
 }
