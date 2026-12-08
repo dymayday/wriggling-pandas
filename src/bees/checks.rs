@@ -141,7 +141,7 @@ fn reference_bee_can_do_what_evolution_is_asked_to() {
     let no_ponds = reference_round(&without(&[1, 4]));
     assert!(!water_floors_met(&no_ponds));
 
-    // Exact totals, measured in bumbling-bees at f714a70 with the engine at 59b54fc.
+    // Exact totals, with the engine at fa0e4b0.
     let totals = |s: &RoundStats| {
         (
             s.pickups,
@@ -152,8 +152,8 @@ fn reference_bee_can_do_what_evolution_is_asked_to() {
             s.hydrated_deliveries,
         )
     };
-    assert_eq!(totals(&reference), (346, 326, 154, 1, 34_598, 294));
-    assert_eq!(totals(&no_homing), (82, 35, 176, 1, 14_057, 32));
+    assert_eq!(totals(&reference), (338, 323, 167, 0, 29_249, 284));
+    assert_eq!(totals(&no_homing), (77, 28, 169, 1, 13_353, 26));
     assert_eq!(totals(&no_ponds), (144, 125, 13, 0, 164_750, 0));
 }
 

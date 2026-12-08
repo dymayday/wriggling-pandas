@@ -203,12 +203,12 @@ fn reference_fish_can_do_what_evolution_is_asked_to() {
     let never_moves = -((ROUND_TICKS / HUNGER_TICKS) as i32 * HUNGER_POINTS);
     assert!(reference.prey_score > never_moves * prey as i32);
 
-    // Exact totals with the engine at 59b54fc.
-    assert_eq!(reference.pinned(), (4393, 380, 8130));
-    assert_eq!(no_food.pinned(), (513, 444, -39_640));
-    assert_eq!(flee_only.pinned(), (5010, 501, 5780));
-    assert_eq!(blind.pinned(), (5775, 770, -8540));
-    assert_eq!(blind_hunters.pinned(), (3574, 64, 23_490));
+    // Exact totals with the engine at fa0e4b0.
+    assert_eq!(reference.pinned(), (4888, 436, 9540));
+    assert_eq!(no_food.pinned(), (415, 459, -41_930));
+    assert_eq!(flee_only.pinned(), (5058, 541, 3130));
+    assert_eq!(blind.pinned(), (5328, 761, -12_870));
+    assert_eq!(blind_hunters.pinned(), (3702, 65, 25_070));
 }
 
 /// The middle of the reef: the scenes' one shelter.
