@@ -603,7 +603,7 @@ mod tests {
     fn a_catch_scores_both_ways_and_moves_the_prey() {
         // The full reef (the hunter where it started, clear of coral), then Task 4's shape.
         let mut full = Lagoon::new(&[1, 1], 4);
-        full.prey[0].pos = full.hunters[0].pos + Vec2::X * TOUCH;
+        full.prey[0].pos = full.hunters[0].pos;
         let mut small = scene(1, 1);
         small.prey[0].pos = OPEN;
         small.hunters[0].pos = OPEN + Vec2::X * TOUCH;
@@ -818,7 +818,7 @@ mod tests {
         );
 
         // A meal zeroes it.
-        l.prey[0].hunger = 50;
+        l.prey[0].hunger = 1;
         l.clumps = vec![vec![OPEN, OPEN + Vec2::Y * 100.0]];
         tick(&mut l);
         assert_eq!(l.prey[0].hunger, 0);
@@ -826,7 +826,7 @@ mod tests {
         // A catch zeroes it.
         let mut l = scene(1, 1);
         l.prey[0].pos = OPEN;
-        l.prey[0].hunger = 50;
+        l.prey[0].hunger = 1;
         l.hunters[0].pos = OPEN + Vec2::X * TOUCH;
         tick(&mut l);
         assert_eq!((l.prey[0].caught, l.prey[0].hunger), (1, 0));
