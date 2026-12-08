@@ -72,7 +72,7 @@ The same in every mode:
 - `G`, digits, `Enter`: fast-forward to a generation
 - `Esc`: cancel the typing or the fast-forward, else quit
 - `S`: save the last settled population (the brains as they stood after the last 10th round, or at the start or the last load if there was none since; rounds played after that are not in the save), `L`: load the last save
-- `T`: print the round's scores to the terminal, best first
+- `T`: show or hide the round's scores on screen, best first, updated live (for large populations, shows the top ranks of each side so the panel stays on screen)
 - `R`: render each brain to dot/svg in `tmp/<mode>/` (needs Graphviz); the reef's go to
   `tmp/reef/prey/` and `tmp/reef/hunters/`
 - `P`: screenshot to `tmp/screenshot.png`
@@ -85,7 +85,7 @@ specimen's number is the one `R` gives its brain's file.
 The reef shows all of this once per group. Its HUD has two blocks under the generation line:
 the plankton eaten this round and in the best round with the top three prey, then the prey
 caught this round and in the best round with the top three hunters. The three best prey and
-the three best hunters wear the rings. `T` prints two tables, `prey` then `hunters`, whose last
+the three best hunters wear the rings. `T` shows two tables, `prey` then `hunters`, whose last
 columns are the pieces a prey ate (`meals`) and a hunter's catches (`catch`). A specimen's
 number counts within its group: prey 3 and hunter 3 are two fish.
 
