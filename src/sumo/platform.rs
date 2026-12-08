@@ -306,9 +306,9 @@ impl World for Platform {
         let unit = |v: f32| v.clamp(-1.0, 1.0);
         [
             (1.0 - rim / SIGHT).clamp(0.0, 1.0),
-            -q.dot(right) / r,
-            -ahead / r,
-            q.length() / r,
+            unit(-q.dot(right) / r),
+            unit(-ahead / r),
+            (q.length() / r).clamp(0.0, 1.0),
             left_eye,
             right_eye,
             unit(closing / (2.0 * TOP_SPEED)),
@@ -901,7 +901,7 @@ mod tests {
                 p.bots[1].pos.distance(CENTRE + Vec2::X * 7.0),
             ];
             if braced {
-                assert!(close(moved[0], 2.0 * moved[1]), "{moved:?}");
+                assert!(close(moved[0], BRACE_MASS * moved[1]), "{moved:?}");
             } else {
                 assert!(close(moved[0], moved[1]), "{moved:?}");
             }
