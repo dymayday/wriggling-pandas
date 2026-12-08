@@ -16,6 +16,11 @@ pub const TICKS_PER_SECOND: f64 = 90.0;
 /// Wall-clock time per frame spent simulating extra ticks while fast-forwarding.
 const FAST_FORWARD_BUDGET: Duration = Duration::from_millis(10);
 const FONT_SIZE: f32 = 12.0;
+/// Data rows shared across all sides in the on-screen scores panel. Default populations
+/// (32 pandas, 48 bees, 40 prey + 16 hunters) all fit within this budget in two columns;
+/// larger populations are capped so every side stays visible above the controls panel.
+const MAX_SCORE_ROWS: usize = 28;
+const COLUMN_GAP: &str = "    ";
 /// Key bindings, printed to the terminal at start and shown on screen.
 const CONTROLS: &[&str] = &[
     "Up/Down arrows: change the simulation's speed",
@@ -24,7 +29,7 @@ const CONTROLS: &[&str] = &[
     "G + digits + Enter: fast-forward to a generation",
     "Esc: cancel fast-forward or typing, else quit",
     "S: save the last settled population, L: load last save",
-    "T: print the scores to the terminal",
+    "T: show/hide the scores",
     "R: render each brain to dot/svg in tmp/<mode>/ (needs Graphviz)",
     "P: screenshot to tmp/screenshot.png",
     "?: show/hide this panel",
@@ -54,9 +59,12 @@ struct SaveDir(PathBuf);
 /// save that `L` loads next.
 #[derive(Resource)]
 pub struct NoAutosave;
-/// Marks the controls panel.
-#[derive(Component)]
-struct ControlsPanel;
+/// The toggleable on-screen panels.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+enum Panel {
+    Controls,
+    Scores,
+}
 /// The current ticks per real second. Kept here because Bevy stores the timestep rounded
 /// to whole nanoseconds, so reading the rate back from it would drift.
 #[derive(Resource)]
@@ -80,7 +88,7 @@ pub fn plugin<W: World>(counts: Vec<usize>, size: Vec2) -> impl Fn(&mut App) {
             .as_nanos() as u64;
         systems(app, Game::<W>::start(&counts, size, seed), save_dir::<W>());
         app.add_systems(Startup, spawn_hud::<W>)
-            .add_systems(Update, hud::<W>.after(Simulation))
+            .add_systems(Update, (hud::<W>, scores_panel::<W>).after(Simulation))
             .add_plugins(rings::plugin::<W>);
     }
 }
@@ -109,8 +117,8 @@ fn print_controls() {
     println!();
 }
 
-/// The HUD, one span per line of `hud_lines`, and the controls panel. Without an asset server
-/// (a test) the text keeps the default font.
+/// The HUD, one span per line of `hud_lines`, the controls panel, and the hidden scores panel.
+/// Without an asset server (a test) the text keeps the default font.
 fn spawn_hud<W: World>(mut commands: Commands, asset_server: Option<Res<AssetServer>>) {
     let font = TextFont {
         font: asset_server
@@ -141,7 +149,7 @@ fn spawn_hud<W: World>(mut commands: Commands, asset_server: Option<Res<AssetSer
 
     commands.spawn((
         Text::new(CONTROLS.join("\n")),
-        ControlsPanel,
+        Panel::Controls,
         font,
         backdrop,
         Node {
@@ -152,28 +160,118 @@ fn spawn_hud<W: World>(mut commands: Commands, asset_server: Option<Res<AssetSer
             ..default()
         },
     ));
+
+    // Bevy's built-in default font is fixed-width (FiraMono), so table columns line up.
+    let mono = TextFont {
+        font_size: FontSize::Px(FONT_SIZE),
+        ..default()
+    };
+    commands.spawn((
+        Text::default(),
+        Panel::Scores,
+        Visibility::Hidden,
+        mono,
+        backdrop,
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(5),
+            right: px(10),
+            padding: UiRect::all(px(4)),
+            ..default()
+        },
+    ));
 }
 
-/// The round's scores, best first, side by side when there are several. A specimen's number is
-/// its brain's index in its side's population, the number `R` gives its brain's file.
+/// Splits `budget` rows across sides: sides that need no more than an equal share get all
+/// they need, and the leftover rows are shared evenly among the rest (earlier sides take
+/// any remainder).
+fn row_budgets(needed: &[usize], budget: usize) -> Vec<usize> {
+    let mut caps = vec![0; needed.len()];
+    let mut remaining = budget;
+    let mut unsettled: Vec<usize> = (0..needed.len()).collect();
+    while !unsettled.is_empty() {
+        let share = remaining / unsettled.len();
+        let mut settled_any = false;
+        unsettled.retain(|&s| {
+            if needed[s] <= share {
+                caps[s] = needed[s];
+                remaining -= needed[s];
+                settled_any = true;
+                false
+            } else {
+                true
+            }
+        });
+        if !settled_any {
+            let extra = remaining % unsettled.len();
+            for (i, &s) in unsettled.iter().enumerate() {
+                caps[s] = share + usize::from(i < extra);
+            }
+            break;
+        }
+    }
+    caps
+}
+
+/// The round's scores, best first, split into two columns per side so the default
+/// populations fit a 720-pixel-high window above the controls panel. When a larger
+/// population would overflow, sides share `MAX_SCORE_ROWS` data rows so every side stays
+/// visible. A specimen's number is its brain's index in its side's population, the number
+/// `R` gives its brain's file.
 fn scores_table<W: World>(game: &Game<W>) -> String {
+    let rankings: Vec<Vec<usize>> = (0..W::SIDES.len()).map(|s| game.ranking(s)).collect();
+    let needed: Vec<usize> = rankings.iter().map(|r| r.len().div_ceil(2)).collect();
+    let caps = row_budgets(&needed, MAX_SCORE_ROWS);
+
     let mut table = format!(
         "Scores, generation {}, {} ticks left",
         game.generation, game.countdown
     );
     for (side, named) in W::SIDES.iter().enumerate() {
+        if side > 0 {
+            table += "\n";
+        }
         if W::SIDES.len() > 1 {
             table += &format!("\n{}", named.name);
         }
-        table += &format!("\nrank  specimen  score  {}", named.tally_column);
-        for (rank, specimen) in game.ranking(side).into_iter().enumerate() {
+        let ranking = &rankings[side];
+        let shown = (caps[side] * 2).min(ranking.len());
+        let rows = shown.div_ceil(2);
+        let score_width = ranking[..shown]
+            .iter()
+            .map(|&s| game.world.score(game.actor(side, s)).to_string().len())
+            .max()
+            .unwrap_or(0)
+            .max(5);
+        let header = format!(
+            "rank  specimen  {:>score_width$}  {:>5}",
+            "score", named.tally_column
+        );
+        if shown > 1 {
+            table += &format!("\n{header}{COLUMN_GAP}{header}");
+        } else {
+            table += &format!("\n{header}");
+        }
+        let entry = |rank: usize, specimen: usize| {
             let actor = game.actor(side, specimen);
-            table += &format!(
-                "\n{:4}  {specimen:8}  {:5}  {:5}",
+            format!(
+                "{:4}  {specimen:8}  {:>score_width$}  {:5}",
                 rank + 1,
                 game.world.score(actor),
                 game.world.tally_of(actor)
-            );
+            )
+        };
+        for row in 0..rows {
+            let left = entry(row, ranking[row]);
+            if let Some(&specimen) = ranking[..shown].get(row + rows) {
+                let right = entry(row + rows, specimen);
+                table += &format!("\n{left}{COLUMN_GAP}{right}");
+            } else {
+                table += &format!("\n{left}");
+            }
+        }
+        if shown < ranking.len() {
+            table += &format!("\n... {} more", ranking.len() - shown);
         }
     }
     table
@@ -237,6 +335,27 @@ fn hud<W: World>(game: Res<Game<W>>, mut spans: Query<(&HudLine, &mut TextSpan)>
             line => format!("\n{line}"),
         };
     }
+}
+
+/// Keeps the on-screen scores panel up to date while it is shown. Hidden panels are skipped
+/// so no text is rebuilt or laid out until `T` opens them.
+fn scores_panel<W: World>(game: Res<Game<W>>, mut panels: Query<(&Panel, &Visibility, &mut Text)>) {
+    for (panel, visibility, mut text) in &mut panels {
+        if *panel != Panel::Scores || *visibility == Visibility::Hidden {
+            continue;
+        }
+        let next = scores_table(&game);
+        if text.0 != next {
+            text.0 = next;
+        }
+    }
+}
+
+fn toggle_panel(panels: &mut Query<(&Panel, &mut Visibility)>, target: Panel) {
+    panels
+        .iter_mut()
+        .filter(|(panel, _)| **panel == target)
+        .for_each(|(_, mut v)| v.toggle_inherited_hidden());
 }
 
 fn tick<W: World>(mut game: ResMut<Game<W>>, dir: Res<SaveDir>, off: Option<Res<NoAutosave>>) {
@@ -481,7 +600,7 @@ fn keys<W: World>(
     mut events: MessageReader<KeyboardInput>,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
-    mut controls_panel: Query<&mut Visibility, With<ControlsPanel>>,
+    mut panels: Query<(&Panel, &mut Visibility)>,
 ) {
     let game = &mut *game;
     for event in events.read() {
@@ -555,9 +674,7 @@ fn keys<W: World>(
                 }
             }
             "g" => game.gen_input = Some(String::new()),
-            "?" => controls_panel
-                .iter_mut()
-                .for_each(|mut v| v.toggle_inherited_hidden()),
+            "?" => toggle_panel(&mut panels, Panel::Controls),
             "r" => {
                 // Per mode and side: files are named by specimen and generation only.
                 if !has_program("dot") {
@@ -575,7 +692,7 @@ fn keys<W: World>(
                 }
             }
             "s" => save(&dir.0, game),
-            "t" => println!("{}", scores_table(game)),
+            "t" => toggle_panel(&mut panels, Panel::Scores),
             "arrowup" | "arrowdown" | "n" => {
                 speed.0 = match key.as_str() {
                     "n" => TICKS_PER_SECOND,
@@ -600,7 +717,9 @@ fn keys<W: World>(
 mod tests {
     use super::*;
     use crate::bees::garden::{CONTROL_COUNT, Garden, ROUND_TICKS, SENSE_COUNT};
+    use crate::fighter::arena::Arena;
     use crate::pair::Pair;
+    use crate::reef::lagoon::Lagoon;
     use crate::world::WORLD_SIZE;
     use bevy::input::ButtonState;
     use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
@@ -684,10 +803,14 @@ mod tests {
         );
         let table = scores_table(&game);
         let rows: Vec<&str> = table.lines().collect();
-        assert_eq!(rows.len(), 2 + Garden::SIDES[0].actors);
-        assert_eq!(rows[1], "rank  specimen  score  loads");
-        assert_eq!(rows[2], "   1         3    110      2");
-        assert_eq!(rows[3], "   2         7     60      0");
+        let half = Garden::SIDES[0].actors.div_ceil(2);
+        assert_eq!(rows.len(), 2 + half);
+        assert_eq!(
+            rows[1],
+            "rank  specimen  score  loads    rank  specimen  score  loads"
+        );
+        assert!(rows[2].starts_with("   1         3    110      2    "));
+        assert!(rows[3].starts_with("   2         7     60      0    "));
         game.world.bees[0].deliveries = 2;
         game.best_round = vec![Some((23, 38))];
         game.fast_forward = Some(50);
@@ -838,7 +961,7 @@ mod tests {
         let mut app = test_app::<Garden>(&dir, Duration::ZERO);
         let panel = app
             .world_mut()
-            .spawn((ControlsPanel, Visibility::Inherited))
+            .spawn((Panel::Controls, Visibility::Inherited))
             .id();
         // Bevy stores the timestep in whole nanoseconds, so compare timesteps, not rates.
         let step_of = |hz: f64| Duration::from_secs_f64(1.0 / hz);
@@ -1092,12 +1215,153 @@ mod tests {
     fn a_two_sided_table_has_a_block_per_side() {
         assert_eq!(
             scores_table(&pair_game()),
-            format!(
-                "Scores, generation 0, {ROUND_TICKS} ticks left\n\
-left\nrank  specimen  score  lefts\n   1         2      9      2\n   2         0      5      1\n   3         1     -1      0\n\
-right\nrank  specimen  score  right\n   1         0      7      4\n   2         1      2      0"
-            )
+            [
+                format!("Scores, generation 0, {ROUND_TICKS} ticks left"),
+                "left".to_string(),
+                "rank  specimen  score  lefts    rank  specimen  score  lefts".to_string(),
+                "   1         2      9      2       3         1     -1      0".to_string(),
+                "   2         0      5      1".to_string(),
+                String::new(),
+                "right".to_string(),
+                "rank  specimen  score  right    rank  specimen  score  right".to_string(),
+                "   1         0      7      4       2         1      2      0".to_string(),
+            ]
+            .join("\n")
         );
+    }
+
+    #[test]
+    fn fighter_scores_table_aligns_short_column_heading_and_wide_scores() {
+        let mut game = Game::<Arena>::new(1);
+        game.world.pandas[4].score = 33;
+        game.world.pandas[4].hits = 1;
+        let table = scores_table(&game);
+        let rows: Vec<&str> = table.lines().collect();
+        assert_eq!(rows.len(), 2 + Arena::SIDES[0].actors.div_ceil(2));
+        assert_eq!(
+            rows[1],
+            "rank  specimen  score   hits    rank  specimen  score   hits"
+        );
+        assert_eq!(rows[1].len(), rows[2].len());
+        assert!(rows[2].starts_with("   1         4     33      1    "));
+
+        // A 6-character score widens the score column across header and rows so columns stay aligned.
+        game.world.pandas[0].score = -10_010;
+        let wide: Vec<String> = scores_table(&game).lines().map(String::from).collect();
+        assert_eq!(
+            wide[1],
+            "rank  specimen   score   hits    rank  specimen   score   hits"
+        );
+        assert!(wide[2..].iter().all(|row| row.len() == wide[1].len()));
+    }
+
+    #[test]
+    fn row_budgets_share_fairly_across_sides() {
+        assert_eq!(row_budgets(&[], 28), Vec::<usize>::new());
+        assert_eq!(row_budgets(&[20, 8], 28), vec![20, 8]);
+        assert_eq!(row_budgets(&[75, 20], 28), vec![14, 14]);
+        assert_eq!(row_budgets(&[75, 5], 28), vec![23, 5]);
+        assert_eq!(row_budgets(&[0, 10], 5), vec![0, 5]);
+        assert_eq!(row_budgets(&[10, 10, 10], 28), vec![10, 9, 9]);
+    }
+
+    #[test]
+    fn default_reef_scores_table_shows_every_fish_and_large_reef_fits() {
+        let default_reef = Game::<Lagoon>::new(1);
+        let table = scores_table(&default_reef);
+        assert!(!table.contains("more"));
+        assert!(table.contains("\nprey\n"));
+        assert!(table.contains("\nhunters\n"));
+        // 1 title + (1 name + 1 header + 20 rows) + 1 blank + (1 name + 1 header + 8 rows) = 34
+        assert_eq!(table.lines().count(), 34);
+
+        let max_reef = Game::<Lagoon>::start(&[200, 200], WORLD_SIZE, 1);
+        let table = scores_table(&max_reef);
+        let hidden = 200 - (MAX_SCORE_ROWS / 2) * 2;
+        assert_eq!(table.matches(&format!("... {hidden} more")).count(), 2);
+        // 1 title + 2 * (1 name + 1 header + 14 rows + 1 footer) + 1 blank = 36 (fits above controls)
+        assert_eq!(table.lines().count(), 36);
+    }
+
+    #[test]
+    fn scores_table_caps_large_populations_across_sides() {
+        // Two large sides split MAX_SCORE_ROWS evenly so both stay visible.
+        let mut game = Game::<Pair>::new(1);
+        game.adopt(vec![Population::new(150, 2, 1), Population::new(40, 1, 1)])
+            .unwrap();
+        let table = scores_table(&game);
+        let per_side = MAX_SCORE_ROWS / 2;
+        assert_eq!(table.matches("... ").count(), 2);
+        assert!(table.contains(&format!("... {} more", 150 - per_side * 2)));
+        assert!(table.contains(&format!("... {} more", 40 - per_side * 2)));
+        assert_eq!(table.lines().count(), 8 + MAX_SCORE_ROWS);
+
+        // When one side fits easily, the other gets the remaining row budget.
+        game.adopt(vec![Population::new(150, 2, 1), Population::new(10, 1, 1)])
+            .unwrap();
+        let table = scores_table(&game);
+        let right_rows = 5;
+        let left_shown = (MAX_SCORE_ROWS - right_rows) * 2;
+        assert!(table.contains(&format!("... {} more", 150 - left_shown)));
+        assert_eq!(table.matches("... ").count(), 1);
+        assert_eq!(table.lines().count(), 7 + MAX_SCORE_ROWS);
+    }
+
+    #[test]
+    fn scores_panel_toggles_with_t_and_updates_live() {
+        let dir = temp_dir("scores-panel");
+        let mut app = test_app::<Pair>(&dir, Duration::ZERO);
+        app.add_systems(Startup, spawn_hud::<Pair>)
+            .add_systems(Update, scores_panel::<Pair>.after(Simulation));
+        app.update();
+
+        let panel = app
+            .world_mut()
+            .query::<(Entity, &Panel)>()
+            .iter(app.world())
+            .find_map(|(e, p)| (*p == Panel::Scores).then_some(e))
+            .unwrap();
+        let state = |app: &App| {
+            (
+                *app.world().get::<Visibility>(panel).unwrap(),
+                app.world().get::<Text>(panel).unwrap().0.clone(),
+            )
+        };
+
+        // Starts hidden and is not rewritten while hidden.
+        assert_eq!(state(&app), (Visibility::Hidden, String::new()));
+        app.world_mut().resource_mut::<Game<Pair>>().world.scores[0] = 42;
+        app.update();
+        assert_eq!(state(&app), (Visibility::Hidden, String::new()));
+
+        // Pressing T shows the panel with the live table on the same frame.
+        press(&mut app, letter("t"));
+        let expected = scores_table(app.world().resource::<Game<Pair>>());
+        assert_eq!(state(&app), (Visibility::Inherited, expected));
+
+        // While open, score changes on either side update the panel dynamically.
+        app.world_mut().resource_mut::<Game<Pair>>().world.scores[4] = 99;
+        app.update();
+        let updated = scores_table(app.world().resource::<Game<Pair>>());
+        assert_eq!(state(&app), (Visibility::Inherited, updated.clone()));
+
+        // Holding T (OS key repeat) does not flicker the panel shut.
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::F24,
+            logical_key: letter("t"),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: true,
+            window: Entity::PLACEHOLDER,
+        });
+        app.update();
+        assert_eq!(state(&app), (Visibility::Inherited, updated.clone()));
+
+        // Pressing T again hides the panel and stops rewriting its text.
+        press(&mut app, letter("t"));
+        app.world_mut().resource_mut::<Game<Pair>>().world.scores[4] = 123;
+        app.update();
+        assert_eq!(state(&app), (Visibility::Hidden, updated));
     }
 
     #[test]
