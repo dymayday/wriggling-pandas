@@ -2775,13 +2775,12 @@ dependencies = [
 [[package]]
 name = "fluffy-penguin"
 version = "0.2.2"
-source = "git+https://github.com/dymayday/fluffy-penguin.git?branch=master#f724a6cf246b510cd4a05ccaf970a1251cf019db"
+source = "git+https://github.com/dymayday/fluffy-penguin.git?branch=master#59b54fc5b604dc77df27d3d78a14fc36bd017ee8"
 dependencies = [
  "bincode",
  "fnv",
  "futures",
  "rand 0.6.5",
- "rayon",
  "serde",
  "serde_derive",
  "tokio-threadpool",
