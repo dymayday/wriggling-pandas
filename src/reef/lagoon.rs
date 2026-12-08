@@ -16,6 +16,7 @@ pub const HUNTER_SPEED: f32 = 2.4;
 pub const PREY_TURN: f32 = 0.15; // radians per tick at full turn
 pub const HUNTER_TURN: f32 = 0.04;
 pub const SHELTER_COUNT: usize = 6;
+/// The plankton clumps on the default board with the default prey: never fewer.
 pub const CLUMP_COUNT: usize = 8;
 pub const CLUMP_PIECES: usize = 6;
 pub const CLUMP_RADIUS: f32 = 40.0;
@@ -356,7 +357,9 @@ impl World for Lagoon {
             });
             self.shelters.push(spot);
         }
-        self.clumps = (0..CLUMP_COUNT).map(|_| self.new_clump()).collect();
+        self.clumps = (0..clump_count(self.size, counts[0]))
+            .map(|_| self.new_clump())
+            .collect();
         let rng = &mut self.rng;
         self.prey = (0..counts[0])
             .map(|i| Prey {
@@ -480,6 +483,17 @@ impl World for Lagoon {
             Some(h) => self.hunters[h].catches,
         }
     }
+}
+
+/// How many plankton clumps a `size` board with `prey` prey holds: as many as keep the default
+/// board's food per unit of area, or the default prey's food per prey, whichever is more.
+// ponytail: every prey looks at every piece each tick, about 1 ms a tick at 4000x4000 with 200
+// prey and 200 hunters (0.18 ms on the default reef); skip far clumps if fast-forward on big
+// boards gets too slow.
+pub fn clump_count(size: Vec2, prey: usize) -> usize {
+    let by_area = CLUMP_COUNT as f32 * size.element_product() / WORLD_SIZE.element_product();
+    let by_prey = (CLUMP_COUNT * prey) as f32 / Lagoon::SIDES[0].actors as f32;
+    (by_area.max(by_prey).round() as usize).max(CLUMP_COUNT)
 }
 
 /// Rejection sampling: a uniform spot on a `size` board, at least `margin` from every wall,
@@ -1052,6 +1066,42 @@ mod tests {
                     .all(|h| within(h.pos, HUNTER_RADIUS))
             );
         }
+    }
+
+    #[test]
+    fn the_food_grows_with_the_board_or_the_prey() {
+        let prey = Lagoon::SIDES[0].actors;
+        assert_eq!(clump_count(WORLD_SIZE, prey), CLUMP_COUNT);
+        assert_eq!(clump_count(WORLD_SIZE * 2.0, prey), 4 * CLUMP_COUNT);
+        assert_eq!(clump_count(WORLD_SIZE, 5 * prey), 5 * CLUMP_COUNT);
+        // Whichever needs more.
+        assert_eq!(clump_count(WORLD_SIZE * 2.0, 5 * prey), 5 * CLUMP_COUNT);
+        assert_eq!(clump_count(WORLD_SIZE * 3.0, 5 * prey), 9 * CLUMP_COUNT);
+        // The nearest whole clump: 8.4 is 8, 8.6 is 9.
+        assert_eq!(clump_count(WORLD_SIZE, 42), CLUMP_COUNT);
+        assert_eq!(clump_count(WORLD_SIZE, 43), CLUMP_COUNT + 1);
+        // 7.1 times the default area: 56.9 clumps, so 57.
+        assert_eq!(clump_count(Vec2::new(2560.0, 1440.0), 200), 57);
+        // Never fewer than on the default board.
+        assert_eq!(clump_count(Vec2::new(700.0, 600.0), 2), CLUMP_COUNT);
+
+        // A new round, after a save with more prey is loaded, lays out the food for them.
+        let mut game = Game::<Lagoon>::start(&[prey, 16], WORLD_SIZE * 2.0, 5);
+        assert_eq!(game.world.clumps.len(), 4 * CLUMP_COUNT);
+        game.adopt(vec![
+            Population::new(10 * prey, PREY_SENSES, CONTROL_COUNT),
+            Population::new(16, HUNTER_SENSES, CONTROL_COUNT),
+        ])
+        .unwrap();
+        assert_eq!(game.world.clumps.len(), 10 * CLUMP_COUNT);
+        assert!(game.world.clumps.iter().all(|c| c.len() == CLUMP_PIECES));
+        // And back down with fewer prey.
+        game.adopt(vec![
+            Population::new(prey, PREY_SENSES, CONTROL_COUNT),
+            Population::new(16, HUNTER_SENSES, CONTROL_COUNT),
+        ])
+        .unwrap();
+        assert_eq!(game.world.clumps.len(), 4 * CLUMP_COUNT);
     }
 
     #[test]

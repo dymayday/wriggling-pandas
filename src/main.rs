@@ -97,8 +97,12 @@ fn main() -> AppExit {
         None => (None, &[][..]),
     };
     let started = match mode(word) {
-        Ok(Mode::Reef) => reef_options(options)
-            .map(|(counts, size)| run::<Lagoon>(reef::draw::plugin, counts, size)),
+        Ok(Mode::Reef) => reef_options(options).map(|(counts, size)| {
+            if !options.iter().any(|option| option == "--size") {
+                print!("{}", board_suggestions());
+            }
+            run::<Lagoon>(reef::draw::plugin, counts, size)
+        }),
         Ok(_) if !options.is_empty() => Err(format!(
             "Unknown option '{}'. Only the reef mode takes options.",
             options[0]
@@ -119,6 +123,41 @@ fn main() -> AppExit {
         eprintln!("{e}");
         AppExit::error()
     })
+}
+
+/// Reef boards in the window's 16:9 shape, so they fill it: the default, then bigger ones.
+const SUGGESTED_BOARDS: [(u32, u32); 7] = [
+    (960, 540),
+    (1280, 720),
+    (1600, 900),
+    (1920, 1080),
+    (2560, 1440),
+    (3200, 1800),
+    (3840, 2160),
+];
+
+/// One command line per suggested board, with as many fish per unit of area as the default
+/// board has, until a side reaches the most fish it may start with; both sides stop growing
+/// together, so prey and hunters keep the default's ratio.
+fn board_suggestions() -> String {
+    let mut text = String::from(
+        "No --size given: the reef starts on the default 960x540 board. Boards that fill the \
+         window, with the default's fish per area up to 200 prey:\n",
+    );
+    let most = Lagoon::SIDES
+        .iter()
+        .map(|side| *FISH_PER_SIDE.end() as f32 / side.actors as f32)
+        .fold(f32::MAX, f32::min);
+    for (width, height) in SUGGESTED_BOARDS {
+        let scale = ((width * height) as f32 / WORLD_SIZE.element_product()).min(most);
+        let [prey, hunters] =
+            [0, 1].map(|side| (Lagoon::SIDES[side].actors as f32 * scale).round() as usize);
+        let size = format!("{width}x{height}");
+        text += &format!(
+            "  cargo run --release -- reef --size {size:<9} --prey {prey:<3} --hunters {hunters}\n"
+        );
+    }
+    text
 }
 
 /// The words after `reef`, in pairs and in any order: `--prey <count>`, `--hunters <count>`
@@ -398,6 +437,48 @@ mod tests {
             options(&format!("--hunters {fewest} --prey {most}")),
             Ok((vec![most, fewest], WORLD_SIZE))
         );
+    }
+
+    #[test]
+    fn every_suggested_board_starts_as_written() {
+        let suggestions = board_suggestions();
+        let lines: Vec<&str> = suggestions.lines().skip(1).collect();
+        assert_eq!(lines.len(), SUGGESTED_BOARDS.len());
+        let mut last_area = 0.0;
+        for (line, (width, height)) in lines.iter().zip(SUGGESTED_BOARDS) {
+            let words = line
+                .strip_prefix("  cargo run --release -- reef ")
+                .unwrap_or_else(|| panic!("not a command: {line}"));
+            let (counts, size) = options(words).unwrap();
+            assert_eq!(size, Vec2::new(width as f32, height as f32));
+            assert_eq!(width * 9, height * 16, "{line}");
+            assert!(size.element_product() > last_area);
+            last_area = size.element_product();
+            // As dense as the default board until the prey reach their cap, then no more.
+            let area = size.element_product() / WORLD_SIZE.element_product();
+            let prey = Lagoon::SIDES[0].actors as f32 * area;
+            assert_eq!(
+                counts[0],
+                (prey.round() as usize).min(*FISH_PER_SIDE.end()),
+                "{line}"
+            );
+            let ratio = Lagoon::SIDES[1].actors as f32 / Lagoon::SIDES[0].actors as f32;
+            assert!(
+                (counts[1] as f32 - counts[0] as f32 * ratio).abs() <= 1.0,
+                "{line}"
+            );
+            if counts[0] == *FISH_PER_SIDE.end() {
+                // Capped: exactly the default's ratio of the most prey.
+                let hunters =
+                    *FISH_PER_SIDE.end() * Lagoon::SIDES[1].actors / Lagoon::SIDES[0].actors;
+                assert_eq!(counts[1], hunters, "{line}");
+            }
+        }
+        assert!(lines[0].contains(&format!(
+            "--prey {:<3} --hunters {}",
+            Lagoon::SIDES[0].actors,
+            Lagoon::SIDES[1].actors
+        )));
     }
 
     #[test]
