@@ -1,6 +1,8 @@
 //! A Panda is the main actor of the game and is controlled by the A.I. engine.
 
 use super::*;
+use rand::RngExt;
+use rand::rngs::StdRng;
 
 #[derive(Debug, Clone)]
 pub struct Panda {
@@ -23,19 +25,21 @@ pub struct Panda {
     // Time to wait between 2 shots.
     cooldown: f32,
     // The score of our lovely beast. How well it's doing in this harsh world.
-    pub score: f32,
+    pub score: i32,
+    // How many times its bullets scored this round.
+    pub hits: u32,
     // This array is use to feed the A.I. engine to inform it about the state of one Panda.
     pub input_to_ai: [f32; AI_ENGINE_INPUT_LEN],
 }
 
 impl Panda {
     /// Returns a freshly borned panda with name as a usize tag.
-    pub fn new(tag: usize, color: Color) -> Self {
+    pub fn new(tag: usize, color: Color, rng: &mut StdRng) -> Self {
         let pos = Vec2::new(
-            rand::random_range(0.0..WORLD_WIDTH),
-            rand::random_range(0.0..WORLD_HEIGHT),
+            rng.random_range(0.0..WORLD_WIDTH),
+            rng.random_range(0.0..WORLD_HEIGHT),
         );
-        let facing = rand::random_range(0.0..360.0);
+        let facing = rng.random_range(0.0..360.0);
 
         Panda {
             tag,
@@ -48,7 +52,8 @@ impl Panda {
             sensor_left: Sensor::new(tag, pos, facing + 0.1, color),
             sensor_right: Sensor::new(tag, pos, facing - 0.1, color),
             cooldown: 0.0,
-            score: 0.0,
+            score: 0,
+            hits: 0,
             input_to_ai: [0.0; AI_ENGINE_INPUT_LEN],
         }
     }
@@ -63,15 +68,10 @@ impl Panda {
     }
 
     /// Updates our panda: cover everything from position to score etc.
-    pub fn update(&mut self, body_vec: &[Body], wrap_world: bool, dt: f32) {
+    pub fn update(&mut self, body_vec: &[Body], dt: f32) {
         self.velocity = self.velocity.clamp_length_max(MAX_PHYSICS_VEL);
         self.pos += self.velocity * dt;
-
-        if wrap_world {
-            self.wrap_position();
-        } else {
-            self.confine_position();
-        }
+        self.wrap_position();
 
         self.sensor_left.update(self.pos, body_vec);
         self.sensor_right.update(self.pos, body_vec);
@@ -148,17 +148,19 @@ impl Panda {
     }
 
     /// This is where we convert the orders from the A.I. engine to a set of commands to a Panda.
+    /// An output that is NaN is read as 0.
     pub fn build_input_from_ai(input: &[f32]) -> InputState {
+        let input = |i: usize| if input[i].is_nan() { 0.0 } else { input[i] };
         InputState {
             // Thruster handler.
-            yaxis: input[0].abs() - input[1].abs(),
+            yaxis: input(0).abs() - input(1).abs(),
             // Turn handler.
-            xaxis: input[2].abs() - input[3].abs(),
+            xaxis: input(2).abs() - input(3).abs(),
             // Sensor movement handler.
-            fov_axis: input[4].abs() - input[5].abs(),
+            fov_axis: input(4).abs() - input(5).abs(),
             freeze: 0.0,
             // Handle the firing part based on an arbitrary threshold.
-            fire: input[6] > 0.0,
+            fire: input(6) > 0.0,
         }
     }
 
@@ -186,23 +188,6 @@ impl Panda {
             self.pos.y += WORLD_HEIGHT + offset;
         } else if self.pos.y > WORLD_HEIGHT + offset / 2.0 {
             self.pos.y -= WORLD_HEIGHT + offset;
-        }
-    }
-
-    /// Confine the Panda in the gameboard instead of wrapping its position.
-    fn confine_position(&mut self) {
-        let offset: f32 = HITBOX_SIZE * 2.0;
-
-        if self.pos.x < -offset / 2.0 {
-            self.pos.x = offset;
-        } else if self.pos.x > WORLD_WIDTH + offset / 2.0 {
-            self.pos.x = WORLD_WIDTH - offset;
-        }
-
-        if self.pos.y < -offset / 2.0 {
-            self.pos.y = offset;
-        } else if self.pos.y > WORLD_HEIGHT + offset / 2.0 {
-            self.pos.y = WORLD_HEIGHT - offset;
         }
     }
 }

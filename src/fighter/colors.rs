@@ -10,3 +10,6 @@ pub const PURPLE: Color = Color::srgb(0.83, 0.65, 0.93);
 pub const RED: Color = Color::srgb(0.96, 0.53, 0.54);
 pub const WHITE: Color = Color::srgb(0.95, 1.0, 1.0);
 pub const YELLOW: Color = Color::srgb(1.0, 0.83, 0.49);
+
+// All the color a panda can wear.
+pub const COLOR_ARRAY: [Color; 8] = [WHITE, AQUA, RED, GREEN, BLUE, ORANGE, PURPLE, YELLOW];

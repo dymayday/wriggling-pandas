@@ -1,5 +1,6 @@
 //! This is where all our actors will be stored.
 
+pub mod arena;
 mod bullet;
 pub mod colors;
 pub mod input;
