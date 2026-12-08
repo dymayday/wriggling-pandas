@@ -300,7 +300,10 @@ mod tests {
         assert_eq!(mode(Some(Lagoon::NAME)), Ok(Mode::Reef));
         for word in ["Bees", "bee", "--help", "", "lagoon"] {
             let err = mode(Some(word)).unwrap_err();
-            assert!(err.contains("fighter") && err.contains("bees"), "{err}");
+            assert!(
+                err.contains("fighter") && err.contains("bees") && err.contains("reef"),
+                "{err}"
+            );
         }
         assert_eq!(
             mode(Some("lagoon")).unwrap_err(),

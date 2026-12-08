@@ -85,7 +85,7 @@ the modes) are not loaded.
 ```bash
 cargo test --release                                            # the rules, the senses, the loop, the app
 cargo test --release learning_check -- --ignored --nocapture    # the bees' learning check: trains 300 rounds, minutes
-cargo test --release learning_report -- --ignored --nocapture   # the reef's learning report: the same
+cargo test --release learning_report -- --ignored --nocapture   # the reef's learning report: minutes too
 ```
 
 The learning check trains a fresh swarm and asserts that late rounds deliver nectar, drink and
