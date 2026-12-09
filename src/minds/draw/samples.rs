@@ -1,7 +1,10 @@
+use bevy::math::Vec3;
 use fluffy_penguin::genetic_algorithm::Population;
 
-use crate::minds::abyss::{CONTROL_COUNT, FRESH_GENES, SENSE_COUNT};
+use crate::minds::abyss::{Abyss, BOX, CONTROL_COUNT, FRESH_GENES, SENSE_COUNT};
+use crate::minds::angler::AnglerState;
 use crate::minds::body::{BodyPlan, Link, Neuron, Shape, Source};
+use crate::world::World;
 
 const FIRST_HIDDEN_ID: usize = CONTROL_COUNT;
 
@@ -108,6 +111,16 @@ pub(super) fn looped(n: usize) -> Shape {
     shape
 }
 
+pub(super) fn reciprocal() -> Shape {
+    let mut shape = fresh();
+    let (yaw, thrust) = (output(&shape, 0), output(&shape, 2));
+    shape.links.extend([
+        (Source::Neuron(yaw), thrust, true),
+        (Source::Neuron(thrust), yaw, true),
+    ]);
+    shape
+}
+
 pub(super) fn senseless() -> Shape {
     let mut shape = fresh();
     shape.sensors.clear();
@@ -185,6 +198,27 @@ pub(super) fn grown(genes: usize, recurrent: usize) -> BodyPlan {
     let plan = plan(&shape);
     assert_eq!(plan.genes, genes);
     plan
+}
+
+pub(super) fn rest(abyss: &mut Abyss) {
+    let still = vec![[0.0; CONTROL_COUNT]; abyss.creatures.len()];
+    abyss.advance(&still);
+}
+
+pub(super) fn strike_that_catches_at_once(abyss: &mut Abyss) {
+    for creature in &mut abyss.creatures {
+        (creature.pos, creature.vel) = (BOX / 2.0, Vec3::ZERO);
+    }
+    let prey = &mut abyss.creatures[0];
+    (prey.pos, prey.yaw, prey.pitch) = (Vec3::new(952.0, 295.0, 270.0), 0.0, 0.0);
+    let [striker, parked] = &mut abyss.anglers[..] else {
+        panic!("the abyss has two anglers");
+    };
+    (striker.pos, striker.yaw, striker.pitch) = (Vec3::new(930.0, 270.0, 270.0), 0.0, 0.0);
+    (striker.state, striker.ticks, striker.lunge) = (AnglerState::Cruising, 0, None);
+    (parked.pos, parked.state, parked.ticks) =
+        (Vec3::new(40.0, 500.0, 40.0), AnglerState::Digesting, 0);
+    rest(abyss);
 }
 
 pub(super) fn mean_genome(population: &Population<f32>) -> f32 {

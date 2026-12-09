@@ -251,7 +251,7 @@ pub(super) fn spawn(commands: &mut Commands, art: &SceneArt) {
         };
         let glow = match prop.kind {
             PropKind::Rock => {
-                commands.spawn(part(&art.boulder, &art.stone, -1.0, 1.0));
+                commands.spawn(part(&art.boulder, &art.stone, -0.5, 0.5));
                 continue;
             }
             PropKind::CrystalCyan => &art.crystals[0],
@@ -273,6 +273,8 @@ pub(super) fn spawn(commands: &mut Commands, art: &SceneArt) {
 
 #[cfg(test)]
 mod tests {
+    use bevy::camera::primitives::MeshAabb;
+
     use super::*;
 
     fn count(props: &[Prop], wanted: fn(PropKind) -> bool) -> usize {
@@ -313,6 +315,45 @@ mod tests {
                 top.z + girth < -270.0 && foot.z + girth < -270.0,
                 "{beam:?}"
             );
+        }
+    }
+
+    #[test]
+    fn rocks_are_squashed_boulders() {
+        let mut meshes = Assets::<Mesh>::default();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let scenery_art = art(&mut meshes, &mut materials);
+        let mut world = World::new();
+        spawn(&mut world.commands(), &scenery_art);
+        world.flush();
+
+        let ball = meshes
+            .get(&scenery_art.boulder)
+            .and_then(|mesh| mesh.get_aabb())
+            .expect("the boulder has a size");
+        assert_eq!(Vec3::from(ball.center), Vec3::ZERO);
+        let mut drawn = world.query::<(&Mesh3d, &Transform)>();
+        let rocks: Vec<Transform> = drawn
+            .iter(&world)
+            .filter(|(mesh, _)| mesh.0 == scenery_art.boulder)
+            .map(|(_, at)| *at)
+            .collect();
+        assert_eq!(rocks.len(), ROCKS);
+
+        for prop in scenery().iter().filter(|prop| prop.kind == PropKind::Rock) {
+            let [at] = rocks
+                .iter()
+                .filter(|at| at.translation == prop.at)
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one boulder is drawn where the rock stands: {prop:?}");
+            };
+            let half = Vec3::from(ball.half_extents) * at.scale;
+            assert!((half.y - prop.height).abs() < 1e-3, "{prop:?} {half}");
+            assert!(half.x <= prop.girth + 1e-3 && half.x > 0.85 * prop.girth);
+            assert!(half.z <= prop.girth + 1e-3 && half.z > 0.85 * prop.girth);
+            assert!(half.y < half.x.min(half.z), "{prop:?} {half}");
+            assert_eq!(at.rotation, Quat::from_rotation_y(prop.turn));
         }
     }
 }

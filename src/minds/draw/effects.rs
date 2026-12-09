@@ -3,7 +3,7 @@ use std::f32::consts::TAU;
 use bevy::prelude::*;
 
 use super::strokes::{GLASS, Kind, PALE, Stroke, shade};
-use crate::minds::angler::{ANGLER_RADIUS, AnglerState, DIGEST_TICKS};
+use crate::minds::angler::{ANGLER_RADIUS, Angler, AnglerState, DIGEST_TICKS};
 
 pub(super) const CATCH_TICKS: u32 = 72;
 pub(super) const FLASH_TICKS: u32 = 10;
@@ -47,7 +47,7 @@ fn shard_way(nth: usize) -> Vec3 {
 }
 
 pub(super) fn shards(at: Vec3, since: Option<u32>, light: f32, out: &mut Vec<Stroke>) {
-    let Some(left) = fading(since, CATCH_TICKS) else {
+    let Some(left) = fading(since.filter(|&since| since > 0), CATCH_TICKS) else {
         return;
     };
     let reach = SHARD_REACH * (1.0 - left * left);
@@ -116,12 +116,24 @@ pub(super) fn stalk(brow: Vec3, lure: Vec3, light: f32, out: &mut Vec<Stroke>) {
         let along = point as f32 / STALK_SEGMENTS as f32;
         brow.lerp(lure, along) + arch * (4.0 * along * (1.0 - along))
     };
-    out.extend((0..STALK_SEGMENTS).map(|segment| Stroke {
-        from: on_stalk(segment),
-        to: on_stalk(segment + 1),
-        color: shade(PALE, STALK_LEVEL * light),
-        kind: Kind::Stalk,
-    }));
+    out.extend(
+        (0..STALK_SEGMENTS)
+            .map(|segment| (on_stalk(segment), on_stalk(segment + 1)))
+            .filter(|(from, to)| from != to)
+            .map(|(from, to)| Stroke {
+                from,
+                to,
+                color: shade(PALE, STALK_LEVEL * light),
+                kind: Kind::Stalk,
+            }),
+    );
+}
+
+pub(super) fn shown_state(angler: &Angler, tick: u32) -> AnglerState {
+    match &angler.lunge {
+        Some(lunge) if lunge.started == tick => AnglerState::Lunging,
+        _ => angler.state,
+    }
 }
 
 pub(super) fn gape(state: AnglerState) -> f32 {
@@ -148,6 +160,9 @@ pub(super) fn swell(state: AnglerState, ticks: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::minds::abyss::Abyss;
+    use crate::minds::draw::samples::strike_that_catches_at_once;
+    use crate::world::{WORLD_SIZE, World};
 
     const STATES: [AnglerState; 4] = [
         AnglerState::Cruising,
@@ -195,8 +210,13 @@ mod tests {
         }
 
         let at = Vec3::new(40.0, -90.0, 120.0);
-        for since in [0, 1, 10, 40, 71] {
-            assert_eq!(shards_at(at, Some(since), 1.0).len(), SHARDS);
+        assert!(shards_at(at, Some(0), 1.0).is_empty());
+        for since in 1..CATCH_TICKS {
+            let flying = shards_at(at, Some(since), 1.0);
+            assert_eq!(flying.len(), SHARDS);
+            for shard in flying {
+                assert!(shard.from.distance(shard.to) > 0.1, "{since}");
+            }
         }
         for gone in [Some(72), Some(73), Some(u32::MAX), None] {
             assert!(shards_at(at, gone, 1.0).is_empty());
@@ -329,9 +349,12 @@ mod tests {
             assert!((middle - straight).truncate().x.abs() < 1e-4);
             assert!((middle.z - straight.z).abs() < 1e-4);
         }
-        let folded = stalk_between(Vec3::ONE, Vec3::ONE, 1.0);
-        assert_eq!(folded.len(), 4);
-        assert!(folded.iter().all(|stroke| stroke.from.is_finite()));
+        assert!(stalk_between(Vec3::ONE, Vec3::ONE, 1.0).is_empty());
+        let short = stalk_between(Vec3::ONE, Vec3::ONE + Vec3::X * 1.0e-3, 1.0);
+        assert_eq!(short.len(), 4);
+        for stroke in short {
+            assert!(stroke.from.is_finite() && stroke.from != stroke.to);
+        }
     }
 
     #[test]
@@ -373,12 +396,37 @@ mod tests {
     }
 
     #[test]
+    fn a_strike_shows_from_the_tick_it_starts() {
+        let mut abyss = Abyss::new(&[1], WORLD_SIZE, 3);
+        strike_that_catches_at_once(&mut abyss);
+        let (tick, striker) = (abyss.tick, abyss.anglers[0].clone());
+        let started = striker.lunge.as_ref().map(|lunge| lunge.started);
+        assert_eq!(
+            (striker.state, started),
+            (AnglerState::Digesting, Some(tick))
+        );
+        assert!(!striker.hungry());
+
+        assert_eq!(shown_state(&striker, tick), AnglerState::Lunging);
+        assert_eq!(shown_state(&striker, tick + 1), AnglerState::Digesting);
+        assert_eq!(shown_state(&striker, tick - 1), AnglerState::Digesting);
+        for state in STATES {
+            let mut posed = striker.clone();
+            posed.state = state;
+            assert_eq!(shown_state(&posed, tick), AnglerState::Lunging);
+            assert_eq!(shown_state(&posed, tick + 1), state);
+            posed.lunge = None;
+            assert_eq!(shown_state(&posed, tick), state);
+        }
+    }
+
+    #[test]
     fn effects_keep_alpha_1() {
         let at = Vec3::new(40.0, -90.0, 120.0);
         let elsewhere = Vec3::new(70.0, -60.0, 100.0);
         let drawn = |light: f32| {
             [
-                shards_at(at, Some(0), light),
+                shards_at(at, Some(1), light),
                 shards_at(at, Some(CATCH_TICKS - 1), light),
                 ring_at(at, 20.0, Some(0), light),
                 ring_at(at, 20.0, Some(RESPAWN_TICKS - 1), light),

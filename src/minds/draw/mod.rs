@@ -6,7 +6,9 @@ use bevy::mesh::{ConeAnchor, ConeMeshBuilder};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
 
-use self::effects::{ANGLER_BODY, catch_flash, ember, gape, meal_flash, respawn_growth, swell};
+use self::effects::{
+    ANGLER_BODY, catch_flash, ember, gape, meal_flash, respawn_growth, shown_state, swell,
+};
 use self::layout::{
     FIN_CHORD, FIN_SPAN, JET_LENGTH, JET_RADIUS, Layout, elevator_turn, hull_mesh, layout,
     orb_radius, rudder_turn,
@@ -713,7 +715,7 @@ fn sync_orbs(
         if at.scale != size {
             at.scale = size;
         }
-        let negative = tick > 0 && neuron.value < 0.0;
+        let negative = tick > 0 && neuron.value.is_finite() && neuron.value < 0.0;
         let sign = &art.orb_signs[usize::from(negative)];
         if paint.0 != *sign {
             paint.0 = sign.clone();
@@ -797,7 +799,7 @@ fn sync_anglers(
     mut eyes: Query<(&Eye, &mut MeshMaterial3d<StandardMaterial>)>,
     mut embers: Query<(&Ember, &mut Transform, &mut Visibility), NoBodyJawOrLure>,
 ) {
-    let anglers = &game.world.anglers;
+    let (anglers, tick) = (&game.world.anglers, game.world.tick);
     for (sprite, mut at) in &mut sprites {
         if let Some(angler) = anglers.get(sprite.0) {
             at.set_if_neq(angler_pose(angler));
@@ -805,7 +807,7 @@ fn sync_anglers(
     }
     for (jaw, mut at) in &mut jaws {
         if let Some(angler) = anglers.get(jaw.angler) {
-            let turn = jaw_turn(jaw.upper, angler.state);
+            let turn = jaw_turn(jaw.upper, shown_state(angler, tick));
             if at.rotation != turn {
                 at.rotation = turn;
             }
@@ -970,7 +972,10 @@ mod tests {
 
     use super::effects::{CATCH_TICKS, FLASH_TICKS, MEAL_TICKS, RESPAWN_TICKS};
     use super::layout::{FIN_SWING, FRESH_HULL};
-    use super::samples::{fresh, grown_population, mean_genome, output, plan, senseless};
+    use super::samples::{
+        fresh, grown_population, mean_genome, output, plan, rest, senseless,
+        strike_that_catches_at_once,
+    };
     use super::space::{field_of_view, light_at};
     use super::strokes::{FILAMENT_FLOOR, TENDRIL_FLOOR};
     use super::*;
@@ -1581,6 +1586,90 @@ mod tests {
         assert_eq!(ember_of(&mut app), None);
         assert_eq!(angler_scale(&mut app), Vec3::ONE);
         assert!(!eyes_lit(&mut app));
+    }
+
+    #[test]
+    fn a_strike_that_catches_at_once_opens_the_jaws() {
+        let mut app = test_app();
+        adopt(&mut app, seeded(3));
+        strike_that_catches_at_once(&mut minds(&mut app).world);
+        app.update();
+        let (tick, striker) = {
+            let abyss = &minds(&mut app).world;
+            (abyss.tick, abyss.anglers[0].clone())
+        };
+        let started = striker.lunge.as_ref().map(|lunge| lunge.started);
+        assert_eq!(
+            (striker.state, started),
+            (AnglerState::Digesting, Some(tick))
+        );
+        assert!(!striker.hungry());
+
+        assert!((gape_of(&mut app) - 70.0).abs() < 1e-3);
+        assert!(!eyes_lit(&mut app));
+        assert!(ember_of(&mut app).is_some());
+        assert_eq!(
+            angler_scale(&mut app),
+            Vec3::splat(swell(AnglerState::Digesting, 0))
+        );
+        let struck = drawn_strokes(&app);
+        assert_eq!(count(&struck, Kind::Trail), 6);
+        assert_eq!(count(&struck, Kind::Shard), 0);
+        assert!(struck.iter().all(|stroke| stroke.from != stroke.to));
+        assert!(catch_flash_of(&mut app, 0).is_some());
+
+        rest(&mut minds(&mut app).world);
+        app.update();
+        assert_eq!(
+            minds(&mut app).world.anglers[0].state,
+            AnglerState::Digesting
+        );
+        assert!(gape_of(&mut app) < 1e-3);
+        assert!(!eyes_lit(&mut app));
+        let after = drawn_strokes(&app);
+        assert_eq!(count(&after, Kind::Trail), 0);
+        assert_eq!(count(&after, Kind::Shard), 14);
+        assert!(after.iter().all(|stroke| stroke.from != stroke.to));
+        assert!(catch_flash_of(&mut app, 0).is_some());
+    }
+
+    fn orb_of(app: &mut App, slot: usize, neuron: usize) -> (Vec3, AssetId<StandardMaterial>) {
+        let mut query = app
+            .world_mut()
+            .query::<(&Orb, &Transform, &MeshMaterial3d<StandardMaterial>)>();
+        let found: Vec<_> = query
+            .iter(app.world())
+            .filter(|(orb, _, _)| orb.slot == slot && orb.neuron == neuron)
+            .map(|(_, at, paint)| (at.scale, paint.0.id()))
+            .collect();
+        assert_eq!(found.len(), 1);
+        found[0]
+    }
+
+    #[test]
+    fn an_orb_without_a_finite_value_rests_unsigned() {
+        let mut app = crafted_app();
+        app.update();
+        minds(&mut app).world.tick = 7;
+        let signs = art(&app).orb_signs.clone().map(|sign| sign.id());
+        let shape = fresh();
+        let (yaw, pitch) = (output(&shape, 0), output(&shape, 1));
+        let radius = orb_radius(Some(0));
+        for invalid in [f32::NEG_INFINITY, f32::INFINITY, f32::NAN] {
+            let mut crafted = plan(&shape);
+            crafted.neurons[yaw].value = invalid;
+            crafted.neurons[pitch].value = -0.5;
+            craft_slot(&mut app, 0, &crafted);
+            assert_eq!(
+                orb_of(&mut app, 0, yaw),
+                (Vec3::splat(radius * orb_scale(0.0, 0)), signs[0]),
+                "{invalid}"
+            );
+            assert_eq!(
+                orb_of(&mut app, 0, pitch),
+                (Vec3::splat(radius * orb_scale(-0.5, 7)), signs[1])
+            );
+        }
     }
 
     fn flash<M: Component>(

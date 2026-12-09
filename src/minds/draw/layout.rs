@@ -228,6 +228,10 @@ pub(super) fn outward(from: Vec3, to: Vec3) -> Vec3 {
     }
 }
 
+fn bows_alike(from: Vec3, to: Vec3) -> bool {
+    outward(from, to).dot(outward(to, from)) > 0.0
+}
+
 fn round_the_axis(radius: f32, turn: f32, station: f32) -> Vec3 {
     let (sin, cos) = ops::sin_cos(turn);
     Vec3::new(radius * sin, radius * cos, station)
@@ -353,15 +357,21 @@ pub(super) fn layout(shape: &Shape) -> Layout {
         .links
         .iter()
         .map(|&(source, to, recurrent)| {
-            let twins = earlier.entry((source, to, recurrent)).or_default();
-            let raise = PARALLEL_STEP * *twins as f32;
-            *twins += 1;
             let target = orbs[to];
             let from = match source {
                 Source::Sensor(label) => slot(label),
                 Source::Neuron(neuron) => orbs[neuron],
                 Source::Bias => target - Vec3::Y * BIAS_DROP,
             };
+            let lane = match source {
+                Source::Neuron(neuron) if recurrent && neuron > to && bows_alike(from, target) => {
+                    (Source::Neuron(to), neuron, recurrent)
+                }
+                _ => (source, to, recurrent),
+            };
+            let twins = earlier.entry(lane).or_default();
+            let raise = PARALLEL_STEP * *twins as f32;
+            *twins += 1;
             if !recurrent && raise == 0.0 {
                 vec![from, target]
             } else if !recurrent {
@@ -396,7 +406,7 @@ mod tests {
     use super::*;
     use crate::minds::abyss::CREATURE_RADIUS;
     use crate::minds::draw::samples::{
-        deep, fresh, links_like, looped, neuron_with_id, output, tangled, wide,
+        deep, fresh, links_like, looped, neuron_with_id, output, reciprocal, tangled, wide,
     };
 
     const RUDDER: std::ops::Range<usize> = 0..12;
@@ -450,13 +460,18 @@ mod tests {
             if !recurrent || source == to {
                 continue;
             }
-            let twins = earlier.entry((source, to)).or_default();
+            let (from, target) = (body.orbs[source], body.orbs[to]);
+            let bow = if outward(from, target) == outward(target, from) {
+                (source.min(to), source.max(to))
+            } else {
+                (source, to)
+            };
+            let twins = earlier.entry(bow).or_default();
             let k = *twins as f32;
             *twins += 1;
             arcs += 1;
 
             let path = &body.paths[link];
-            let (from, target) = (body.orbs[source], body.orbs[to]);
             assert_eq!(path.len(), 5);
             assert_eq!((path[0], path[4]), (from, target));
             for neuron in [source, to] {
@@ -740,6 +755,74 @@ mod tests {
     }
 
     #[test]
+    fn reciprocal_arcs_part() {
+        let shape = reciprocal();
+        let (yaw, thrust) = (output(&shape, 0), output(&shape, 2));
+        let there = |shape: &Shape| links_like(shape, Source::Neuron(yaw), thrust, true);
+        let back = |shape: &Shape| links_like(shape, Source::Neuron(thrust), yaw, true);
+        let body = layout(&shape);
+        let (from, to) = (body.orbs[yaw], body.orbs[thrust]);
+        let out = outward(from, to);
+        assert!(from_axis((from + to) / 2.0) > ON_AXIS);
+        assert_eq!(outward(to, from), out);
+
+        let (fitted, raised) = (&body.paths[there(&shape)[0]], &body.paths[back(&shape)[0]]);
+        assert_eq!((fitted.len(), raised.len()), (5, 5));
+        assert_eq!((fitted[0], fitted[4]), (from, to));
+        assert_eq!((raised[0], raised[4]), (to, from));
+        assert!(close(raised[2], fitted[2] + out * 1.2));
+        for point in 1..4 {
+            let apart = raised[4 - point].distance(fitted[point]);
+            assert!(apart > 0.8, "{point}: {apart}");
+        }
+        for arc in [fitted, raised] {
+            assert!(clearance(body.hull, arc[2]) <= -ARC_MARGIN + 1e-4);
+        }
+        assert_eq!(assert_arcs_leave_the_glass(&shape), 2);
+        assert_eq!(body.hull, layout(&fresh()).hull);
+
+        let mut swapped = shape.clone();
+        let last = swapped.links.len() - 1;
+        swapped.links.swap(last - 1, last);
+        let turned = layout(&swapped);
+        let inner = &turned.paths[back(&swapped)[0]];
+        for point in 0..5 {
+            assert!(close(inner[point], fitted[4 - point]), "{point}");
+        }
+        assert!(close(
+            turned.paths[there(&swapped)[0]][2],
+            fitted[2] + out * 1.2
+        ));
+
+        let mut tripled = shape.clone();
+        tripled.links.push((Source::Neuron(yaw), thrust, true));
+        let thrice = layout(&tripled);
+        let [first, third] = there(&tripled)[..] else {
+            panic!("the arc is doubled once");
+        };
+        assert_eq!(&thrice.paths[first], fitted);
+        assert_eq!(&thrice.paths[back(&tripled)[0]], raised);
+        assert!(close(thrice.paths[third][2], fitted[2] + out * 2.4));
+        assert_eq!(assert_arcs_leave_the_glass(&tripled), 3);
+
+        let mut level = wide(2);
+        let (left, right) = (neuron_with_id(&level, 3), neuron_with_id(&level, 4));
+        level.links.extend([
+            (Source::Neuron(left), right, true),
+            (Source::Neuron(right), left, true),
+        ]);
+        let drawn = layout(&level);
+        let (from, to) = (drawn.orbs[left], drawn.orbs[right]);
+        let over = outward(from, to);
+        assert!(from_axis((from + to) / 2.0) < ON_AXIS);
+        assert_eq!(outward(to, from), over);
+        let across = &drawn.paths[links_like(&level, Source::Neuron(left), right, true)[0]];
+        let home = &drawn.paths[links_like(&level, Source::Neuron(right), left, true)[0]];
+        assert!(close(home[2], across[2] + over * 1.2));
+        assert_eq!(assert_arcs_leave_the_glass(&level), 2);
+    }
+
+    #[test]
     fn recurrent_arcs_leave_the_glass() {
         let shape = tangled();
         let body = layout(&shape);
@@ -967,7 +1050,16 @@ mod tests {
 
     #[test]
     fn the_same_shape_gives_the_same_layout() {
-        for shape in [fresh(), deep(8), deep(20), wide(20), tangled(), looped(8)] {
+        let shapes = [
+            fresh(),
+            deep(8),
+            deep(20),
+            wide(20),
+            tangled(),
+            looped(8),
+            reciprocal(),
+        ];
+        for shape in shapes {
             assert_eq!(layout(&shape), layout(&shape.clone()));
         }
     }

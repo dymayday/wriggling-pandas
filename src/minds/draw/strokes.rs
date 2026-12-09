@@ -2,7 +2,7 @@ use bevy::color::{ColorToComponents, Mix};
 use bevy::prelude::*;
 use fluffy_penguin::activation::isrlu;
 
-use super::effects::{flare, lunge_trail, respawn_ring, shards, stalk};
+use super::effects::{flare, lunge_trail, respawn_ring, shards, shown_state, stalk};
 use super::layout::{HULL_EDGES, HULL_POINTS, Layout};
 use super::space::{light_at, to_scene};
 use super::{BROW, Built, angler_pose, body_pose, body_scale, since};
@@ -255,7 +255,7 @@ pub(super) fn frame_strokes(abyss: &Abyss, bodies: &[Built], out: &mut Vec<Strok
         let light = light_at(body.translation);
         let lure = to_scene(angler.lure());
         stalk(body.transform_point(BROW), lure, light, out);
-        if let (AnglerState::Lunging, Some(lunge)) = (angler.state, &angler.lunge) {
+        if let (AnglerState::Lunging, Some(lunge)) = (shown_state(angler, tick), &angler.lunge) {
             lunge_trail(to_scene(lunge.from), body.translation, light, out);
         }
     }
@@ -270,7 +270,8 @@ mod tests {
     use crate::minds::draw::effects::SHARD_REACH;
     use crate::minds::draw::layout::layout;
     use crate::minds::draw::samples::{
-        fresh, grown, links_like, neuron_with_id, output, plan, tangled,
+        fresh, grown, links_like, neuron_with_id, output, plan, reciprocal, rest,
+        strike_that_catches_at_once, tangled,
     };
     use crate::minds::draw::space::body_transform;
     use crate::world::{WORLD_SIZE, World};
@@ -710,6 +711,36 @@ mod tests {
     }
 
     #[test]
+    fn reciprocal_arcs_each_carry_their_bead() {
+        let shape = reciprocal();
+        let body = plan(&shape);
+        let (yaw, thrust) = (output(&shape, 0), output(&shape, 2));
+        let there = links_like(&shape, Source::Neuron(yaw), thrust, true)[0];
+        let back = links_like(&shape, Source::Neuron(thrust), yaw, true)[0];
+        let per_link = by_link(&body, &drawn(&body, &live(&LOUD, 7)));
+        let joints = |link: usize| -> Vec<Vec3> {
+            let (segments, _) = &per_link[link];
+            assert_eq!(segments.len(), 4);
+            assert!(segments.iter().all(|stroke| stroke.kind == Kind::Arc));
+            let last = segments[segments.len() - 1].to;
+            segments
+                .iter()
+                .map(|stroke| stroke.from)
+                .chain([last])
+                .collect()
+        };
+        let (fitted, raised) = (joints(there), joints(back));
+        assert!(fitted[2].distance(raised[2]) > 1.5);
+        for (link, own, other) in [(there, &fitted, &raised), (back, &raised, &fitted)] {
+            let bead = per_link[link].1.expect("a lit arc carries a bead");
+            assert!(bead.from.distance(bead.to) > 0.0);
+            let middle = (bead.from + bead.to) / 2.0;
+            assert!(to_polyline(bead.from, own) < 1e-3 && to_polyline(bead.to, own) < 1e-3);
+            assert!(to_polyline(middle, other) > 1e-2);
+        }
+    }
+
+    #[test]
     fn a_bead_is_a_pulse() {
         for step in 0..50 {
             let signal = SILENT * (100.0 / SILENT).powf(step as f32 / 49.0);
@@ -1067,6 +1098,40 @@ mod tests {
         abyss.tick = 394;
         let ahead = frame_of(&abyss, &bodies);
         assert!(of_kind(&ahead, Kind::Shard).is_empty() && of_kind(&ahead, Kind::Ring).is_empty());
+    }
+
+    #[test]
+    fn a_strike_that_catches_at_once_leaves_its_trail() {
+        let mut abyss = Abyss::new(&[1], WORLD_SIZE, 3);
+        let bodies = vec![held(&plan(&fresh()), &LOUD)];
+        strike_that_catches_at_once(&mut abyss);
+        let striker = abyss.anglers[0].clone();
+        let lunge = striker.lunge.clone().expect("it struck");
+        assert_eq!(striker.state, AnglerState::Digesting);
+        assert_eq!((lunge.started, lunge.caught), (abyss.tick, Some(0)));
+        assert_eq!(
+            abyss.creatures[0].last_catch.map(|kept| kept.0),
+            Some(abyss.tick)
+        );
+
+        let struck = frame_of(&abyss, &bodies);
+        let trail = of_kind(&struck, Kind::Trail);
+        assert_eq!(trail.len(), 6);
+        let covered = to_scene(striker.pos) - to_scene(lunge.from);
+        assert!(covered.length() > 1.0);
+        for streak in &trail {
+            assert!((streak.to - streak.from).distance(covered) < 1e-3);
+        }
+        assert!(of_kind(&struck, Kind::Shard).is_empty());
+        assert_eq!(of_kind(&struck, Kind::Ring).len(), 16);
+        assert!(struck.iter().all(|stroke| stroke.from != stroke.to));
+
+        rest(&mut abyss);
+        assert_eq!(abyss.anglers[0].state, AnglerState::Digesting);
+        let after = frame_of(&abyss, &bodies);
+        assert!(of_kind(&after, Kind::Trail).is_empty());
+        assert_eq!(of_kind(&after, Kind::Shard).len(), 14);
+        assert!(after.iter().all(|stroke| stroke.from != stroke.to));
     }
 
     #[test]
