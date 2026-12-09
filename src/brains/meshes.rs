@@ -433,7 +433,11 @@ fn sphere_uv(p: Vec3) -> [f32; 2] {
     [u, v]
 }
 
-fn subdivided_icosphere_mesh(subdivisions: u32, with_barycentric: bool) -> Mesh {
+fn subdivided_icosphere_mesh(
+    geodesic_subdivisions: u32,
+    smooth_subdivisions: u32,
+    with_barycentric: bool,
+) -> Mesh {
     let phi = (1.0 + 5.0_f32.sqrt()) * 0.5;
     let base_verts = [
         Vec3::new(-1.0, phi, 0.0).normalize(),
@@ -472,14 +476,14 @@ fn subdivided_icosphere_mesh(subdivisions: u32, with_barycentric: bool) -> Mesh 
         [9, 8, 1],
     ];
 
-    let mut tris: Vec<[Vec3; 3]> = BASE_FACES
+    let mut parent_tris: Vec<[Vec3; 3]> = BASE_FACES
         .iter()
         .map(|&[i, j, k]| [base_verts[i], base_verts[j], base_verts[k]])
         .collect();
 
-    for _ in 0..subdivisions {
-        let mut next = Vec::with_capacity(tris.len() * 4);
-        for [a, b, c] in tris {
+    for _ in 0..geodesic_subdivisions {
+        let mut next = Vec::with_capacity(parent_tris.len() * 4);
+        for [a, b, c] in parent_tris {
             let ab = (a + b).normalize();
             let bc = (b + c).normalize();
             let ca = (c + a).normalize();
@@ -487,6 +491,28 @@ fn subdivided_icosphere_mesh(subdivisions: u32, with_barycentric: bool) -> Mesh 
             next.push([b, bc, ab]);
             next.push([c, ca, bc]);
             next.push([ab, bc, ca]);
+        }
+        parent_tris = next;
+    }
+
+    let mut tris: Vec<[(Vec3, Vec3); 3]> = parent_tris
+        .into_iter()
+        .map(|[a, b, c]| [(a, Vec3::X), (b, Vec3::Y), (c, Vec3::Z)])
+        .collect();
+
+    for _ in 0..smooth_subdivisions {
+        let mut next = Vec::with_capacity(tris.len() * 4);
+        for [(a, ba), (b, bb), (c, bc)] in tris {
+            let ab = (a + b).normalize();
+            let bc_p = (b + c).normalize();
+            let ca = (c + a).normalize();
+            let bab = (ba + bb) * 0.5;
+            let bbc = (bb + bc) * 0.5;
+            let bca = (bc + ba) * 0.5;
+            next.push([(a, ba), (ab, bab), (ca, bca)]);
+            next.push([(b, bb), (bc_p, bbc), (ab, bab)]);
+            next.push([(c, bc), (ca, bca), (bc_p, bbc)]);
+            next.push([(ab, bab), (bc_p, bbc), (ca, bca)]);
         }
         tris = next;
     }
@@ -497,12 +523,16 @@ fn subdivided_icosphere_mesh(subdivisions: u32, with_barycentric: bool) -> Mesh 
         FlatMeshBuilder::with_triangle_capacity(tris.len())
     };
 
-    for [a, b, c] in tris {
+    for [(a, ba), (b, bb), (c, bc)] in tris {
         let outward = (a + b + c).normalize_or_zero();
         builder.push_tri_smooth_bary(
             [(a, sphere_uv(a)), (b, sphere_uv(b)), (c, sphere_uv(c))],
             [a.normalize(), b.normalize(), c.normalize()],
-            TRI_BARY,
+            [
+                [ba.x, ba.y, ba.z, 1.0],
+                [bb.x, bb.y, bb.z, 1.0],
+                [bc.x, bc.y, bc.z, 1.0],
+            ],
             outward,
         );
     }
@@ -511,7 +541,7 @@ fn subdivided_icosphere_mesh(subdivisions: u32, with_barycentric: bool) -> Mesh 
 }
 
 pub fn geodesic_dome_mesh() -> Mesh {
-    subdivided_icosphere_mesh(1, true)
+    subdivided_icosphere_mesh(1, 2, true)
 }
 
 pub fn parabolic_dish_mesh() -> Mesh {
@@ -1146,7 +1176,7 @@ mod tests {
     #[test]
     fn hero_ship_hardware_and_geodesic_meshes_are_valid() {
         let dome = geodesic_dome_mesh();
-        assert_valid_smooth_barycentric_mesh(&dome, 80);
+        assert_valid_smooth_barycentric_mesh(&dome, 1280);
 
         let dish = parabolic_dish_mesh();
         assert_valid_barycentric_mesh(&dish, 80);

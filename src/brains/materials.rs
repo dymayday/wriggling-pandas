@@ -19,6 +19,7 @@ const BRASS_SHADER: Handle<Shader> = uuid_handle!("6f3b9e21-8c42-4a7d-b513-9e2a6
 const NEURAL_ORB_SHADER: Handle<Shader> = uuid_handle!("3c7a1f48-9e25-4d6b-8a14-5f9e2b7c4a83");
 const SMOKE_PUFF_SHADER: Handle<Shader> = uuid_handle!("a41d8c62-5b37-4e91-9f08-2c6b4e8d1a75");
 const PLASMA_BEAM_SHADER: Handle<Shader> = uuid_handle!("c7f2a841-9d03-4e6b-8a52-1f9c4e7b3a60");
+const TRAIL_RIBBON_SHADER: Handle<Shader> = uuid_handle!("e2a94c17-6b83-4f52-9d04-7a1c3e5f8b26");
 
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 pub struct NebulaSkyMaterial {
@@ -238,10 +239,10 @@ pub struct GlassDomeMaterial {
 impl Default for GlassDomeMaterial {
     fn default() -> Self {
         Self {
-            tint_color: LinearRgba::rgb(0.04, 0.24, 0.88),
-            rim_color: LinearRgba::rgb(0.22, 1.08, 1.98),
-            edge_color: LinearRgba::rgb(0.18, 1.42, 2.20),
-            params: Vec4::new(3.2, 0.024, 0.014, 1.42),
+            tint_color: LinearRgba::rgb(0.02, 0.24, 0.92),
+            rim_color: LinearRgba::rgb(0.10, 1.55, 2.75),
+            edge_color: LinearRgba::rgb(0.14, 1.75, 2.95),
+            params: Vec4::new(2.9, 0.020, 0.001, 1.38),
         }
     }
 }
@@ -515,6 +516,57 @@ impl Material for PlasmaBeamMaterial {
     }
 }
 
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct TrailRibbonMaterial {
+    #[uniform(0)]
+    pub head_color: LinearRgba,
+    #[uniform(0)]
+    pub tail_color: LinearRgba,
+    #[uniform(0)]
+    pub params: Vec4,
+}
+
+impl Default for TrailRibbonMaterial {
+    fn default() -> Self {
+        Self {
+            head_color: LinearRgba::rgb(0.55, 3.60, 6.40),
+            tail_color: LinearRgba::rgb(0.08, 1.15, 3.40),
+            params: Vec4::new(1.12, 5.0, 1.7, 0.045),
+        }
+    }
+}
+
+impl Material for TrailRibbonMaterial {
+    fn fragment_shader() -> ShaderRef {
+        TRAIL_RIBBON_SHADER.into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Add
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn specialize(
+        _pipeline: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        descriptor.primitive.cull_mode = None;
+        if let Some(depth_stencil) = descriptor.depth_stencil.as_mut() {
+            depth_stencil.depth_write_enabled = Some(false);
+        }
+        Ok(())
+    }
+}
+
 pub fn register_materials(app: &mut App) {
     if app.is_plugin_added::<AssetPlugin>() {
         if let Some(mut shaders) = app.world_mut().get_resource_mut::<Assets<Shader>>() {
@@ -588,6 +640,13 @@ pub fn register_materials(app: &mut App) {
                     "wriggling_pandas/brains/shaders/plasma_beam.wgsl",
                 ),
             );
+            let _ = shaders.insert(
+                TRAIL_RIBBON_SHADER.id(),
+                Shader::from_wgsl(
+                    include_str!("shaders/trail_ribbon.wgsl"),
+                    "wriggling_pandas/brains/shaders/trail_ribbon.wgsl",
+                ),
+            );
         }
         app.add_plugins((
             MaterialPlugin::<NebulaSkyMaterial>::default(),
@@ -600,6 +659,7 @@ pub fn register_materials(app: &mut App) {
             MaterialPlugin::<NeuralOrbMaterial>::default(),
             MaterialPlugin::<SmokePuffMaterial>::default(),
             MaterialPlugin::<PlasmaBeamMaterial>::default(),
+            MaterialPlugin::<TrailRibbonMaterial>::default(),
         ));
     } else {
         app.init_resource::<Assets<NebulaSkyMaterial>>()
@@ -611,6 +671,7 @@ pub fn register_materials(app: &mut App) {
             .init_resource::<Assets<MetallicBrassMaterial>>()
             .init_resource::<Assets<NeuralOrbMaterial>>()
             .init_resource::<Assets<SmokePuffMaterial>>()
-            .init_resource::<Assets<PlasmaBeamMaterial>>();
+            .init_resource::<Assets<PlasmaBeamMaterial>>()
+            .init_resource::<Assets<TrailRibbonMaterial>>();
     }
 }

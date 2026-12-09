@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
+use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::camera::{CameraProjection, Hdr, ShadowLodOrigin};
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
@@ -9,6 +10,7 @@ use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::mouse::{MouseScrollPixelsPerLine, MouseScrollUnit, MouseWheel};
 use bevy::light::NotShadowCaster;
+use bevy::mesh::PrimitiveTopology;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
@@ -24,7 +26,7 @@ use crate::brains::arena::{
 use crate::brains::materials::{
     BoundaryFieldMaterial, CrystalMaterial, GlassDomeMaterial, MetallicBrassMaterial,
     NebulaSkyMaterial, NeuralOrbMaterial, PlasmaBeamMaterial, PortalVortexMaterial,
-    SmokePuffMaterial, ThrusterPlumeMaterial, register_materials,
+    SmokePuffMaterial, ThrusterPlumeMaterial, TrailRibbonMaterial, register_materials,
 };
 use crate::brains::meshes::{
     cannon_barrel_mesh, crystal_rock_base_mesh, crystal_shard_mesh, crystal_splinter_mesh,
@@ -39,12 +41,13 @@ use crate::game::Game;
 use crate::rings::RING_COLORS;
 use crate::world::World;
 
-pub const EYE: Vec3 = Vec3::new(56.0, 136.0, 598.0);
-pub const AIM: Vec3 = Vec3::new(-20.0, -8.0, 0.0);
-pub const FIELD_OF_VIEW: f32 = 54.0_f32.to_radians();
+pub const EYE: Vec3 = Vec3::new(46.0, 168.0, 568.0);
+pub const AIM: Vec3 = Vec3::new(-6.0, -4.0, 0.0);
+pub const FIELD_OF_VIEW: f32 = 53.0_f32.to_radians();
 pub const FAR: f32 = 6000.0;
 
-const SHIP_VISUAL_SCALE: f32 = 1.65;
+const STARTER_VISUAL_SCALE: f32 = 1.45;
+const EVOLVED_VISUAL_SCALE: f32 = 1.98;
 const MIN_ZOOM: f32 = 0.35;
 const MAX_ZOOM: f32 = 1.65;
 const ZOOM_PER_LINE: f32 = 1.12;
@@ -53,9 +56,9 @@ const MIN_PITCH: f32 = -1.1;
 const MAX_PITCH: f32 = 1.25;
 const FOLLOW_DISTANCE: f32 = 72.0;
 const FOLLOW_DAMPING: f32 = 8.5;
-const HERO_OFFSET_FORWARD: f32 = 18.0;
-const HERO_OFFSET_RIGHT: f32 = 58.0;
-const HERO_OFFSET_UP: f32 = 19.0;
+const HERO_OFFSET_FORWARD: f32 = 24.0;
+const HERO_OFFSET_RIGHT: f32 = 62.0;
+const HERO_OFFSET_UP: f32 = 22.0;
 const IMPACT_DISTANCE_HORIZ: f32 = 90.0;
 const IMPACT_HEIGHT: f32 = 36.0;
 const IMPACT_SHIP_CLEARANCE: f32 = 42.0;
@@ -89,7 +92,6 @@ const LIGHTNING_SEGMENTS_PER_ARC: usize = 6;
 const DAMAGE_SMOKE_COUNT: usize = 8;
 const DAMAGE_SPARK_COUNT: usize = 8;
 const TRAIL_POINTS: usize = 32;
-const TRAIL_SEGMENTS: usize = TRAIL_POINTS * 2;
 const TRAIL_TELEPORT_DIST_SQ: f32 = 40.0 * 40.0;
 const FADE_TIERS: usize = 4;
 
@@ -445,9 +447,9 @@ struct LightningSegment {
 }
 
 #[derive(Component)]
-struct TrailSegment {
+struct TrailRibbon {
     slot: usize,
-    seg: usize,
+    mesh: Handle<Mesh>,
 }
 
 #[derive(Component)]
@@ -504,7 +506,7 @@ impl ShipTrails {
                 trail.points.clear();
                 continue;
             }
-            let emit_pos = ship.pos - ship.basis().forward * (12.2 * SHIP_VISUAL_SCALE);
+            let emit_pos = ship.pos - ship.basis().forward * (12.2 * ship_visual_scale(ship));
             if trail.revision != ship.hull_revision {
                 trail.points.clear();
                 trail.revision = ship.hull_revision;
@@ -596,11 +598,11 @@ struct Art {
     burst_smoke_mat: Handle<SmokePuffMaterial>,
     damage_smoke_mat: Handle<SmokePuffMaterial>,
     damage_spark_mat: Handle<StandardMaterial>,
-    trail_starter: [Handle<StandardMaterial>; FADE_TIERS],
-    trail_standard: [Handle<StandardMaterial>; FADE_TIERS],
-    trail_gold: [Handle<StandardMaterial>; FADE_TIERS],
-    trail_silver: [Handle<StandardMaterial>; FADE_TIERS],
-    trail_bronze: [Handle<StandardMaterial>; FADE_TIERS],
+    trail_starter: Handle<TrailRibbonMaterial>,
+    trail_standard: Handle<TrailRibbonMaterial>,
+    trail_gold: Handle<TrailRibbonMaterial>,
+    trail_silver: Handle<TrailRibbonMaterial>,
+    trail_bronze: Handle<TrailRibbonMaterial>,
     glass_starter: Handle<GlassDomeMaterial>,
     glass_lineages: [Handle<GlassDomeMaterial>; 4],
     dish_crystal: Handle<GlassDomeMaterial>,
@@ -704,6 +706,7 @@ struct SceneAssets<'w> {
     orb_materials: ResMut<'w, Assets<NeuralOrbMaterial>>,
     smoke_materials: ResMut<'w, Assets<SmokePuffMaterial>>,
     beam_materials: ResMut<'w, Assets<PlasmaBeamMaterial>>,
+    trail_materials: ResMut<'w, Assets<TrailRibbonMaterial>>,
 }
 
 struct CrystalPalette<'a> {
@@ -818,6 +821,7 @@ fn setup(
         mut orb_materials,
         mut smoke_materials,
         mut beam_materials,
+        mut trail_materials,
     } = assets;
     art.sphere = meshes.add(Sphere::new(1.0).mesh().uv(24, 16));
     art.cylinder = meshes.add(Cylinder::new(1.0, 1.0));
@@ -966,49 +970,49 @@ fn setup(
         0.14,
     );
     art.thruster_plume_outer = thruster_materials.add(ThrusterPlumeMaterial {
-        core_color: LinearRgba::rgb(0.62, 2.55, 3.95),
-        mid_color: LinearRgba::rgb(0.10, 1.55, 3.40),
-        tail_color: LinearRgba::rgb(0.02, 0.36, 1.62),
-        params: Vec4::new(1.26, 2.5, 0.26, 0.74),
-        flow: Vec4::new(0.0, 0.72, 0.0, 0.0),
+        core_color: LinearRgba::rgb(0.95, 3.60, 5.80),
+        mid_color: LinearRgba::rgb(0.14, 2.25, 5.20),
+        tail_color: LinearRgba::rgb(0.03, 0.62, 2.85),
+        params: Vec4::new(1.75, 2.35, 0.28, 0.78),
+        flow: Vec4::new(0.0, 0.68, 0.0, 0.0),
     });
     art.thruster_plume_inner = thruster_materials.add(ThrusterPlumeMaterial {
-        core_color: LinearRgba::rgb(2.75, 3.45, 3.85),
-        mid_color: LinearRgba::rgb(0.38, 2.35, 3.65),
-        tail_color: LinearRgba::rgb(0.05, 0.58, 1.90),
-        params: Vec4::new(1.42, 3.6, 0.24, 0.66),
-        flow: Vec4::new(0.0, 0.48, 0.0, 0.0),
+        core_color: LinearRgba::rgb(4.60, 5.60, 6.20),
+        mid_color: LinearRgba::rgb(0.65, 3.45, 5.60),
+        tail_color: LinearRgba::rgb(0.08, 0.95, 3.20),
+        params: Vec4::new(2.05, 3.30, 0.26, 0.70),
+        flow: Vec4::new(0.0, 0.45, 0.0, 0.0),
     });
     art.glass_starter = glass_materials.add(GlassDomeMaterial {
-        tint_color: LinearRgba::rgb(0.03, 0.18, 0.72),
-        rim_color: LinearRgba::rgb(0.16, 0.82, 1.62),
-        edge_color: LinearRgba::rgb(0.12, 0.96, 1.68),
-        params: Vec4::new(3.4, 0.018, 0.010, 0.96),
+        tint_color: LinearRgba::rgb(0.02, 0.18, 0.72),
+        rim_color: LinearRgba::rgb(0.14, 0.92, 1.85),
+        edge_color: LinearRgba::rgb(0.14, 1.08, 1.92),
+        params: Vec4::new(3.0, 0.018, 0.001, 1.04),
     });
     art.glass_lineages = [
         glass_materials.add(GlassDomeMaterial {
-            tint_color: LinearRgba::rgb(0.03, 0.22, 0.88),
-            rim_color: LinearRgba::rgb(0.20, 1.08, 2.10),
-            edge_color: LinearRgba::rgb(0.16, 1.22, 2.08),
-            params: Vec4::new(3.4, 0.022, 0.013, 1.32),
+            tint_color: LinearRgba::rgb(0.02, 0.24, 0.92),
+            rim_color: LinearRgba::rgb(0.10, 1.55, 2.75),
+            edge_color: LinearRgba::rgb(0.14, 1.75, 2.95),
+            params: Vec4::new(3.1, 0.020, 0.001, 1.38),
         }),
         glass_materials.add(GlassDomeMaterial {
-            tint_color: LinearRgba::rgb(0.02, 0.34, 0.74),
-            rim_color: LinearRgba::rgb(0.12, 1.62, 1.82),
-            edge_color: LinearRgba::rgb(0.14, 1.56, 1.88),
-            params: Vec4::new(3.4, 0.022, 0.013, 1.30),
+            tint_color: LinearRgba::rgb(0.46, 0.04, 0.56),
+            rim_color: LinearRgba::rgb(2.55, 0.24, 2.15),
+            edge_color: LinearRgba::rgb(2.75, 0.42, 2.45),
+            params: Vec4::new(3.1, 0.020, 0.001, 1.38),
         }),
         glass_materials.add(GlassDomeMaterial {
-            tint_color: LinearRgba::rgb(0.20, 0.06, 0.84),
-            rim_color: LinearRgba::rgb(1.12, 0.38, 2.08),
-            edge_color: LinearRgba::rgb(1.06, 0.46, 1.98),
-            params: Vec4::new(3.4, 0.022, 0.013, 1.34),
+            tint_color: LinearRgba::rgb(0.04, 0.34, 0.58),
+            rim_color: LinearRgba::rgb(0.85, 2.15, 2.75),
+            edge_color: LinearRgba::rgb(1.15, 2.35, 2.85),
+            params: Vec4::new(3.1, 0.020, 0.001, 1.32),
         }),
         glass_materials.add(GlassDomeMaterial {
-            tint_color: LinearRgba::rgb(0.04, 0.22, 0.82),
-            rim_color: LinearRgba::rgb(1.42, 1.18, 0.76),
-            edge_color: LinearRgba::rgb(0.88, 1.12, 1.56),
-            params: Vec4::new(3.4, 0.022, 0.013, 1.32),
+            tint_color: LinearRgba::rgb(0.52, 0.22, 0.01),
+            rim_color: LinearRgba::rgb(2.55, 1.42, 0.08),
+            edge_color: LinearRgba::rgb(2.75, 1.68, 0.22),
+            params: Vec4::new(3.1, 0.020, 0.001, 1.38),
         }),
     ];
     art.dish_crystal = glass_materials.add(GlassDomeMaterial {
@@ -1139,37 +1143,31 @@ fn setup(
         Color::srgba(0.0, 0.0, 0.0, 1.0),
         LinearRgba::rgb(22.0, 6.2, 0.35),
     );
-    let trail_gains = [1.0, 0.80, 0.52, 0.24];
-    art.trail_starter = hdr_fade_tier_mats(
-        &mut materials,
-        Color::srgba(0.0, 0.0, 0.0, 1.0),
-        LinearRgba::rgb(0.22, 3.2, 6.2),
-        trail_gains,
-    );
-    art.trail_standard = hdr_fade_tier_mats(
-        &mut materials,
-        Color::srgba(0.0, 0.0, 0.0, 1.0),
-        LinearRgba::rgb(0.25, 4.4, 8.2),
-        trail_gains,
-    );
-    art.trail_gold = hdr_fade_tier_mats(
-        &mut materials,
-        Color::srgba(0.0, 0.0, 0.0, 1.0),
-        LinearRgba::rgb(8.5, 4.8, 0.28),
-        trail_gains,
-    );
-    art.trail_silver = hdr_fade_tier_mats(
-        &mut materials,
-        Color::srgba(0.0, 0.0, 0.0, 1.0),
-        LinearRgba::rgb(8.0, 5.1, 0.65),
-        trail_gains,
-    );
-    art.trail_bronze = hdr_fade_tier_mats(
-        &mut materials,
-        Color::srgba(0.0, 0.0, 0.0, 1.0),
-        LinearRgba::rgb(8.2, 4.2, 0.24),
-        trail_gains,
-    );
+    art.trail_starter = trail_materials.add(TrailRibbonMaterial {
+        head_color: LinearRgba::rgb(0.35, 2.25, 4.40),
+        tail_color: LinearRgba::rgb(0.06, 0.72, 2.15),
+        params: Vec4::new(1.08, 5.0, 1.75, 0.05),
+    });
+    art.trail_standard = trail_materials.add(TrailRibbonMaterial {
+        head_color: LinearRgba::rgb(0.55, 3.60, 6.40),
+        tail_color: LinearRgba::rgb(0.08, 1.15, 3.40),
+        params: Vec4::new(1.30, 4.8, 1.65, 0.045),
+    });
+    art.trail_gold = trail_materials.add(TrailRibbonMaterial {
+        head_color: LinearRgba::rgb(6.80, 3.95, 0.36),
+        tail_color: LinearRgba::rgb(3.20, 1.35, 0.08),
+        params: Vec4::new(1.35, 4.6, 1.60, 0.045),
+    });
+    art.trail_silver = trail_materials.add(TrailRibbonMaterial {
+        head_color: LinearRgba::rgb(4.80, 5.45, 6.20),
+        tail_color: LinearRgba::rgb(1.40, 2.20, 3.40),
+        params: Vec4::new(1.30, 4.6, 1.60, 0.045),
+    });
+    art.trail_bronze = trail_materials.add(TrailRibbonMaterial {
+        head_color: LinearRgba::rgb(6.20, 2.45, 0.30),
+        tail_color: LinearRgba::rgb(2.60, 0.78, 0.10),
+        params: Vec4::new(1.30, 4.6, 1.60, 0.045),
+    });
 
     let sky_mesh = meshes.add(Sphere::new(2600.0).mesh().uv(48, 32));
     let sky_mat = sky_materials.add(NebulaSkyMaterial::default());
@@ -1944,19 +1942,38 @@ fn ensure_bolt_pool(commands: &mut Commands, art: &mut Art, needed: usize) {
     }
 }
 
-fn ensure_trail_pool(commands: &mut Commands, art: &mut Art, ship_count: usize) {
+fn empty_trail_ribbon_mesh() -> Mesh {
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0, 0.0, 0.0]; 3]);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; 3]);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0]; 3]);
+    mesh
+}
+
+fn ensure_trail_pool(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    art: &mut Art,
+    ship_count: usize,
+) {
     while art.trail_pool_ships < ship_count {
         let slot = art.trail_pool_ships;
-        for seg in 0..TRAIL_SEGMENTS {
-            commands.spawn((
-                TrailSegment { slot, seg },
-                Mesh3d(art.cylinder.clone()),
-                MeshMaterial3d(art.trail_standard[0].clone()),
-                Transform::IDENTITY,
-                Visibility::Hidden,
-                NotShadowCaster,
-            ));
-        }
+        let mesh = meshes.add(empty_trail_ribbon_mesh());
+        commands.spawn((
+            TrailRibbon {
+                slot,
+                mesh: mesh.clone(),
+            },
+            Mesh3d(mesh),
+            MeshMaterial3d(art.trail_standard.clone()),
+            Transform::IDENTITY,
+            Visibility::Hidden,
+            NotShadowCaster,
+            NoFrustumCulling,
+        ));
         art.trail_pool_ships += 1;
     }
 }
@@ -1976,6 +1993,22 @@ fn cylinder_between(from: Vec3, to: Vec3, radius: f32) -> Transform {
     }
 }
 
+fn ship_is_evolved(hull: &BrainHull) -> bool {
+    !hull.hidden_pods.is_empty() || !hull.gyros.is_empty() || !hull.forward_links.is_empty()
+}
+
+fn ship_visual_scale(ship: &Ship) -> f32 {
+    if ship_is_evolved(&ship.hull) {
+        EVOLVED_VISUAL_SCALE
+    } else {
+        STARTER_VISUAL_SCALE
+    }
+}
+
+fn hero_camera_offset_scale(ship: &Ship) -> f32 {
+    ship_visual_scale(ship) / 1.65
+}
+
 fn hull_complexity(hull: &BrainHull) -> usize {
     hull.hidden_pods.len()
         + hull.gyros.len() * 2
@@ -1985,8 +2018,7 @@ fn hull_complexity(hull: &BrainHull) -> usize {
 
 fn spawn_ship_entity(commands: &mut Commands, art: &Art, slot: usize, ship: &Ship) {
     let hull = &ship.hull;
-    let is_evolved =
-        !hull.hidden_pods.is_empty() || !hull.gyros.is_empty() || !hull.forward_links.is_empty();
+    let is_evolved = ship_is_evolved(hull);
     let glass = if !is_evolved {
         art.glass_starter.clone()
     } else {
@@ -2017,7 +2049,7 @@ fn spawn_ship_entity(commands: &mut Commands, art: &Art, slot: usize, ship: &Shi
         .with_children(|ship_root| {
             ship_root
                 .spawn((
-                    Transform::from_scale(Vec3::splat(SHIP_VISUAL_SCALE)),
+                    Transform::from_scale(Vec3::splat(ship_visual_scale(ship))),
                     Visibility::Inherited,
                 ))
                 .with_children(|root| {
@@ -2867,7 +2899,7 @@ fn sync_thrusters(
             continue;
         };
         let thrust = ship.last_controls[2].max(0.0);
-        let cruise = (vec_len(ship.vel) / 3.5).clamp(0.0, 0.32);
+        let cruise = 0.38 + (vec_len(ship.vel) / 2.8).clamp(0.0, 0.45);
         let drive = thrust.max(cruise);
         let active = ship.is_alive() && drive > 0.05;
         vis.set_if_neq(if active {
@@ -2877,9 +2909,9 @@ fn sync_thrusters(
         });
         if active {
             let mult = if ship.output_alive[2] { 1.0 } else { 0.48 };
-            let pulse = 0.88 + 0.16 * (tick_f * 0.85 + thruster.phase).sin();
-            let len = (9.5 + 22.0 * drive) * mult * thruster.length_scale * pulse;
-            let width = thruster.width_scale * mult * (0.86 + 0.24 * drive);
+            let pulse = 0.90 + 0.14 * (tick_f * 0.85 + thruster.phase).sin();
+            let len = (14.0 + 18.0 * drive) * mult * thruster.length_scale * pulse;
+            let width = thruster.width_scale * mult * (1.02 + 0.28 * drive);
             tf.scale = Vec3::new(width, len, width);
             tf.translation = thruster.base_offset;
         }
@@ -3401,13 +3433,14 @@ fn sync_vfx_smoke(
 }
 
 fn ship_muzzle_world(ship: &Ship) -> Vec3 {
-    let is_evolved = !ship.hull.hidden_pods.is_empty()
-        || !ship.hull.gyros.is_empty()
-        || !ship.hull.forward_links.is_empty();
-    let barrel_y = if is_evolved { -1.6 } else { -0.5 };
+    let barrel_y = if ship_is_evolved(&ship.hull) {
+        -1.6
+    } else {
+        -0.5
+    };
     ship.basis().local_to_world(
         ship.pos,
-        Vec3::new(0.0, barrel_y, MUZZLE_LOCAL.z) * SHIP_VISUAL_SCALE,
+        Vec3::new(0.0, barrel_y, MUZZLE_LOCAL.z) * ship_visual_scale(ship),
     )
 }
 
@@ -3692,21 +3725,133 @@ fn record_trails(game: Res<Game<Nebula>>, mut trails: ResMut<ShipTrails>) {
     trails.record(&game.world);
 }
 
+fn write_trail_ribbon_mesh(
+    mesh: &mut Mesh,
+    poly: &[Vec3],
+    eye: Vec3,
+    base_half_width: f32,
+) -> bool {
+    if poly.len() < 2 {
+        return false;
+    }
+    let mut cum_len = Vec::with_capacity(poly.len());
+    cum_len.push(0.0_f32);
+    for pair in poly.windows(2) {
+        let prev = *cum_len.last().unwrap_or(&0.0);
+        cum_len.push(prev + pair[0].distance(pair[1]));
+    }
+    let total_len = *cum_len.last().unwrap_or(&0.0);
+    if total_len < 1e-3 {
+        return false;
+    }
+
+    let mut left_pts = Vec::with_capacity(poly.len());
+    let mut right_pts = Vec::with_capacity(poly.len());
+    let mut norms = Vec::with_capacity(poly.len());
+    let mut u_vals = Vec::with_capacity(poly.len());
+    let mut prev_side: Option<Vec3> = None;
+
+    for i in 0..poly.len() {
+        let p = poly[i];
+        let raw_tangent = if i == 0 {
+            poly[1] - poly[0]
+        } else if i + 1 == poly.len() {
+            poly[i] - poly[i - 1]
+        } else {
+            let central = poly[i + 1] - poly[i - 1];
+            if central.length_squared() > 1e-6 {
+                central
+            } else {
+                poly[i + 1] - poly[i]
+            }
+        };
+        let tangent = raw_tangent.normalize_or_zero();
+        let to_cam = (eye - p).normalize_or_zero();
+        let raw_side = tangent.cross(to_cam);
+        let mut side = if raw_side.length_squared() > 1e-6 {
+            raw_side.normalize()
+        } else if let Some(prev) = prev_side {
+            prev
+        } else {
+            let fallback = tangent.cross(Vec3::Y);
+            if fallback.length_squared() > 1e-6 {
+                fallback.normalize()
+            } else {
+                tangent.cross(Vec3::X).normalize_or_zero()
+            }
+        };
+        if let Some(prev) = prev_side
+            && side.dot(prev) < 0.0
+        {
+            side = -side;
+        }
+        prev_side = Some(side);
+
+        let u = (cum_len[i] / total_len).clamp(0.0, 1.0);
+        let head_ramp = (u / 0.06).clamp(0.45, 1.0);
+        let tail_taper = (1.0 - u).powf(0.75);
+        let half_w = (base_half_width * head_ramp * tail_taper).max(0.12);
+
+        left_pts.push(p - side * half_w);
+        right_pts.push(p + side * half_w);
+        norms.push(if to_cam.length_squared() > 1e-6 {
+            to_cam
+        } else {
+            Vec3::Y
+        });
+        u_vals.push(u);
+    }
+
+    let segs = poly.len() - 1;
+    let mut positions = Vec::with_capacity(segs * 6);
+    let mut normals = Vec::with_capacity(segs * 6);
+    let mut uvs = Vec::with_capacity(segs * 6);
+
+    for i in 0..segs {
+        let l0 = left_pts[i].to_array();
+        let r0 = right_pts[i].to_array();
+        let l1 = left_pts[i + 1].to_array();
+        let r1 = right_pts[i + 1].to_array();
+        let n0 = norms[i].to_array();
+        let n1 = norms[i + 1].to_array();
+        let u0 = u_vals[i];
+        let u1 = u_vals[i + 1];
+
+        positions.extend_from_slice(&[l0, r0, r1, l0, r1, l1]);
+        normals.extend_from_slice(&[n0, n0, n1, n0, n1, n1]);
+        uvs.extend_from_slice(&[
+            [u0, 0.0],
+            [u0, 1.0],
+            [u1, 1.0],
+            [u0, 0.0],
+            [u1, 1.0],
+            [u1, 0.0],
+        ]);
+    }
+
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    true
+}
+
 fn sync_trails(
     game: Res<Game<Nebula>>,
     mut art: ResMut<Art>,
     mut trails: ResMut<ShipTrails>,
+    mut meshes: ResMut<Assets<Mesh>>,
     mut commands: Commands,
-    mut segments: Query<(
-        &TrailSegment,
-        &mut Transform,
+    cameras: Query<&Transform, (With<Camera3d>, Without<TrailRibbon>)>,
+    mut ribbons: Query<(
+        &TrailRibbon,
         &mut Visibility,
-        &mut MeshMaterial3d<StandardMaterial>,
+        &mut MeshMaterial3d<TrailRibbonMaterial>,
     )>,
 ) {
     let nebula = &game.world;
-    ensure_trail_pool(&mut commands, &mut art, nebula.ships.len());
+    ensure_trail_pool(&mut commands, &mut meshes, &mut art, nebula.ships.len());
     trails.record(nebula);
+    let eye = cameras.iter().next().map_or(EYE, |tf| tf.translation);
 
     let top = game.top(0, RING_COLORS.len());
     let mut leader_slots: [Option<usize>; 3] = [None; 3];
@@ -3717,94 +3862,74 @@ fn sync_trails(
         }
     }
 
-    let smoothed_trails: Vec<Vec<Vec3>> = nebula
-        .ships
-        .iter()
-        .enumerate()
-        .map(|(slot, ship)| {
-            if !ship.is_alive() {
-                return Vec::new();
-            }
-            let Some(trail) = trails.trails.get(slot) else {
-                return Vec::new();
-            };
-            if trail.points.is_empty() {
-                return Vec::new();
-            }
-            let live_head = ship.pos - ship.basis().forward * (12.2 * SHIP_VISUAL_SCALE);
-            let mut raw = Vec::with_capacity(trail.points.len() + 1);
-            if let Some(&newest) = trail.points.back()
-                && live_head.distance_squared(newest) <= TRAIL_TELEPORT_DIST_SQ
-            {
-                raw.push(live_head);
-            }
-            for &pt in trail.points.iter().rev() {
-                if let Some(&prev) = raw.last() {
-                    let d2 = prev.distance_squared(pt);
-                    if d2 > TRAIL_TELEPORT_DIST_SQ {
-                        break;
-                    }
-                    if d2 < 1e-3 {
-                        continue;
-                    }
+    for (ribbon, mut vis, mut mat) in &mut ribbons {
+        let Some(ship) = nebula.ships.get(ribbon.slot) else {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        if !ship.is_alive() {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        }
+        let Some(trail) = trails.trails.get(ribbon.slot) else {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        if trail.points.is_empty() {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        }
+
+        let live_head = ship.pos - ship.basis().forward * (12.2 * ship_visual_scale(ship));
+        let mut raw = Vec::with_capacity(trail.points.len() + 1);
+        if let Some(&newest) = trail.points.back()
+            && live_head.distance_squared(newest) <= TRAIL_TELEPORT_DIST_SQ
+        {
+            raw.push(live_head);
+        }
+        for &pt in trail.points.iter().rev() {
+            if let Some(&prev) = raw.last() {
+                let d2 = prev.distance_squared(pt);
+                if d2 > TRAIL_TELEPORT_DIST_SQ {
+                    break;
                 }
-                raw.push(pt);
+                if d2 < 1e-3 {
+                    continue;
+                }
             }
-            chaikin_smooth(&raw)
-        })
-        .collect();
-
-    for (seg, mut tf, mut vis, mut mat) in &mut segments {
-        let Some(poly) = smoothed_trails.get(seg.slot) else {
-            vis.set_if_neq(Visibility::Hidden);
-            continue;
-        };
-        let Some(ship) = nebula.ships.get(seg.slot) else {
-            vis.set_if_neq(Visibility::Hidden);
-            continue;
-        };
-        let seg_count = poly.len().saturating_sub(1);
-        if seg.seg >= seg_count {
-            vis.set_if_neq(Visibility::Hidden);
-            continue;
+            raw.push(pt);
         }
-        let p_head = poly[seg.seg];
-        let p_tail = poly[seg.seg + 1];
-        if p_head.distance_squared(p_tail) < 1e-3 {
-            vis.set_if_neq(Visibility::Hidden);
-            continue;
-        }
+        let pass1 = chaikin_smooth(&raw);
+        let poly = chaikin_smooth(&pass1);
 
-        let frac_from_head = seg.seg as f32 / seg_count.max(1) as f32;
-        let is_leader = leader_slots.contains(&Some(seg.slot));
-        let is_evolved = !ship.hull.hidden_pods.is_empty()
-            || !ship.hull.gyros.is_empty()
-            || !ship.hull.forward_links.is_empty();
-        let base_width = if is_leader {
+        let is_leader = leader_slots.contains(&Some(ribbon.slot));
+        let is_evolved = ship_is_evolved(&ship.hull);
+        let base_half_width = if is_leader {
+            2.4
+        } else if is_evolved {
             1.65
-        } else if is_evolved {
-            1.10
         } else {
-            0.68
+            1.05
         };
-        let head_taper = if seg.seg == 0 { 0.62 } else { 1.0 };
-        let width = (base_width * head_taper * (1.0 - frac_from_head).powf(0.88)).max(0.08);
-        let mut segment_tf = cylinder_between(p_tail, p_head, width);
-        segment_tf.scale.y *= 1.01;
-        segment_tf.scale.z *= 0.95;
-        tf.set_if_neq(segment_tf);
 
-        let tier = ((frac_from_head * FADE_TIERS as f32) as usize).min(FADE_TIERS - 1);
-        let want = if leader_slots[0] == Some(seg.slot) {
-            &art.trail_gold[tier]
-        } else if leader_slots[1] == Some(seg.slot) {
-            &art.trail_silver[tier]
-        } else if leader_slots[2] == Some(seg.slot) {
-            &art.trail_bronze[tier]
+        let updated = meshes.get_mut(&ribbon.mesh).is_some_and(|mut mesh| {
+            write_trail_ribbon_mesh(&mut mesh, &poly, eye, base_half_width)
+        });
+        if !updated {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        }
+
+        let want = if leader_slots[0] == Some(ribbon.slot) {
+            &art.trail_gold
+        } else if leader_slots[1] == Some(ribbon.slot) {
+            &art.trail_silver
+        } else if leader_slots[2] == Some(ribbon.slot) {
+            &art.trail_bronze
         } else if is_evolved {
-            &art.trail_standard[tier]
+            &art.trail_standard
         } else {
-            &art.trail_starter[tier]
+            &art.trail_starter
         };
         if mat.0 != *want {
             mat.0 = want.clone();
@@ -4131,26 +4256,22 @@ fn hero_camera_pose(
     } else {
         Vec3::Y
     };
-    let default_offset = basis.right * HERO_OFFSET_RIGHT
-        + basis.up * HERO_OFFSET_UP
-        + basis.forward * HERO_OFFSET_FORWARD;
+    let scale = hero_camera_offset_scale(ship);
+    let off_r = HERO_OFFSET_RIGHT * scale;
+    let off_u = HERO_OFFSET_UP * scale;
+    let off_f = HERO_OFFSET_FORWARD * scale;
+    let default_offset = basis.right * off_r + basis.up * off_u + basis.forward * off_f;
     let candidates = [
         default_offset,
-        -basis.right * HERO_OFFSET_RIGHT
-            + basis.up * HERO_OFFSET_UP
-            + basis.forward * HERO_OFFSET_FORWARD,
-        basis.right * HERO_OFFSET_RIGHT - basis.up * HERO_OFFSET_UP
-            + basis.forward * HERO_OFFSET_FORWARD,
-        -basis.right * HERO_OFFSET_RIGHT - basis.up * HERO_OFFSET_UP
-            + basis.forward * HERO_OFFSET_FORWARD,
-        basis.right * HERO_OFFSET_RIGHT + basis.up * HERO_OFFSET_UP
-            - basis.forward * HERO_OFFSET_FORWARD,
-        -basis.right * HERO_OFFSET_RIGHT + basis.up * HERO_OFFSET_UP
-            - basis.forward * HERO_OFFSET_FORWARD,
-        Quat::from_axis_angle(up, 0.45) * default_offset,
-        Quat::from_axis_angle(up, -0.45) * default_offset,
-        Quat::from_axis_angle(up, PI + 0.45) * default_offset,
-        Quat::from_axis_angle(up, PI - 0.45) * default_offset,
+        -basis.right * off_r + basis.up * off_u + basis.forward * off_f,
+        basis.right * off_r - basis.up * off_u + basis.forward * off_f,
+        -basis.right * off_r - basis.up * off_u + basis.forward * off_f,
+        basis.right * off_r + basis.up * off_u - basis.forward * off_f,
+        -basis.right * off_r + basis.up * off_u - basis.forward * off_f,
+        Quat::from_axis_angle(up, 0.35) * default_offset,
+        Quat::from_axis_angle(up, -0.35) * default_offset,
+        Quat::from_axis_angle(up, PI + 0.35) * default_offset,
+        Quat::from_axis_angle(up, PI - 0.35) * default_offset,
     ];
     let inv_tan_half_fov = 1.0 / (FIELD_OF_VIEW * 0.5).tan();
     let mut best_eye = ship.pos + default_offset;
@@ -4229,7 +4350,7 @@ fn impact_beam_camera_pose(
 ) -> (Vec3, Vec3) {
     let mid = (attacker_muzzle + target_pos) * 0.5;
     let span = attacker_muzzle.distance(target_pos);
-    let dist = (span * 1.08 + 88.0).clamp(112.0, 186.0);
+    let dist = (span * 1.15 + 102.0).clamp(124.0, 204.0);
     let beam_dir = unit_or_zero(target_pos - attacker_muzzle);
     let horiz_beam = Vec3::new(beam_dir.x, 0.0, beam_dir.z);
     let side_base = if horiz_beam.length_squared() > 1e-4 {
@@ -4291,7 +4412,7 @@ fn impact_beam_camera_pose(
                     && portal_ndc.y.abs() < 0.68
                     && !in_hud_margin(portal_ndc)
                 {
-                    score += 1_500.0;
+                    score += 4_500.0;
                 }
 
                 for (slot, ship) in ships.iter().enumerate() {
@@ -4319,21 +4440,21 @@ fn impact_beam_camera_pose(
                         }
                         if depth < beam_max_depth {
                             let beam_ndc_dist = point_to_segment_distance_2d(ndc, muz_ndc, tgt_ndc);
-                            if beam_ndc_dist < 0.26 {
+                            if beam_ndc_dist < 0.32 {
                                 let depth_weight = if depth < muz_depth.min(tgt_depth) {
-                                    1.45
+                                    1.60
                                 } else {
-                                    1.0
+                                    1.05
                                 };
-                                score -= 24_000.0 * depth_weight * (1.0 - beam_ndc_dist / 0.26);
+                                score -= 26_000.0 * depth_weight * (1.0 - beam_ndc_dist / 0.32);
                             }
                             let atk_d = ndc.distance(atk_ndc);
-                            if atk_d < 0.20 {
-                                score -= 12_000.0 * (1.0 - atk_d / 0.20);
+                            if atk_d < 0.28 {
+                                score -= 14_000.0 * (1.0 - atk_d / 0.28);
                             }
                             let tgt_d = ndc.distance(tgt_ndc);
-                            if tgt_d < 0.20 {
-                                score -= 12_000.0 * (1.0 - tgt_d / 0.20);
+                            if tgt_d < 0.28 {
+                                score -= 14_000.0 * (1.0 - tgt_d / 0.28);
                             }
                         }
                         if depth < dist * 1.15
@@ -4549,7 +4670,7 @@ fn sync_rings(
                 if mesh.0 != *want_mesh {
                     mesh.0 = want_mesh.clone();
                 }
-                let base_radius = ship.hull.bounding_radius * SHIP_VISUAL_SCALE * 1.14;
+                let base_radius = ship.hull.bounding_radius * ship_visual_scale(ship) * 1.14;
                 let clamped_radius = if cam_dist >= 260.0 {
                     base_radius * ((cam_dist - 260.0) / 140.0).clamp(0.80, 1.0)
                 } else {
@@ -4811,9 +4932,11 @@ mod tests {
         }
         app.update();
 
-        let ship0_pos = app.world().resource::<Game<Nebula>>().world.ships[0].pos;
-        let expected_hero_dist =
-            Vec3::new(HERO_OFFSET_RIGHT, HERO_OFFSET_UP, HERO_OFFSET_FORWARD).length();
+        let ship0 = &app.world().resource::<Game<Nebula>>().world.ships[0];
+        let ship0_pos = ship0.pos;
+        let expected_hero_dist = Vec3::new(HERO_OFFSET_RIGHT, HERO_OFFSET_UP, HERO_OFFSET_FORWARD)
+            .length()
+            * hero_camera_offset_scale(ship0);
         let cam_tf = *app.world().entity(cam_entity).get::<Transform>().unwrap();
         assert!((cam_tf.translation.distance(ship0_pos) - expected_hero_dist).abs() < 1e-2);
         let cam_look = cam_tf.forward().as_vec3();
@@ -4839,9 +4962,15 @@ mod tests {
             game.world.ships[3].pos = Vec3::new(-45.0, 8.0, 15.0);
         }
         app.update();
-        let ship3_pos = app.world().resource::<Game<Nebula>>().world.ships[3].pos;
+        let ship3 = &app.world().resource::<Game<Nebula>>().world.ships[3];
+        let ship3_pos = ship3.pos;
+        let expected_evolved_dist =
+            Vec3::new(HERO_OFFSET_RIGHT, HERO_OFFSET_UP, HERO_OFFSET_FORWARD).length()
+                * hero_camera_offset_scale(ship3);
         let evolved_cam_tf = *app.world().entity(cam_entity).get::<Transform>().unwrap();
-        assert!((evolved_cam_tf.translation.distance(ship3_pos) - expected_hero_dist).abs() < 1e-2);
+        assert!(
+            (evolved_cam_tf.translation.distance(ship3_pos) - expected_evolved_dist).abs() < 1e-2
+        );
         assert!(
             evolved_cam_tf
                 .forward()

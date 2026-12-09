@@ -51,8 +51,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let to_tail = smoothstep(core_end, cyan_end, t);
     let base_rgb = mix(mix(mat.core_color.rgb, mat.mid_color.rgb, to_mid), mat.tail_color.rgb, to_tail);
 
-    let root_in = smoothstep(0.0, 0.10, t);
-    let axial_taper = pow(1.0 - t, 2.3) * exp(-1.55 * t);
+    let root_in = smoothstep(0.0, 0.08, t);
+    let axial_taper = pow(1.0 - t, 2.0) * exp(-1.15 * t);
 
     let angle = in.uv.x * 6.2831853;
     let scroll = time * 2.6;
