@@ -19,7 +19,16 @@ use crate::gods::archipelago::{
     SMITE_FLASH_TICKS, SMITE_RADIUS, SMITE_TELEGRAPH_TICKS, TOTEM_RADIUS, Terrain, bridge_arch_y,
     bridge_half_width, surface_y, terrain_at, totem_axes,
 };
+use crate::gods::environment::{
+    EnvironmentArt, SharedEnvKit, arched_stone_bridge_mesh, init_environment_art,
+    spawn_arched_stone_bridge, spawn_outer_ring_walkways_and_orchards, spawn_pantheon_sky_bridge,
+    spawn_plaza_embankments_and_cliffs,
+};
 use crate::gods::sky::{SkyDomeMaterial, register_sky, spawn_sky_clouds_and_citadel};
+use crate::gods::water::{
+    WaterSurfaceMaterial, WaterfallKit, WaterfallLipRoller, WaterfallMistPuff,
+    canal_water_disc_mesh, register_water, spawn_cascading_waterfalls,
+};
 use crate::rings::RING_COLORS;
 use crate::world::WORLD_SIZE;
 
@@ -28,10 +37,10 @@ const AIM: Vec3 = Vec3::new(0.0, 44.0, -32.0);
 const FIELD_OF_VIEW: f32 = 20.6_f32.to_radians();
 const FAR: f32 = 6800.0;
 
-const SKY: Color = Color::srgb_u8(82, 156, 236);
-const AMBIENT: f32 = 640.0;
-const SUNLIGHT: f32 = 8800.0;
-const SKY_BOUNCE_LIGHT: f32 = 2500.0;
+const SKY: Color = Color::srgb_u8(74, 148, 234);
+const AMBIENT: f32 = 420.0;
+const SUNLIGHT: f32 = 10400.0;
+const SKY_BOUNCE_LIGHT: f32 = 3100.0;
 const LIGHT_WAY: Vec3 = Vec3::new(0.58, -0.72, -0.38);
 const FILL_LIGHT_WAY: Vec3 = Vec3::new(-0.62, -0.22, 0.75);
 
@@ -56,7 +65,7 @@ const SMITE_MAX_VISIBLE_RADIUS: f32 = 60.0;
 const SACRIFICE_PULSE_TICKS: u32 = 26;
 const BLESS_CONE_HEIGHT: f32 = 168.0;
 const BLESS_CONE_TOP_RADIUS: f32 = 6.5;
-const BLESS_CONE_PEAK_ALPHA: f32 = 0.195;
+const BLESS_CONE_PEAK_ALPHA: f32 = 0.132;
 const MORTAL_ANGEL_HALO_Y: f32 = 22.25;
 
 const WATERFALL_DEGS: [f32; 5] = [196.0, 220.0, 246.0, 272.0, 294.0];
@@ -77,9 +86,10 @@ const ARCHETYPES: [(Rgb, Rgb); 8] = [
 
 pub fn plugin(app: &mut App) {
     register_sky(app);
+    register_water(app);
     app.insert_resource(ClearColor(SKY))
         .insert_resource(GlobalAmbientLight {
-            color: Color::srgb(0.68, 0.80, 1.0),
+            color: Color::srgb(0.56, 0.74, 1.0),
             brightness: AMBIENT,
             ..default()
         })
@@ -94,7 +104,7 @@ pub fn plugin(app: &mut App) {
                     sync_mortal_pool,
                     sync_vfx_pools,
                     sync_canal_water,
-                    sync_canal_ripples,
+                    sync_water_materials,
                     sync_waterfall_foam,
                 )
                     .chain(),
@@ -116,6 +126,7 @@ pub fn plugin(app: &mut App) {
                 (
                     sync_mortal_roots,
                     sync_mortal_bodies,
+                    sync_mortal_contact_shadows,
                     sync_mortal_canal_rings,
                     sync_mortal_bless_rings,
                     sync_mortal_cargo_roots,
@@ -182,12 +193,12 @@ pub fn camera(camera: &mut EntityCommands) {
             ..Bloom::NATURAL
         },
         DistanceFog {
-            color: Color::srgba(0.36, 0.64, 0.96, 0.78),
+            color: Color::srgba(0.32, 0.62, 0.96, 0.86),
             directional_light_color: Color::srgba(1.0, 0.88, 0.62, 0.42),
             directional_light_exponent: 36.0,
             falloff: FogFalloff::Linear {
-                start: 2150.0,
-                end: 5600.0,
+                start: 1650.0,
+                end: 4800.0,
             },
         },
     ));
@@ -271,7 +282,6 @@ struct Art {
     wild_fruit: Handle<StandardMaterial>,
     wild_leaf: Handle<StandardMaterial>,
     canal_ripple_mat: Handle<StandardMaterial>,
-    bless_cone_mat: Handle<StandardMaterial>,
     bless_pool_mat: Handle<StandardMaterial>,
     bless_ring_mat: Handle<StandardMaterial>,
     bless_aura_mat: Handle<StandardMaterial>,
@@ -288,6 +298,9 @@ struct Art {
     stun_star_mat: Handle<StandardMaterial>,
     pip_odd_mat: Handle<StandardMaterial>,
     pip_even_mat: Handle<StandardMaterial>,
+    bless_outer_cone_mat: Handle<WaterSurfaceMaterial>,
+    bless_inner_cone_mat: Handle<WaterSurfaceMaterial>,
+    env: Option<EnvironmentArt>,
 
     palettes: Vec<DeityPalette>,
 }
@@ -370,18 +383,31 @@ impl Art {
             self.pip_even_mat.clone()
         }
     }
+
+    fn shared_env_kit(&self) -> SharedEnvKit<'_> {
+        let env = self.env.as_ref().expect("environment art initialized");
+        SharedEnvKit {
+            env,
+            block: &self.block,
+            cyl: &self.cylinder,
+            cone: &self.cone,
+            ico: &self.ico1,
+            octa: &self.octahedron,
+            sandstone: &self.sandstone,
+            temple_stone: &self.temple_stone,
+            marble: &self.marble_stone,
+            wood: &self.cedar_wood,
+            gold: &self.gold_metal,
+            gold_glow: &self.gold_unlit,
+        }
+    }
 }
 
 #[derive(Component)]
 struct CanalWater;
 
 #[derive(Component)]
-struct CanalRipple(usize);
-
-#[derive(Component)]
-struct WaterfallFoam {
-    phase: u32,
-}
+struct MortalContactShadow(usize);
 
 #[derive(Component)]
 struct SectorEntity;
@@ -640,6 +666,7 @@ fn open_frustum_mesh(r_top: f32, r_bot: f32, height: f32, segments: u32, rings: 
     let v_count = (stride * (rings + 1)) as usize;
     let mut positions = Vec::with_capacity(v_count);
     let mut normals = Vec::with_capacity(v_count);
+    let mut uvs = Vec::with_capacity(v_count);
     let mut colors = Vec::with_capacity(v_count);
     let mut indices = Vec::with_capacity((segments * rings * 6) as usize);
     let slope_y = (r_bot - r_top) / height;
@@ -650,10 +677,12 @@ fn open_frustum_mesh(r_top: f32, r_bot: f32, height: f32, segments: u32, rings: 
         let alpha = blessing_cone_alpha(v);
         let color = [1.0, 0.92 + 0.08 * v, 0.72 + 0.28 * v, alpha];
         for i in 0..=segments {
-            let (sin, cos) = ops::sin_cos(TAU * i as f32 / segments as f32);
+            let u = i as f32 / segments as f32;
+            let (sin, cos) = ops::sin_cos(TAU * u);
             let n = Vec3::new(cos, slope_y, sin).normalize_or_zero().to_array();
             positions.push([r * cos, y, r * sin]);
             normals.push(n);
+            uvs.push([u, v]);
             colors.push(color);
         }
     }
@@ -672,6 +701,7 @@ fn open_frustum_mesh(r_top: f32, r_bot: f32, height: f32, segments: u32, rings: 
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
     .with_inserted_indices(Indices::U32(indices))
 }
@@ -814,21 +844,25 @@ fn meadow_color_at(x: f32, z: f32, r_inner: f32, r_outer: f32) -> [f32; 4] {
     let span = (r_outer - r_inner).max(1.0);
     let radial_t = ((r - r_inner) / span).clamp(0.0, 1.0);
     let theta = ops::atan2(z, x);
-    let patch_a = ops::sin_cos(x * 0.052 + z * 0.038).0 * ops::sin_cos(x * 0.031 - z * 0.056).1;
+    let patch_a = ops::sin_cos(x * 0.056 + z * 0.042).0 * ops::sin_cos(x * 0.034 - z * 0.058).1;
     let patch_b = ops::sin_cos(theta * 8.0).1 * 0.5 + 0.5;
-    let patch_c = ops::sin_cos(x * 0.092 - z * 0.078 + 1.1).0;
-    let sunlit_mix = (0.46 + 0.42 * patch_a + 0.20 * patch_b + 0.16 * patch_c).clamp(0.0, 1.0);
-    let edge_shade = smoothstep01((radial_t - 0.64) / 0.36)
+    let patch_c = ops::sin_cos(x * 0.115 - z * 0.092 + 1.1).0;
+    let dapple = ops::sin_cos(x * 0.21 + z * 0.19).0 * 0.5 + 0.5;
+    let sunlit_mix = (0.48 + 0.44 * patch_a + 0.22 * patch_b + 0.18 * patch_c).clamp(0.0, 1.0);
+    let edge_shade = smoothstep01((radial_t - 0.68) / 0.32)
         + (if r_inner > 1.0 {
-            0.65 * smoothstep01((0.22 - radial_t) / 0.22)
+            0.55 * smoothstep01((0.18 - radial_t) / 0.18)
         } else {
             0.0
         });
-    let warm_clover = Vec3::new(0.215, 0.555, 0.066);
-    let rich_emerald = Vec3::new(0.058, 0.335, 0.054);
-    let deep_moss = Vec3::new(0.022, 0.175, 0.046);
-    let base = rich_emerald.lerp(warm_clover, sunlit_mix);
-    let shaded = base.lerp(deep_moss, (edge_shade * 0.82).clamp(0.0, 0.88));
+    let golden_meadow = Vec3::new(0.285, 0.615, 0.072);
+    let rich_emerald = Vec3::new(0.062, 0.365, 0.068);
+    let cool_clover = Vec3::new(0.038, 0.285, 0.092);
+    let deep_moss = Vec3::new(0.024, 0.185, 0.054);
+    let base = rich_emerald
+        .lerp(cool_clover, 0.35 * (1.0 - dapple))
+        .lerp(golden_meadow, sunlit_mix);
+    let shaded = base.lerp(deep_moss, (edge_shade * 0.78).clamp(0.0, 0.85));
     [shaded.x, shaded.y, shaded.z, 1.0]
 }
 
@@ -952,10 +986,11 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut sky_materials: ResMut<Assets<SkyDomeMaterial>>,
+    mut water_materials: ResMut<Assets<WaterSurfaceMaterial>>,
 ) {
     commands.spawn((
         DirectionalLight {
-            color: Color::srgb(1.0, 0.94, 0.80),
+            color: Color::srgb(1.0, 0.91, 0.73),
             illuminance: SUNLIGHT,
             shadow_maps_enabled: true,
             ..default()
@@ -972,7 +1007,7 @@ fn setup(
     ));
     commands.spawn((
         DirectionalLight {
-            color: Color::srgb(0.50, 0.76, 1.0),
+            color: Color::srgb(0.42, 0.70, 1.0),
             illuminance: SKY_BOUNCE_LIGHT,
             shadow_maps_enabled: false,
             ..default()
@@ -1177,17 +1212,11 @@ fn setup(
         cull_mode: None,
         ..default()
     });
-    art.bless_cone_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(255, 226, 88, 255),
-        emissive: LinearRgba::rgb(6.6, 4.6, 1.02),
-        alpha_mode: AlphaMode::Blend,
-        double_sided: true,
-        cull_mode: None,
-        ..default()
-    });
+    art.bless_outer_cone_mat = water_materials.add(WaterSurfaceMaterial::blessing_cone(1.25));
+    art.bless_inner_cone_mat = water_materials.add(WaterSurfaceMaterial::blessing_cone(0.95));
     art.bless_pool_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(255, 220, 74, 64),
-        emissive: LinearRgba::rgb(3.2, 2.15, 0.42),
+        base_color: Color::srgba_u8(255, 224, 82, 76),
+        emissive: LinearRgba::rgb(3.6, 2.45, 0.48),
         alpha_mode: AlphaMode::Blend,
         double_sided: true,
         cull_mode: None,
@@ -1195,15 +1224,15 @@ fn setup(
     });
     art.bless_ring_mat = materials.add(StandardMaterial {
         base_color: Color::srgba_u8(255, 232, 98, 236),
-        emissive: LinearRgba::rgb(3.4, 2.4, 0.56),
+        emissive: LinearRgba::rgb(3.5, 2.45, 0.56),
         alpha_mode: AlphaMode::Blend,
         double_sided: true,
         cull_mode: None,
         ..default()
     });
     art.bless_aura_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(255, 234, 108, 178),
-        emissive: LinearRgba::rgb(3.4, 2.45, 0.65),
+        base_color: Color::srgba_u8(255, 238, 118, 210),
+        emissive: LinearRgba::rgb(4.4, 3.15, 0.82),
         alpha_mode: AlphaMode::Blend,
         double_sided: true,
         cull_mode: None,
@@ -1297,14 +1326,22 @@ fn setup(
         unlit: true,
         ..default()
     });
+    art.env = Some(init_environment_art(&mut meshes, &mut materials));
 
-    spawn_static_archipelago(&mut commands, &art, &mut meshes, &mut materials);
+    spawn_static_archipelago(
+        &mut commands,
+        &art,
+        &mut meshes,
+        &mut materials,
+        &mut water_materials,
+    );
     spawn_waterfalls_and_clouds(
         &mut commands,
         &art,
         &mut meshes,
         &mut materials,
         &mut sky_materials,
+        &mut water_materials,
     );
     spawn_leader_halos(&mut commands, &mut meshes, &mut materials);
 }
@@ -1314,237 +1351,78 @@ fn spawn_static_archipelago(
     art: &Art,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
+    water_materials: &mut Assets<WaterSurfaceMaterial>,
 ) {
+    let env_art = art.env.as_ref().expect("environment art initialized");
+
+    spawn_plaza_embankments_and_cliffs(
+        commands,
+        art.shared_env_kit(),
+        &WATERFALL_DEGS,
+        annular_prism_mesh,
+        meshes,
+        materials,
+    );
+
+    let canal_mat = water_materials.add(WaterSurfaceMaterial::canal(8));
+    commands.spawn((
+        CanalWater,
+        Mesh3d(meshes.add(canal_water_disc_mesh(
+            PLAZA_RADIUS - 0.35,
+            OUTER_RING_INNER + 0.35,
+            16,
+            96,
+        ))),
+        MeshMaterial3d(canal_mat),
+        Transform::from_xyz(0.0, -1.5, 0.0),
+        NotShadowCaster,
+    ));
+
     let meadow_turf = materials.add(StandardMaterial {
         base_color: Color::WHITE,
-        perceptual_roughness: 0.88,
+        perceptual_roughness: 0.86,
         reflectance: 0.22,
         ..default()
     });
-    let mosaic_gold = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(244, 198, 86),
-        perceptual_roughness: 0.42,
-        metallic: 0.42,
-        ..default()
-    });
-    let mosaic_teal = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(42, 178, 162),
-        perceptual_roughness: 0.46,
-        reflectance: 0.38,
-        ..default()
-    });
-    let canal_deep_bed = matte_material(materials, 8, 92, 158, 0.84);
-    let canal_shelf = matte_material(materials, 36, 194, 212, 0.84);
-    let limestone = matte_material(materials, 196, 162, 122, 0.84);
-    let slate_rock = matte_material(materials, 108, 108, 134, 0.84);
-    let basalt_rock = matte_material(materials, 62, 70, 102, 0.84);
-
-    commands.spawn((
-        Mesh3d(meshes.add(meadow_surface_mesh(0.0, PLAZA_RADIUS, 0.0, -3.0, 18, 64))),
-        MeshMaterial3d(meadow_turf.clone()),
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(annular_prism_mesh(
-            PLAZA_RADIUS - 1.8,
-            PLAZA_RADIUS,
-            RIM_KERB_TOP,
-            RIM_KERB_BOTTOM,
-            48,
-        ))),
-        MeshMaterial3d(art.sandstone.clone()),
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(Annulus::new(22.5, 26.5))),
-        MeshMaterial3d(mosaic_gold.clone()),
-        Transform::from_xyz(0.0, 0.05, 0.0).with_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(Annulus::new(13.2, 16.4))),
-        MeshMaterial3d(mosaic_teal),
-        Transform::from_xyz(0.0, 0.06, 0.0).with_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(Circle::new(7.5))),
-        MeshMaterial3d(mosaic_gold.clone()),
-        Transform::from_xyz(0.0, 0.07, 0.0).with_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
-    ));
-    for ray in 0..8 {
-        let ang = ray as f32 * FRAC_PI_4;
-        let (s, c) = ops::sin_cos(ang);
-        commands.spawn((
-            Mesh3d(art.block.clone()),
-            MeshMaterial3d(mosaic_gold.clone()),
-            Transform::from_xyz(30.5 * c, 0.04, 30.5 * s)
-                .with_rotation(Quat::from_rotation_y(-ang + FRAC_PI_4))
-                .with_scale(Vec3::new(3.8, 0.08, 3.8)),
-        ));
-    }
-
-    commands.spawn((
-        Mesh3d(
-            meshes.add(faceted(
-                ConicalFrustum {
-                    radius_top: 109.5,
-                    radius_bottom: 82.0,
-                    height: 15.0,
-                }
-                .mesh()
-                .resolution(32)
-                .build(),
-            )),
-        ),
-        MeshMaterial3d(limestone.clone()),
-        Transform::from_xyz(0.0, -10.5, 0.0),
-    ));
-
-    commands.spawn((
-        Mesh3d(meshes.add(Annulus::new(105.0, 147.0))),
-        MeshMaterial3d(canal_shelf),
-        Transform::from_xyz(0.0, -5.8, 0.0).with_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(Annulus::new(113.5, 138.5))),
-        MeshMaterial3d(canal_deep_bed),
-        Transform::from_xyz(0.0, -5.6, 0.0).with_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
-    ));
-    let water_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(12, 176, 228, 218),
-        alpha_mode: AlphaMode::Blend,
-        perceptual_roughness: 0.14,
-        reflectance: 0.65,
-        double_sided: true,
-        cull_mode: None,
-        ..default()
-    });
-    commands.spawn((
-        CanalWater,
-        Mesh3d(meshes.add(Annulus::new(109.5, 142.5))),
-        MeshMaterial3d(water_mat),
-        Transform::from_xyz(0.0, -1.5, 0.0).with_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
-        NotShadowCaster,
-    ));
-    let ripple_mesh = meshes.add(Annulus::new(0.988, 1.0));
-    for k in 0..2 {
-        commands.spawn((
-            CanalRipple(k),
-            Mesh3d(ripple_mesh.clone()),
-            MeshMaterial3d(art.canal_ripple_mat.clone()),
-            Transform::from_xyz(0.0, -1.44, 0.0)
-                .with_rotation(Quat::from_rotation_x(-FRAC_PI_2))
-                .with_scale(Vec3::new(122.0, 122.0, 1.0)),
-            NotShadowCaster,
-        ));
-    }
-
     commands.spawn((
         Mesh3d(meshes.add(meadow_surface_mesh(
             OUTER_RING_INNER,
             ARENA_RADIUS,
             0.0,
-            -3.5,
-            16,
-            72,
+            -3.0,
+            20,
+            96,
         ))),
         MeshMaterial3d(meadow_turf),
     ));
     commands.spawn((
         Mesh3d(meshes.add(annular_prism_mesh(
-            OUTER_RING_INNER,
-            OUTER_RING_INNER + 1.8,
-            RIM_KERB_TOP,
-            RIM_KERB_BOTTOM,
-            48,
-        ))),
-        MeshMaterial3d(art.sandstone.clone()),
-    ));
-    commands.spawn((
-        Mesh3d(meshes.add(annular_prism_mesh(
-            ARENA_RADIUS - 2.0,
+            ARENA_RADIUS - 1.8,
             ARENA_RADIUS,
-            RIM_KERB_TOP,
+            RIM_KERB_TOP * 0.72,
             RIM_KERB_BOTTOM,
-            48,
+            72,
         ))),
         MeshMaterial3d(art.sandstone.clone()),
     ));
 
-    commands.spawn((
-        Mesh3d(meshes.add(annular_prism_mesh(138.0, 237.5, -3.5, -20.0, 36))),
-        MeshMaterial3d(limestone.clone()),
-    ));
-    commands.spawn((
-        Mesh3d(
-            meshes.add(faceted(
-                ConicalFrustum {
-                    radius_top: 235.0,
-                    radius_bottom: 204.0,
-                    height: 18.0,
-                }
-                .mesh()
-                .resolution(28)
-                .build(),
-            )),
-        ),
-        MeshMaterial3d(slate_rock.clone()),
-        Transform::from_xyz(0.0, -29.0, 0.0),
-    ));
-    commands.spawn((
-        Mesh3d(
-            meshes.add(faceted(
-                ConicalFrustum {
-                    radius_top: 204.0,
-                    radius_bottom: 146.0,
-                    height: 14.0,
-                }
-                .mesh()
-                .resolution(24)
-                .build(),
-            )),
-        ),
-        MeshMaterial3d(basalt_rock.clone()),
-        Transform::from_xyz(0.0, -45.0, 0.0),
-    ));
-    commands.spawn((
-        Mesh3d(
-            meshes.add(faceted(
-                ConicalFrustum {
-                    radius_top: 146.0,
-                    radius_bottom: 42.0,
-                    height: 4.0,
-                }
-                .mesh()
-                .resolution(20)
-                .build(),
-            )),
-        ),
-        MeshMaterial3d(basalt_rock.clone()),
-        Transform::from_xyz(0.0, -54.0, 0.0),
-    ));
-
-    for k in 0..16 {
-        let ang = k as f32 * TAU / 16.0 + 0.14;
-        let (s, c) = ops::sin_cos(ang);
+    for wf in 0..32 {
+        let deg = wf as f32 * 11.25 + 5.6;
+        if (deg.rem_euclid(45.0) - 22.5).abs() > 14.0 {
+            continue;
+        }
+        let (s, c) = ops::sin_cos(deg.to_radians());
+        let r = 152.0 + (wf % 5) as f32 * 15.5;
+        let flower_mat = if wf % 2 == 0 {
+            env_art.blossom_pink.clone()
+        } else {
+            env_art.blossom_gold.clone()
+        };
         commands.spawn((
             Mesh3d(art.ico1.clone()),
-            MeshMaterial3d(if k % 2 == 0 {
-                limestone.clone()
-            } else {
-                slate_rock.clone()
-            }),
-            Transform::from_xyz(223.0 * c, -17.5, 223.0 * s)
-                .with_rotation(Quat::from_euler(EulerRot::YXZ, -ang, 0.38, 0.24))
-                .with_scale(Vec3::new(14.0, 13.0, 12.5)),
-        ));
-    }
-    for k in 0..10 {
-        let ang = k as f32 * TAU / 10.0 + 0.31;
-        let (s, c) = ops::sin_cos(ang);
-        commands.spawn((
-            Mesh3d(art.cone.clone()),
-            MeshMaterial3d(basalt_rock.clone()),
-            Transform::from_xyz(186.0 * c, -41.0, 186.0 * s)
-                .with_rotation(Quat::from_rotation_x(PI))
-                .with_scale(Vec3::new(13.0, 22.0, 12.0)),
+            MeshMaterial3d(flower_mat),
+            Transform::from_xyz(r * c, 0.18, -r * s).with_scale(Vec3::new(0.85, 0.35, 0.85)),
+            NotShadowCaster,
         ));
     }
 }
@@ -1555,79 +1433,24 @@ fn spawn_waterfalls_and_clouds(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     sky_materials: &mut Assets<SkyDomeMaterial>,
+    water_materials: &mut Assets<WaterSurfaceMaterial>,
 ) {
-    let sheet_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(46, 196, 238, 214),
-        alpha_mode: AlphaMode::Blend,
-        perceptual_roughness: 0.14,
-        reflectance: 0.65,
-        ..default()
-    });
-    let foam_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(242, 254, 255, 236),
-        emissive: LinearRgba::rgb(0.45, 0.52, 0.58),
-        alpha_mode: AlphaMode::Blend,
-        perceptual_roughness: 0.35,
-        ..default()
-    });
-    let mist_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(232, 248, 255, 192),
-        emissive: LinearRgba::rgb(0.32, 0.38, 0.46),
-        alpha_mode: AlphaMode::Blend,
-        perceptual_roughness: 0.50,
-        ..default()
-    });
-
-    for (idx, deg) in WATERFALL_DEGS.into_iter().enumerate() {
-        let (sin_d, cos_d) = ops::sin_cos(deg.to_radians());
-        let dir2 = Vec2::new(cos_d, sin_d);
-        let rim = ground(WORLD_SIZE / 2.0 + dir2 * 239.5);
-        let yaw = ops::atan2(cos_d, -sin_d);
-        commands
-            .spawn((
-                Transform::from_translation(rim).with_rotation(Quat::from_rotation_y(yaw)),
-                Visibility::default(),
-            ))
-            .with_children(|wf| {
-                wf.spawn((
-                    Mesh3d(art.block.clone()),
-                    MeshMaterial3d(art.dark_obsidian.clone()),
-                    Transform::from_xyz(0.0, -2.0, -0.6).with_scale(Vec3::new(10.2, 3.6, 2.6)),
-                ));
-                wf.spawn((
-                    Mesh3d(art.block.clone()),
-                    MeshMaterial3d(foam_mat.clone()),
-                    Transform::from_xyz(0.0, -1.9, 0.35).with_scale(Vec3::new(8.8, 1.4, 1.8)),
-                    NotShadowCaster,
-                ));
-                wf.spawn((
-                    Mesh3d(art.block.clone()),
-                    MeshMaterial3d(sheet_mat.clone()),
-                    Transform::from_xyz(0.0, -26.9, 0.4).with_scale(Vec3::new(8.6, 50.2, 1.3)),
-                    NotShadowCaster,
-                ));
-                for bar in 0..3 {
-                    wf.spawn((
-                        WaterfallFoam {
-                            phase: (idx as u32 * 11 + bar * 16) % 48,
-                        },
-                        Mesh3d(art.block.clone()),
-                        MeshMaterial3d(foam_mat.clone()),
-                        Transform::from_xyz(0.0, -10.0, 0.65).with_scale(Vec3::new(8.0, 1.7, 1.5)),
-                        NotShadowCaster,
-                    ));
-                }
-                for side in [-1.0_f32, 1.0] {
-                    wf.spawn((
-                        Mesh3d(art.ico1.clone()),
-                        MeshMaterial3d(mist_mat.clone()),
-                        Transform::from_xyz(side * 2.8, -50.0, 1.2)
-                            .with_scale(Vec3::new(3.4, 2.0, 2.8)),
-                        NotShadowCaster,
-                    ));
-                }
-            });
-    }
+    let env_art = art.env.as_ref().expect("environment art initialized");
+    spawn_cascading_waterfalls(
+        commands,
+        &WATERFALL_DEGS,
+        LIGHT_WAY,
+        WaterfallKit {
+            block_mesh: &art.block,
+            ico_mesh: &art.ico1,
+            stone_mat: &art.temple_stone,
+            wet_stone_mat: &env_art.wet_masonry,
+            moss_mat: &env_art.moss_turf,
+        },
+        meshes,
+        materials,
+        water_materials,
+    );
 
     spawn_sky_clouds_and_citadel(
         commands,
@@ -1767,9 +1590,9 @@ fn spawn_leader_halos(
 }
 
 fn sync_layout(
-    game: Res<Game<Archipelago>>,
-    layout: Res<SpawnedLayout>,
+    (game, layout): (Res<Game<Archipelago>>, Res<SpawnedLayout>),
     mut art: ResMut<Art>,
+    mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut commands: Commands,
     sectors: Query<Entity, With<SectorEntity>>,
@@ -1789,13 +1612,28 @@ fn sync_layout(
         for entity in &sectors {
             commands.entity(entity).despawn();
         }
+        let kit = art.shared_env_kit();
+        let bridge_mesh = meshes.add(arched_stone_bridge_mesh(expected_hw));
         let ranks = pantheon_ranks(d_count);
         for d in 0..d_count {
-            spawn_bridge(&mut commands, &art, d, d_count);
+            spawn_arched_stone_bridge(
+                &mut commands,
+                || SectorEntity,
+                BridgeSprite {
+                    deity: d,
+                    half_width: expected_hw,
+                },
+                kit,
+                (d, d_count),
+                &bridge_mesh,
+                &art.palettes[d].primary,
+            );
             spawn_totem_shrine(&mut commands, &art, d, d_count, world.totems[d].pos);
             spawn_deity_throne(&mut commands, &art, d, ranks[d], d_count);
             spawn_cursor_reticle(&mut commands, &art, d);
         }
+        spawn_outer_ring_walkways_and_orchards(&mut commands, || SectorEntity, kit, d_count);
+        spawn_pantheon_sky_bridge(&mut commands, || SectorEntity, kit, d_count, &mut meshes);
     }
 }
 
@@ -1875,125 +1713,6 @@ fn sync_vfx_pools(
     layout.deities = d_count;
 }
 
-fn spawn_bridge(commands: &mut Commands, art: &Art, deity: usize, deity_count: usize) {
-    let (_, radial, _) = totem_axes(deity, deity_count);
-    let mid_r = 0.5 * (PLAZA_RADIUS + OUTER_RING_INNER);
-    let root_pos = ground(WORLD_SIZE / 2.0 + radial * mid_r);
-    let yaw = ops::atan2(radial.x, -radial.y);
-    let hw = bridge_half_width(deity_count);
-    let span = OUTER_RING_INNER - PLAZA_RADIUS;
-    let kerb_w = (0.45_f32).min(hw * 0.20);
-    let palette = &art.palettes[deity];
-
-    commands
-        .spawn((
-            SectorEntity,
-            BridgeSprite {
-                deity,
-                half_width: hw,
-            },
-            Transform::from_translation(root_pos).with_rotation(Quat::from_rotation_y(yaw)),
-            Visibility::default(),
-        ))
-        .with_children(|bridge| {
-            for z_lip in [-0.5 * span - 0.35, 0.5 * span + 0.35] {
-                bridge.spawn((
-                    Mesh3d(art.block.clone()),
-                    MeshMaterial3d(art.sandstone.clone()),
-                    Transform::from_xyz(0.0, -0.95, z_lip).with_scale(Vec3::new(
-                        2.0 * hw,
-                        1.8,
-                        0.85,
-                    )),
-                ));
-            }
-
-            let segs = 6;
-            for seg in 0..segs {
-                let r0 = PLAZA_RADIUS + span * (seg as f32 / segs as f32);
-                let r1 = PLAZA_RADIUS + span * ((seg + 1) as f32 / segs as f32);
-                let z0 = r0 - mid_r;
-                let z1 = r1 - mid_r;
-                let y0 = bridge_arch_y(r0);
-                let y1 = bridge_arch_y(r1);
-                let dz = z1 - z0;
-                let dy = y1 - y0;
-                let len = dz.hypot(dy);
-                let pitch = -ops::atan2(dy, dz);
-                let rot = Quat::from_rotation_x(pitch);
-                let normal_up = rot * Vec3::Y;
-                let top_mid = Vec3::new(0.0, 0.5 * (y0 + y1), 0.5 * (z0 + z1));
-
-                let deck_thick = 0.52;
-                bridge.spawn((
-                    Mesh3d(art.block.clone()),
-                    MeshMaterial3d(art.cedar_wood.clone()),
-                    Transform::from_translation(top_mid - normal_up * (0.5 * deck_thick))
-                        .with_rotation(rot)
-                        .with_scale(Vec3::new(2.0 * hw, deck_thick, len + 0.08)),
-                ));
-
-                let rib_thick = 0.72;
-                bridge.spawn((
-                    Mesh3d(art.block.clone()),
-                    MeshMaterial3d(art.temple_stone.clone()),
-                    Transform::from_translation(
-                        top_mid - normal_up * (deck_thick + 0.5 * rib_thick),
-                    )
-                    .with_rotation(rot)
-                    .with_scale(Vec3::new(
-                        (2.0 * hw - 0.2).max(0.2),
-                        rib_thick,
-                        len,
-                    )),
-                ));
-
-                for side in [-1.0_f32, 1.0] {
-                    bridge.spawn((
-                        Mesh3d(art.block.clone()),
-                        MeshMaterial3d(art.sandstone.clone()),
-                        Transform::from_translation(
-                            top_mid
-                                + Vec3::X * (side * (hw - 0.5 * kerb_w))
-                                + normal_up * (0.5 * BRIDGE_KERB_HEIGHT),
-                        )
-                        .with_rotation(rot)
-                        .with_scale(Vec3::new(
-                            kerb_w,
-                            BRIDGE_KERB_HEIGHT,
-                            len + 0.06,
-                        )),
-                    ));
-                }
-            }
-
-            if deity_count <= 16 {
-                let post_z = 0.5 * span + 1.2;
-                for side in [-1.0_f32, 1.0] {
-                    let post_x = side * (hw + 1.1);
-                    bridge.spawn((
-                        Mesh3d(art.cylinder.clone()),
-                        MeshMaterial3d(art.cedar_wood.clone()),
-                        Transform::from_xyz(post_x, 4.6, post_z)
-                            .with_scale(Vec3::new(0.42, 9.2, 0.42)),
-                    ));
-                    bridge.spawn((
-                        Mesh3d(art.block.clone()),
-                        MeshMaterial3d(palette.primary.clone()),
-                        Transform::from_xyz(post_x, 6.2, post_z + 0.35)
-                            .with_scale(Vec3::new(2.8, 4.2, 0.35)),
-                    ));
-                    bridge.spawn((
-                        Mesh3d(art.octahedron.clone()),
-                        MeshMaterial3d(palette.glow_unlit.clone()),
-                        Transform::from_xyz(post_x, 9.5, post_z).with_scale(Vec3::splat(0.75)),
-                        NotShadowCaster,
-                    ));
-                }
-            }
-        });
-}
-
 fn spawn_totem_shrine(
     commands: &mut Commands,
     art: &Art,
@@ -2008,6 +1727,7 @@ fn spawn_totem_shrine(
     let palette = &art.palettes[deity];
     let pips = (deity / 8).min(4);
     let pip_mat = art.cohort_pip_material(deity);
+    let env_art = art.env.as_ref().expect("environment art initialized");
 
     commands
         .spawn((
@@ -2017,6 +1737,12 @@ fn spawn_totem_shrine(
             Visibility::default(),
         ))
         .with_children(|totem| {
+            totem.spawn((
+                Mesh3d(env_art.contact_shadow.clone()),
+                MeshMaterial3d(env_art.contact_shadow_mat.clone()),
+                Transform::from_xyz(0.0, 0.05, 0.0).with_scale(Vec3::splat(16.4 * h_scale)),
+                NotShadowCaster,
+            ));
             totem.spawn((
                 Mesh3d(art.totem_inner_ring.clone()),
                 MeshMaterial3d(palette.primary_unlit.clone()),
@@ -2668,6 +2394,7 @@ fn spawn_cursor_reticle(commands: &mut Commands, art: &Art, deity: usize) {
 }
 
 fn spawn_mortal_slot(commands: &mut Commands, art: &Art, slot: usize) {
+    let env_art = art.env.as_ref().expect("environment art initialized");
     commands
         .spawn((
             MortalSprite(slot),
@@ -2675,6 +2402,13 @@ fn spawn_mortal_slot(commands: &mut Commands, art: &Art, slot: usize) {
             Visibility::default(),
         ))
         .with_children(|mortal| {
+            mortal.spawn((
+                MortalContactShadow(slot),
+                Mesh3d(env_art.contact_shadow.clone()),
+                MeshMaterial3d(env_art.contact_shadow_mat.clone()),
+                Transform::from_xyz(0.0, 0.06, 0.0).with_scale(Vec3::splat(5.8)),
+                NotShadowCaster,
+            ));
             mortal.spawn((
                 MortalCanalRing(slot),
                 Mesh3d(art.mortal_canal_ring.clone()),
@@ -2802,6 +2536,7 @@ fn spawn_mortal_slot(commands: &mut Commands, art: &Art, slot: usize) {
 }
 
 fn spawn_fruit_slot(commands: &mut Commands, art: &Art, slot: usize) {
+    let env_art = art.env.as_ref().expect("environment art initialized");
     commands
         .spawn((
             FruitSprite(slot),
@@ -2809,6 +2544,12 @@ fn spawn_fruit_slot(commands: &mut Commands, art: &Art, slot: usize) {
             Visibility::default(),
         ))
         .with_children(|fruit| {
+            fruit.spawn((
+                Mesh3d(env_art.contact_shadow.clone()),
+                MeshMaterial3d(env_art.contact_shadow_mat.clone()),
+                Transform::from_xyz(0.0, 0.05, 0.0).with_scale(Vec3::splat(4.8)),
+                NotShadowCaster,
+            ));
             fruit.spawn((
                 FruitBody(slot),
                 Mesh3d(art.ico1.clone()),
@@ -2865,14 +2606,14 @@ fn spawn_blessing_slot(commands: &mut Commands, art: &Art, slot: usize) {
             vfx.spawn((
                 BlessingCone(slot),
                 Mesh3d(art.blessing_cone.clone()),
-                MeshMaterial3d(art.bless_cone_mat.clone()),
+                MeshMaterial3d(art.bless_outer_cone_mat.clone()),
                 Transform::default(),
                 NotShadowCaster,
             ))
             .with_children(|cone| {
                 cone.spawn((
                     Mesh3d(art.blessing_inner_cone.clone()),
-                    MeshMaterial3d(art.bless_cone_mat.clone()),
+                    MeshMaterial3d(art.bless_inner_cone_mat.clone()),
                     Transform::default(),
                     NotShadowCaster,
                 ));
@@ -3073,35 +2814,69 @@ fn sync_canal_water(
     game: Res<Game<Archipelago>>,
     mut water: Query<&mut Transform, With<CanalWater>>,
 ) {
-    let water_y = -1.5 + 0.18 * ops::sin_cos(game.world.tick as f32 * 0.065).0;
+    let water_y = -1.5 + 0.14 * ops::sin_cos(game.world.tick as f32 * 0.065).0;
     for mut at in &mut water {
-        at.translation.y = water_y;
+        if (at.translation.y - water_y).abs() > 1e-6 {
+            at.translation.y = water_y;
+        }
     }
 }
 
-fn sync_canal_ripples(
+fn sync_water_materials(
     game: Res<Game<Archipelago>>,
-    mut ripples: Query<(&CanalRipple, &mut Transform)>,
+    mut water_materials: ResMut<Assets<WaterSurfaceMaterial>>,
 ) {
-    let tick = game.world.tick;
-    let water_y = -1.5 + 0.18 * ops::sin_cos(tick as f32 * 0.065).0;
-    for (ripple, mut at) in &mut ripples {
-        let phase = (tick + ripple.0 as u32 * 45) % 90;
-        let r = 114.0 + 24.0 * (phase as f32 / 90.0);
-        at.translation.y = water_y + 0.06;
-        at.scale = Vec3::new(r, r, 1.0);
+    let tick = game.world.tick as f32;
+    let d_count = game.world.deities.len().max(1);
+    let hw = bridge_half_width(d_count);
+    let d_f = d_count as f32;
+    for (_, mat) in water_materials.iter_mut() {
+        mat.water_params.x = tick;
+        if mat.water_params.y < 0.5 {
+            mat.sun_and_bridge.x = d_f;
+            mat.sun_and_bridge.y = hw;
+        }
     }
 }
 
 fn sync_waterfall_foam(
     game: Res<Game<Archipelago>>,
-    mut foams: Query<(&WaterfallFoam, &mut Transform)>,
+    mut rollers: Query<(&WaterfallLipRoller, &mut Transform), Without<WaterfallMistPuff>>,
+    mut mists: Query<(&WaterfallMistPuff, &mut Transform), Without<WaterfallLipRoller>>,
 ) {
-    let tick = game.world.tick;
-    for (foam, mut at) in &mut foams {
-        let t = ((tick * 2 + foam.phase) % 48) as f32 / 48.0;
-        at.translation.y = -2.6 - 48.0 * t;
-        at.scale.x = 8.0 * (1.0 - 0.24 * t);
+    let tick_f = game.world.tick as f32;
+    for (roller, mut at) in &mut rollers {
+        let (s, c) = ops::sin_cos(tick_f * 0.24 + roller.phase);
+        let next =
+            Transform::from_translation(roller.base_pos + Vec3::new(0.0, 0.12 * s, 0.10 * c))
+                .with_scale(roller.base_scale * Vec3::new(1.0 + 0.08 * c, 1.0 + 0.12 * s, 1.0));
+        at.set_if_neq(next);
+    }
+    for (mist, mut at) in &mut mists {
+        let (s, c) = ops::sin_cos(tick_f * 0.11 + mist.phase);
+        let next =
+            Transform::from_translation(mist.base_pos + Vec3::new(0.35 * c, 0.45 * s, 0.25 * s))
+                .with_scale(mist.base_scale * (1.0 + 0.09 * c));
+        at.set_if_neq(next);
+    }
+}
+
+fn sync_mortal_contact_shadows(
+    game: Res<Game<Archipelago>>,
+    mut shadows: Query<(&MortalContactShadow, &mut Visibility)>,
+) {
+    let world = &game.world;
+    let d_count = world.deities.len();
+    for (shadow, mut shown) in &mut shadows {
+        let on_land = world
+            .mortals
+            .get(shadow.0)
+            .is_some_and(|m| terrain_at(m.pos, d_count) != Terrain::Canal);
+        shown.set_if_neq(if on_land {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
     }
 }
 
@@ -4499,7 +4274,7 @@ mod tests {
         assert_eq!(frustum.count_vertices(), (28 + 1) * (18 + 1));
         assert_eq!(frustum.indices().unwrap().len(), 28 * 18 * 6);
         assert!(blessing_cone_alpha(1.0) == 0.0);
-        assert!((0.15..=0.22).contains(&blessing_cone_alpha(0.10)));
+        assert!((0.08..=0.14).contains(&blessing_cone_alpha(0.10)));
 
         let mut app = test_app();
         adopt_counts(&mut app, 12, 8);
@@ -5265,6 +5040,84 @@ mod tests {
                 assert!(nrm.dot(outward) > 0.0 && geom_n.dot(*nrm) > 0.0);
             }
         }
+
+        let cliff = crate::gods::environment::sculpted_island_cliff_mesh(&WATERFALL_DEGS);
+        for (idx, (pts, nrms)) in mesh_triangles(&cliff).iter().enumerate() {
+            let geom_n = (pts[1] - pts[0]).cross(pts[2] - pts[0]);
+            assert!(geom_n.length() > 1e-6, "degenerate cliff tri {idx}");
+            let centroid = (pts[0] + pts[1] + pts[2]) / 3.0;
+            let spine = Vec3::new(0.0, centroid.y.clamp(-52.0, -1.0), 0.0);
+            let outward = centroid - spine;
+            assert!(
+                geom_n.dot(outward) > 0.0,
+                "cliff tri {idx} inward winding: geom_n={geom_n:?} outward={outward:?}"
+            );
+            for nrm in nrms {
+                assert!(geom_n.dot(*nrm) > 0.0 && nrm.dot(outward) > 0.0);
+            }
+        }
+
+        let islet = crate::gods::environment::sub_islet_crag_mesh(1.2);
+        for (idx, (pts, nrms)) in mesh_triangles(&islet).iter().enumerate() {
+            let geom_n = (pts[1] - pts[0]).cross(pts[2] - pts[0]);
+            assert!(geom_n.length() > 1e-6, "degenerate islet tri {idx}");
+            let centroid = (pts[0] + pts[1] + pts[2]) / 3.0;
+            let spine = Vec3::new(0.0, centroid.y.clamp(-5.2, 0.0), 0.0);
+            let outward = centroid - spine;
+            assert!(
+                geom_n.dot(outward) > 0.0,
+                "islet tri {idx} inward winding: geom_n={geom_n:?} outward={outward:?}"
+            );
+            for nrm in nrms {
+                assert!(geom_n.dot(*nrm) > 0.0 && nrm.dot(outward) > 0.0);
+            }
+        }
+
+        let bridge = arched_stone_bridge_mesh(16.0);
+        for (idx, (pts, nrms)) in mesh_triangles(&bridge).iter().enumerate() {
+            let geom_n = (pts[1] - pts[0]).cross(pts[2] - pts[0]);
+            assert!(geom_n.length() > 1e-6, "degenerate bridge tri {idx}");
+            let centroid = (pts[0] + pts[1] + pts[2]) / 3.0;
+            let mid_y = 0.5
+                * (bridge_arch_y(126.0 + centroid.z)
+                    + if centroid.z.abs() >= 13.4 {
+                        -3.2
+                    } else {
+                        -1.55 + 3.05 * (1.0 - (centroid.z / 13.4).powi(2))
+                    });
+            let core = Vec3::new(0.0, mid_y, centroid.z.clamp(-16.0, 16.0));
+            let outward = centroid - core;
+            assert!(
+                geom_n.dot(outward) > 0.0,
+                "bridge tri {idx} inward winding: geom_n={geom_n:?} outward={outward:?}"
+            );
+            for nrm in nrms {
+                assert!(geom_n.dot(*nrm) > 0.0);
+            }
+        }
+
+        let curtain = crate::gods::water::waterfall_curtain_mesh(9.4, 12.6, 50.5, 4.2, 16, 22);
+        for (idx, (pts, nrms)) in mesh_triangles(&curtain).iter().enumerate() {
+            let geom_n = (pts[1] - pts[0]).cross(pts[2] - pts[0]);
+            assert!(geom_n.length() > 1e-6, "degenerate curtain tri {idx}");
+            assert!(geom_n.z > 0.0, "curtain tri {idx} faces backward");
+            for nrm in nrms {
+                assert!(nrm.z > 0.0 && geom_n.dot(*nrm) > 0.0);
+            }
+        }
+
+        let (viaduct_m, viaduct_g) = crate::gods::environment::pantheon_sky_bridge_meshes(8);
+        for (idx, (pts, nrms)) in mesh_triangles(&viaduct_m)
+            .iter()
+            .chain(mesh_triangles(&viaduct_g).iter())
+            .enumerate()
+        {
+            let geom_n = (pts[1] - pts[0]).cross(pts[2] - pts[0]);
+            assert!(geom_n.length() > 1e-5, "degenerate viaduct tri {idx}");
+            for nrm in nrms {
+                assert!(geom_n.dot(*nrm) > 0.0);
+            }
+        }
     }
 
     fn written_since(path: &Path, start: SystemTime) -> bool {
@@ -5570,9 +5423,9 @@ mod tests {
         let radials: [Vec2; 8] = std::array::from_fn(|d| totem_axes(d, 8).1);
         let tangents: [Vec2; 8] = std::array::from_fn(|d| totem_axes(d, 8).2);
         let pantheon_lens = Some((
-            Vec3::new(0.0, 224.0, 560.0),
-            Vec3::new(0.0, 102.0, -255.0),
-            24.0_f32.to_radians(),
+            Vec3::new(0.0, 258.0, 580.0),
+            Vec3::new(0.0, 96.0, -250.0),
+            24.5_f32.to_radians(),
         ));
         let plaza_shrine_lens = Some((
             Vec3::new(-118.0, 236.0, 545.0),
