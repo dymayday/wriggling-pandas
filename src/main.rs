@@ -6,6 +6,7 @@ mod game;
 mod gods;
 #[cfg(test)]
 mod hand_brain;
+mod minds;
 #[cfg(test)]
 mod pair;
 mod reef;
@@ -28,6 +29,7 @@ use crate::brains::arena::Nebula;
 use crate::fighter::arena::Arena;
 use crate::game::{Game, default_counts};
 use crate::gods::archipelago::Archipelago;
+use crate::minds::abyss::Abyss;
 use crate::reef::lagoon::{FISH_PER_SIDE, Lagoon};
 use crate::sumo::platform::{
     BOTS, BOUT_TICKS, BOUT_TICKS_RANGE, PLATFORM_RADIUS, Platform, RADII, board_for,
@@ -89,6 +91,7 @@ enum Mode {
     Sumo,
     Brains,
     Gods,
+    Minds,
 }
 
 /// The mode named by the first command-line word; no word is the fighter mode.
@@ -100,14 +103,16 @@ fn mode(word: Option<&str>) -> Result<Mode, String> {
         Some(Platform::NAME) => Ok(Mode::Sumo),
         Some(Nebula::NAME) => Ok(Mode::Brains),
         Some(Archipelago::NAME) => Ok(Mode::Gods),
+        Some(Abyss::NAME) => Ok(Mode::Minds),
         Some(word) => Err(format!(
-            "Unknown mode '{word}'. Modes: {}, {}, {}, {}, {}, {}.",
+            "Unknown mode '{word}'. Modes: {}, {}, {}, {}, {}, {}, {}.",
             Arena::NAME,
             Garden::NAME,
             Lagoon::NAME,
             Platform::NAME,
             Nebula::NAME,
-            Archipelago::NAME
+            Archipelago::NAME,
+            Abyss::NAME
         )),
     }
 }
@@ -137,44 +142,66 @@ fn main() -> AppExit {
                 |platform| platform.set_bout_ticks(bout_ticks),
             )
         }),
-        Ok(_) if !options.is_empty() => Err(format!(
-            "Unknown option '{}'. Only the reef and sumo modes take options.",
-            options[0]
-        )),
-        Ok(Mode::Fighter) => Ok(run::<Arena>(
-            fighter::draw::plugin,
-            View::Flat,
-            default_counts::<Arena>(),
-            WORLD_SIZE,
-            |_| {},
-        )),
-        Ok(Mode::Bees) => Ok(run::<Garden>(
-            bees::draw::plugin,
-            View::Flat,
-            default_counts::<Garden>(),
-            WORLD_SIZE,
-            |_| {},
-        )),
-        Ok(Mode::Brains) => Ok(run::<Nebula>(
-            brains::draw::plugin,
-            View::Own(brains::draw::camera),
-            default_counts::<Nebula>(),
-            WORLD_SIZE,
-            |_| {},
-        )),
-        Ok(Mode::Gods) => Ok(run::<Archipelago>(
-            gods::draw::plugin,
-            View::Own(gods::draw::camera),
-            default_counts::<Archipelago>(),
-            WORLD_SIZE,
-            |_| {},
-        )),
+        Ok(Mode::Fighter) => no_options(options).map(|()| {
+            run::<Arena>(
+                fighter::draw::plugin,
+                View::Flat,
+                default_counts::<Arena>(),
+                WORLD_SIZE,
+                |_| {},
+            )
+        }),
+        Ok(Mode::Bees) => no_options(options).map(|()| {
+            run::<Garden>(
+                bees::draw::plugin,
+                View::Flat,
+                default_counts::<Garden>(),
+                WORLD_SIZE,
+                |_| {},
+            )
+        }),
+        Ok(Mode::Brains) => no_options(options).map(|()| {
+            run::<Nebula>(
+                brains::draw::plugin,
+                View::Own(brains::draw::camera),
+                default_counts::<Nebula>(),
+                WORLD_SIZE,
+                |_| {},
+            )
+        }),
+        Ok(Mode::Gods) => no_options(options).map(|()| {
+            run::<Archipelago>(
+                gods::draw::plugin,
+                View::Own(gods::draw::camera),
+                default_counts::<Archipelago>(),
+                WORLD_SIZE,
+                |_| {},
+            )
+        }),
+        Ok(Mode::Minds) => no_options(options).map(|()| {
+            run::<Abyss>(
+                minds::draw::plugin,
+                View::Own(minds::draw::camera),
+                default_counts::<Abyss>(),
+                WORLD_SIZE,
+                |_| {},
+            )
+        }),
         Err(e) => Err(e),
     };
     started.unwrap_or_else(|e| {
         eprintln!("{e}");
         AppExit::error()
     })
+}
+
+fn no_options(options: &[String]) -> Result<(), String> {
+    match options.first() {
+        None => Ok(()),
+        Some(option) => Err(format!(
+            "Unknown option '{option}'. Only the reef and sumo modes take options."
+        )),
+    }
 }
 
 /// Reef boards in the window's 16:9 shape, so they fill it: the default, then bigger ones.
@@ -540,6 +567,7 @@ mod tests {
         assert_eq!(mode(Some("sumo")), Ok(Mode::Sumo));
         assert_eq!(mode(Some("brains")), Ok(Mode::Brains));
         assert_eq!(mode(Some("gods")), Ok(Mode::Gods));
+        assert_eq!(mode(Some("minds")), Ok(Mode::Minds));
         for word in ["Bees", "bee", "--help", "", "lagoon"] {
             let err = mode(Some(word)).unwrap_err();
             assert!(
@@ -548,13 +576,23 @@ mod tests {
                     && err.contains("reef")
                     && err.contains("sumo")
                     && err.contains("brains")
-                    && err.contains("gods"),
+                    && err.contains("gods")
+                    && err.contains("minds"),
                 "{err}"
             );
         }
         assert_eq!(
             mode(Some("lagoon")).unwrap_err(),
-            "Unknown mode 'lagoon'. Modes: fighter, bees, reef, sumo, brains, gods."
+            "Unknown mode 'lagoon'. Modes: fighter, bees, reef, sumo, brains, gods, minds."
+        );
+    }
+
+    #[test]
+    fn modes_without_options_refuse_them() {
+        assert_eq!(no_options(&[]), Ok(()));
+        assert_eq!(
+            no_options(&words("--bots 3")),
+            Err("Unknown option '--bots'. Only the reef and sumo modes take options.".to_string())
         );
     }
 
@@ -650,6 +688,13 @@ mod tests {
                 View::Own(gods::draw::camera),
                 shot,
             );
+            let entity = app.world().entity(camera);
+            assert!(entity.contains::<Camera3d>());
+            assert!(!entity.contains::<Camera2d>());
+            assert_shot_lands_on(&app, camera, shot);
+
+            let (app, camera) =
+                spawned_camera(Game::<Abyss>::new(1), View::Own(minds::draw::camera), shot);
             let entity = app.world().entity(camera);
             assert!(entity.contains::<Camera3d>());
             assert!(!entity.contains::<Camera2d>());

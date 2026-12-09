@@ -6,7 +6,7 @@ The project aims at improving my skills in Rust and in game dev just for fun.
 
 The actual videogame is intended to be played by the A.I. engine ([fluffy-penguin](https://github.com/dymayday/fluffy-penguin)), an artificial neural network combined with a genetic algorithm.
 
-It is one program with six modes, six games the same engine learns to play. In each, every
+It is one program with seven modes, seven games the same engine learns to play. In each, every
 actor is flown by a small neural network from the engine, and the engine tunes and reshapes
 those networks round after round.
 
@@ -55,6 +55,19 @@ mortal earns more by scamming a deity's blessed fruit to a rival shrine; a deity
 blessed offerings at its own shrine and for smiting off-plaza scammers carrying its blessed
 fruit closer to a rival totem than to its own, and loses points when scammed or when smiting innocent mortals.
 
+**minds**: forty glass creatures in a box of deep water, drawn in 3D, whose bodies are their own
+networks: a tendril at the front for each sense the network still reads, an orb for each hidden
+neuron, fins at the back for its three controls, and a filament for each link, lit by the
+network's live activity. A creature turns left and right, pitches up and down (never past 70
+degrees) and thrusts. A bigger network makes a heavier body: its mass is 1 for a fresh network and
+grows with the network's length, so a big brain speeds up and turns more slowly, and a pruned one
+more quickly. Golden motes sink through the water, and a creature scores 10 for each it eats. Two
+scripted anglerfish chase the nearest creature within 350, or wander, each with a lure that looks
+exactly like a mote to the creatures' senses. An angler lunges at a creature in front of its
+mouth, or at one that touches its lure; a creature it catches loses 50 and comes back at once far
+from every angler, and the angler then digests for a while and cannot strike. Only the angler next
+to it tells a lure from a mote.
+
 ## Requirements
 
 - [Rust](https://rustup.rs/).
@@ -71,6 +84,7 @@ cargo run --release -- reef      # the reef
 cargo run --release -- sumo      # the bumper bots
 cargo run --release -- brains    # the glass brains
 cargo run --release -- gods      # Puppeteer Gods (3D)
+cargo run --release -- minds     # the glass creatures
 ```
 
 With no word, `cargo run --release` starts the fighters. Any other word prints the modes and
@@ -80,7 +94,7 @@ The reef takes options after its word, in any order: `--prey <count>` and `--hun
 set each population's size at the start, from 2 to 200 fish (40 prey and 16 hunters when not
 set), and `--size <width>x<height>` sets the board. Each side must be between 400 and 4000,
 and the board must be large enough for the six coral clumps (960x540 when not set). The
-fighter, bees, brains and gods take no options.
+fighter, bees, brains, gods and minds take no options.
 
 ```bash
 cargo run --release -- reef --prey 150 --hunters 40 --size 1920x1080
@@ -131,10 +145,11 @@ The same in every mode:
 In sumo only: the mouse wheel zooms in and out, up to about 4 times closer; holding the left
 mouse button and dragging moves the view over the platform; `Z` shows the whole platform again.
 
-The three best-scoring pandas, bees, bots or brains of the round wear a gold, a silver and a bronze
-ring, and the HUD gives their specimen numbers and scores; one whose score is not above zero
-wears none. A bot's ring hides while the bot is off the platform, and a brain's ring hides while
-the ship is destroyed. A specimen's number is the one `R` gives its brain's file.
+The three best-scoring pandas, bees, bots, brains or creatures of the round wear a gold, a silver
+and a bronze ring, and the HUD gives their specimen numbers and scores; one whose score is not
+above zero wears none. A bot's ring hides while the bot is off the platform, and a brain's ring
+hides while the ship is destroyed. A creature's ring is a halo floating above it. A specimen's
+number is the one `R` gives its brain's file.
 
 The reef and gods modes show all of this once per group. The reef's HUD has two blocks under the
 generation line: the plankton eaten this round and in the best round with the top three prey,
@@ -152,10 +167,10 @@ population with their children, each one structural change away; the population 
 ## Saves
 
 Saves are per mode, in `tmp/save/<mode>/`: `tmp/save/fighter/`, `tmp/save/bees/`,
-`tmp/save/reef/`, `tmp/save/sumo/`, `tmp/save/brains/` and `tmp/save/gods/`. A fighter, bee, sumo
-or brains save is one file. A reef save is one folder holding `prey.bc` and `hunters.bc`, and a
-gods save is one folder holding `mortals.bc` and `deities.bc`; `L` loads both or nothing. Saves of
-the old fighter game (before the modes) are not loaded.
+`tmp/save/reef/`, `tmp/save/sumo/`, `tmp/save/brains/`, `tmp/save/gods/` and `tmp/save/minds/`. A
+fighter, bee, sumo, brains or minds save is one file. A reef save is one folder holding `prey.bc`
+and `hunters.bc`, and a gods save is one folder holding `mortals.bc` and `deities.bc`; `L` loads
+both or nothing. Saves of the old fighter game (before the modes) are not loaded.
 
 ## Tests
 
@@ -166,6 +181,7 @@ cargo test --release learning_report -- --ignored --nocapture         # the reef
 cargo test --release sumo_training_report -- --ignored --nocapture    # the sumo training report: minutes too
 cargo test --release brains_training_report -- --ignored --nocapture  # the glass brains training report: minutes too
 cargo test --release gods_training_report -- --ignored --nocapture    # the gods training report: minutes too
+cargo test --release minds_training_report -- --ignored --nocapture   # the minds training report: minutes too
 ```
 
 The learning check trains a fresh swarm and asserts that late rounds deliver nectar, drink and
@@ -190,6 +206,11 @@ deities improve against loyal mortals (the scammer-mortal replay is printed alon
 The glass brains training report trains 24 seeded brains headless, prints per-round lobotomies,
 kills and topology stats, and evaluates frozen generation-0 vs evolved populations against fixed
 reference opponents with swapped spawn slots.
+
+The minds training report trains fresh creatures for 300 rounds and prints, round by round, the
+motes eaten, the catches, the mean score, the mean, smallest and largest network length, and how
+many creatures have a hidden neuron. It asserts only that the mean score is higher in the last 30
+rounds than in the first 30.
 
 ## Pictures without a hand on the keyboard
 
