@@ -153,6 +153,13 @@ speed, drag looks around, `V` or `Esc` exits Free-Fly; `S` and `E` are suppresse
 `F` follows the top 3 leaders; `Z` resets the view. The controls panel starts collapsed and opens
 with `?`.
 
+In minds only: left-dragging orbits the camera; `Shift` + left-dragging or middle-dragging pans in
+the camera plane; the mouse wheel zooms; holding the right mouse button enables free-look and
+`WASD`/`QE` free-fly (`Shift` boosts speed, and `S`/`E` plus physical fly keys are suppressed while
+flying); left-clicking a creature or pressing `F` (toggles) / `Left` / `Right` (`[` / `]`) follows a
+creature up close to inspect its live network (panning, right-click free-fly, `F`, or `Z` releases
+follow); `Z` resets to the default overview.
+
 The three best-scoring pandas, bees, bots, brains or creatures of the round wear a gold, a silver
 and a bronze ring, and the HUD gives their specimen numbers and scores; one whose score is not
 above zero wears none. A bot's ring hides while the bot is off the platform, and a brain's ring

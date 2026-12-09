@@ -29,6 +29,7 @@ pub struct Game<W: World> {
     pub gen_input: Option<String>,
     /// Per side, the best round tally since the program started: (tally, generation).
     pub best_round: Vec<Option<(u32, usize)>>,
+    pub adopted: u64,
 }
 
 #[cfg(test)]
@@ -77,6 +78,7 @@ impl<W: World> Game<W> {
             fast_forward: None,
             gen_input: None,
             best_round: vec![None; W::SIDES.len()],
+            adopted: 0,
         };
         game.sync_world_brains();
         game
@@ -226,6 +228,7 @@ impl<W: World> Game<W> {
         self.sync_world_brains();
         self.countdown = ROUND_TICKS;
         self.fast_forward = None;
+        self.adopted = self.adopted.wrapping_add(1);
         Ok(())
     }
 

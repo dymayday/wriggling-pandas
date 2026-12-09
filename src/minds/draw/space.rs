@@ -8,6 +8,7 @@ pub(super) const NEAR: f32 = 0.1;
 pub(super) const FAR: f32 = 5000.0;
 pub(super) const FOG_START: f32 = 900.0;
 pub(super) const FOG_END: f32 = 3000.0;
+pub(super) const MAX_ROAM: f32 = 3200.0;
 pub(super) const ABYSS: Color = Color::srgb(0.008, 0.045, 0.15);
 const NARROWEST_UNOPENED_ASPECT: f32 = 16.0 / 9.0;
 const REFERENCE_HEIGHT: f32 = 1440.0;
@@ -36,8 +37,13 @@ pub(super) fn light_left(distance: f32) -> f32 {
     ((FOG_END - distance) / (FOG_END - FOG_START)).clamp(0.0, 1.0)
 }
 
+pub(super) fn light_from(eye: Vec3, scene: Vec3) -> f32 {
+    light_left(eye.distance(scene))
+}
+
+#[cfg(test)]
 pub(super) fn light_at(scene: Vec3) -> f32 {
-    light_left(EYE.distance(scene))
+    light_from(EYE, scene)
 }
 
 pub(super) fn usable(size: Option<UVec2>) -> Option<UVec2> {

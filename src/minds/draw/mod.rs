@@ -13,6 +13,7 @@ use self::layout::{
     FIN_CHORD, FIN_SPAN, JET_LENGTH, JET_RADIUS, Layout, elevator_turn, hull_mesh, layout,
     orb_radius, rudder_turn,
 };
+use self::observer::{Observer, place_camera};
 use self::rings::{HALO_RADIUS, halo, halo_color, upward_reach};
 use self::scene::{SceneArt, faceted};
 use self::space::{
@@ -31,6 +32,7 @@ use crate::minds::body::{BodyPlan, Shape};
 
 mod effects;
 mod layout;
+mod observer;
 mod rings;
 #[cfg(test)]
 pub(super) mod samples;
@@ -90,6 +92,7 @@ const _: () = assert!(PULSE_BIAS > -5.0e-4 && PULSE_BIAS < 0.0);
 /// anglers and the seabed. Everything it draws follows the rules' state alone, never the clock.
 pub fn plugin(app: &mut App) {
     systems(app);
+    observer::plugin(app);
     app.init_gizmo_group::<Filaments>()
         .init_gizmo_group::<Pulses>()
         .add_systems(
@@ -107,6 +110,7 @@ fn systems(app: &mut App) {
         })
         .init_resource::<Art>()
         .init_resource::<Bodies>()
+        .init_resource::<Observer>()
         .init_resource::<Target>()
         .init_resource::<Strokes>()
         .add_systems(Startup, setup)
@@ -122,6 +126,7 @@ fn systems(app: &mut App) {
                     sync_anglers,
                     sync_flashes,
                     sync_halos,
+                    place_camera,
                     collect_strokes,
                 )
                     .chain()
@@ -131,9 +136,9 @@ fn systems(app: &mut App) {
         );
 }
 
-/// The camera in front of the box, a little above its middle, looking at its centre. It never
-/// moves, and it glows: bright colours bloom and fade to white, and the distance dims them into
-/// the dark.
+/// The camera in front of the box, a little above its middle, looking at its centre. The observer
+/// can orbit, pan, zoom, free-fly, or follow a creature from here, and bright colours bloom and
+/// fade with distance into the dark.
 pub fn camera(camera: &mut EntityCommands) {
     camera.insert((
         Camera3d::default(),
@@ -898,8 +903,18 @@ fn sync_halos(
     }
 }
 
-fn collect_strokes(game: Res<Game<Abyss>>, bodies: Res<Bodies>, mut strokes: ResMut<Strokes>) {
-    frame_strokes(&game.world, &bodies.0, &mut strokes.0);
+fn collect_strokes(
+    game: Res<Game<Abyss>>,
+    bodies: Res<Bodies>,
+    observer: Res<Observer>,
+    mut strokes: ResMut<Strokes>,
+) {
+    frame_strokes(
+        &game.world,
+        &bodies.0,
+        observer.settled_eye(),
+        &mut strokes.0,
+    );
 }
 
 fn line_config(pulses: bool, target: Option<UVec2>) -> GizmoConfig {
