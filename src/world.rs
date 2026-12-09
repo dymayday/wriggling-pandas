@@ -2,7 +2,7 @@ use bevy::math::{Vec2, ops};
 
 pub const WORLD_WIDTH: f32 = 960.0;
 pub const WORLD_HEIGHT: f32 = 540.0;
-/// The board every world is played on, unless it is a reef started on another.
+/// The board every world is played on, unless it is a reef or a sumo started on another.
 pub const WORLD_SIZE: Vec2 = Vec2::new(WORLD_WIDTH, WORLD_HEIGHT);
 pub const ROUND_TICKS: u32 = 5_000;
 
@@ -38,7 +38,8 @@ pub trait World: Send + Sync + 'static {
     type Controls: Default + AsMut<[f32]> + Send;
 
     /// A world with `counts[s]` actors on side `s` on a `size` board, in the state
-    /// `reset(counts)` leaves. Only the reef can be played on another board than `WORLD_SIZE`.
+    /// `reset(counts)` leaves. Only the reef and sumo can be played on another board than
+    /// `WORLD_SIZE`.
     fn new(counts: &[usize], size: Vec2, seed: u64) -> Self;
     /// The board, from (0, 0) to `size()`.
     fn size(&self) -> Vec2 {

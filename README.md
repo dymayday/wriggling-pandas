@@ -56,19 +56,11 @@ exits with an error.
 The reef takes options after its word, in any order: `--prey <count>` and `--hunters <count>`
 set each population's size at the start, from 2 to 200 fish (40 prey and 16 hunters when not
 set), and `--size <width>x<height>` sets the board. Each side must be between 400 and 4000,
-and the board must be large enough for the six coral clumps (960x540 when not set).
-
-The sumo takes one option: `--bout <ticks>` sets how many ticks the platform takes to crumble
-from its full size to nothing, which is how long a bout lasts at most. The fewer the ticks, the
-faster the ground breaks. It must be between 300 and 4940 (1000 when not set). A loaded save
-keeps the bout length the game started with. With or without the option, a bout that starts
-with fewer ticks left in the round is shortened to fit them, so its ground breaks faster.
-
-The fighter and the bees take no options.
+and the board must be large enough for the six coral clumps (960x540 when not set). The
+fighter and bees take no options.
 
 ```bash
 cargo run --release -- reef --prey 150 --hunters 40 --size 1920x1080
-cargo run --release -- sumo --bout 500    # the ground breaks twice as fast
 ```
 
 Without `--size`, the reef prints a list of boards in the window's shape, from 960x540 to
@@ -80,6 +72,21 @@ A loaded save brings its own population sizes, and keeps the board the game star
 The plankton grows with the reef: 8 clouds on the default board with 40 prey, and more on a
 bigger board or with more prey, whichever calls for more. A board twice as wide and twice as
 high holds 32 clouds; 200 prey get 40.
+
+Sumo takes options after its word too, in any order: `--bots <count>` sets the bots at the
+start, from 2 to 200 (40 when not set), `--radius <units>` sets the platform's starting radius,
+from 100 to 1000 (250 when not set; a bot's radius is 10), and `--bout <ticks>` sets how many
+ticks the platform takes to crumble from its full size to nothing, which is how long a bout
+lasts at most, from 300 to 4940 (1000 when not set). The fewer the ticks, the faster the ground
+breaks. A bout's length does not depend on the radius, so a bigger platform's rim recedes
+faster. With or without `--bout`, a bout that starts with fewer ticks left in the round is
+shortened to fit them, so its ground breaks faster. A loaded save brings its own bots, and
+keeps the radius and the bout length the game started with.
+
+```bash
+cargo run --release -- sumo --bots 80 --radius 500
+cargo run --release -- sumo --bout 500    # the ground breaks twice as fast
+```
 
 ## Keys
 
@@ -96,6 +103,9 @@ The same in every mode:
   `tmp/reef/prey/` and `tmp/reef/hunters/`
 - `P`: screenshot to `tmp/screenshot.png`
 - `?`: show or hide the controls panel
+
+In sumo only: the mouse wheel zooms in and out, up to about 4 times closer; holding the left
+mouse button and dragging moves the view over the platform; `Z` shows the whole platform again.
 
 The three best-scoring pandas, bees or bots of the round wear a gold, a silver and a bronze
 ring, and the HUD gives their specimen numbers and scores; one whose score is not above zero

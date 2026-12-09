@@ -5,7 +5,7 @@ use bevy::math::{Vec2, ops};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
-use crate::world::{Eyes, ROUND_TICKS, Side, WORLD_HEIGHT, WORLD_WIDTH, World};
+use crate::world::{Eyes, ROUND_TICKS, Side, WORLD_HEIGHT, WORLD_SIZE, World};
 
 pub const PLATFORM_RADIUS: f32 = 250.0;
 pub const BOT_RADIUS: f32 = 10.0;
@@ -37,8 +37,16 @@ pub const LAST_STANDING_POINTS: f32 = 50.0;
 pub const SENSE_COUNT: usize = 10;
 /// `[turn, thrust, brace]`.
 pub const CONTROL_COUNT: usize = 3;
+/// The bots a game may start with.
+pub const BOTS: RangeInclusive<usize> = 2..=200;
+/// The radii a platform may start at.
+pub const RADII: RangeInclusive<f32> = 100.0..=1000.0;
 
-const CENTRE: Vec2 = Vec2::new(WORLD_WIDTH / 2.0, WORLD_HEIGHT / 2.0);
+/// The board a platform of `radius` is played on: `WORLD_SIZE` scaled by
+/// `radius / PLATFORM_RADIUS`, so the default radius is the default board.
+pub fn board_for(radius: f32) -> Vec2 {
+    WORLD_SIZE * (radius / PLATFORM_RADIUS)
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bot {
@@ -73,6 +81,11 @@ pub struct Platform {
     pub phase: Phase,
     /// Bouts banked this round.
     pub bouts: u32,
+    /// The radius every bout starts at: `PLATFORM_RADIUS * size.y / WORLD_HEIGHT`.
+    pub full_radius: f32,
+    /// The board's centre, where the platform stands.
+    pub centre: Vec2,
+    size: Vec2,
     bout_ticks: u32,
     rng: StdRng,
 }
@@ -87,16 +100,16 @@ impl Platform {
     }
 
     fn start_bout(&mut self, length: u32) {
-        self.radius = PLATFORM_RADIUS;
+        self.radius = self.full_radius;
         self.phase = Phase::Bout { played: 0, length };
         for i in 0..self.bots.len() {
-            let mut spot = start_spot(&mut self.rng);
+            let mut spot = self.start_spot();
             for _ in 0..START_TRIES {
                 let free = |b: &Bot| b.pos.distance(spot) >= 2.0 * BOT_RADIUS;
                 if self.bots[..i].iter().all(free) {
                     break;
                 }
-                spot = start_spot(&mut self.rng);
+                spot = self.start_spot();
             }
             let heading = self.rng.random_range(0.0..TAU);
             self.bots[i] = Bot {
@@ -110,6 +123,12 @@ impl Platform {
                 ..self.bots[i]
             };
         }
+    }
+
+    fn start_spot(&mut self) -> Vec2 {
+        let distance = START_SHARE * self.full_radius * self.rng.random_range(0.0..=1.0_f32).sqrt();
+        let (forward, _) = axes(self.rng.random_range(0.0..TAU));
+        self.centre + forward * distance
     }
 
     fn drive(&mut self, controls: &[[f32; CONTROL_COUNT]]) {
@@ -151,9 +170,9 @@ impl Platform {
         let Phase::Bout { played, length } = self.phase else {
             return;
         };
-        self.radius = PLATFORM_RADIUS * (1.0 - played as f32 / length as f32);
+        self.radius = self.full_radius * (1.0 - played as f32 / length as f32);
         for bot in &mut self.bots {
-            if bot.fell_at.is_none() && bot.pos.distance(CENTRE) >= self.radius {
+            if bot.fell_at.is_none() && bot.pos.distance(self.centre) >= self.radius {
                 bot.fell_at = Some(self.tick);
             }
         }
@@ -202,12 +221,6 @@ fn axes(heading: f32) -> (Vec2, Vec2) {
     (Vec2::new(sin, cos), Vec2::new(cos, -sin))
 }
 
-fn start_spot(rng: &mut StdRng) -> Vec2 {
-    let distance = START_SHARE * PLATFORM_RADIUS * rng.random_range(0.0..=1.0_f32).sqrt();
-    let (forward, _) = axes(rng.random_range(0.0..TAU));
-    CENTRE + forward * distance
-}
-
 fn mass(bot: &Bot) -> f32 {
     if bot.braced { BRACE_MASS } else { 1.0 }
 }
@@ -251,16 +264,20 @@ impl World for Platform {
     type Senses = [f32; SENSE_COUNT];
     type Controls = [f32; CONTROL_COUNT];
 
-    fn new(counts: &[usize], _size: Vec2, seed: u64) -> Self {
+    fn new(counts: &[usize], size: Vec2, seed: u64) -> Self {
+        let full_radius = PLATFORM_RADIUS * size.y / WORLD_HEIGHT;
         let mut platform = Self {
             bots: Vec::new(),
             tick: 0,
-            radius: PLATFORM_RADIUS,
+            radius: full_radius,
             phase: Phase::Bout {
                 played: 0,
                 length: BOUT_TICKS,
             },
             bouts: 0,
+            full_radius,
+            centre: size / 2.0,
+            size,
             bout_ticks: BOUT_TICKS,
             rng: StdRng::seed_from_u64(seed),
         };
@@ -268,9 +285,13 @@ impl World for Platform {
         platform
     }
 
+    fn size(&self) -> Vec2 {
+        self.size
+    }
+
     fn reset(&mut self, counts: &[usize]) {
         let fresh = Bot {
-            pos: CENTRE,
+            pos: self.centre,
             vel: Vec2::ZERO,
             heading: 0.0,
             braced: false,
@@ -292,7 +313,7 @@ impl World for Platform {
             return [0.0; SENSE_COUNT];
         }
         let (forward, right) = axes(bot.heading);
-        let (q, r) = (bot.pos - CENTRE, self.radius);
+        let (q, r) = (bot.pos - self.centre, self.radius);
         let ahead = q.dot(forward);
         let rim = -ahead + (ahead.powi(2) - q.length_squared() + r * r).max(0.0).sqrt();
         let rivals = self
@@ -383,7 +404,6 @@ mod tests {
 
     use super::*;
     use crate::game::Game;
-    use crate::world::WORLD_SIZE;
 
     const STILL: [f32; CONTROL_COUNT] = [0.0; CONTROL_COUNT];
     const FULL_DRIVE: [f32; CONTROL_COUNT] = [1.0, 1.0, -1.0];
@@ -392,7 +412,7 @@ mod tests {
     fn scene(spots: &[Vec2]) -> Platform {
         let mut p = Platform::new(&[spots.len()], WORLD_SIZE, 1);
         for (bot, &spot) in p.bots.iter_mut().zip(spots) {
-            (bot.pos, bot.vel, bot.heading) = (CENTRE + spot, Vec2::ZERO, 0.0);
+            (bot.pos, bot.vel, bot.heading) = (p.centre + spot, Vec2::ZERO, 0.0);
         }
         p
     }
@@ -439,7 +459,7 @@ mod tests {
     fn started_on_the_platform(p: &Platform) -> bool {
         p.bots
             .iter()
-            .all(|b| b.pos.distance(CENTRE) <= START_SHARE * PLATFORM_RADIUS + 1e-3)
+            .all(|b| b.pos.distance(p.centre) <= START_SHARE * p.full_radius + 1e-3)
     }
 
     fn touch(p: &mut Platform, toucher: usize, touched: usize, closing: f32, on_tick: u32) {
@@ -455,8 +475,8 @@ mod tests {
     }
 
     fn push_off(p: &mut Platform, bot: usize) {
-        let out = (p.bots[bot].pos - CENTRE).normalize();
-        p.bots[bot].pos = CENTRE + out * (PLATFORM_RADIUS + 1.0);
+        let out = (p.bots[bot].pos - p.centre).normalize();
+        p.bots[bot].pos = p.centre + out * (PLATFORM_RADIUS + 1.0);
     }
 
     fn fall(p: &mut Platform, fallers: &[usize], on_tick: u32) {
@@ -520,12 +540,12 @@ mod tests {
                 for _ in 0..30 {
                     p.advance(&controls);
                 }
-                p.bots[driver].clone()
+                (p.bots[driver].clone(), p.centre)
             };
-            let past = driven_past(spot);
-            assert!(past.pos.y > CENTRE.y + spot.y + 2.0 * BOT_RADIUS);
+            let (past, centre) = driven_past(spot);
+            assert!(past.pos.y > centre.y + spot.y + 2.0 * BOT_RADIUS);
             assert_eq!(past.last_touch, None);
-            assert_eq!(past, driven_past(-Vec2::Y * 150.0));
+            assert_eq!(past, driven_past(-Vec2::Y * 150.0).0);
         }
 
         let mut p = scene(&[spot, below, far]);
@@ -596,7 +616,7 @@ mod tests {
         tick(&mut p);
         assert!(matches!(p.phase, Phase::Bout { played: 0, .. }));
         for (bot, spot) in p.bots.iter_mut().zip(ring(5)) {
-            bot.pos = CENTRE + spot;
+            bot.pos = p.centre + spot;
         }
         fall(&mut p, &[victim], 20);
         assert_eq!(knockouts(&p), [0; 5]);
@@ -732,7 +752,7 @@ mod tests {
         assert!(standing(&p) <= 1);
 
         let mut p = Platform::new(&[1], WORLD_SIZE, 3);
-        p.bots[0].pos = CENTRE;
+        p.bots[0].pos = p.centre;
         p.phase = Phase::Bout {
             played: BOUT_TICKS - 1,
             length: BOUT_TICKS,
@@ -905,7 +925,7 @@ mod tests {
                 p.advance(&[STILL, [0.0, 0.0, brace]]);
             }
             assert_eq!(standing(&p), 2);
-            p.bots[1].pos.distance(CENTRE + target) / BOT_RADIUS
+            p.bots[1].pos.distance(p.centre + target) / BOT_RADIUS
         };
         let (loose, braced) = (slide(0.0), slide(1.0));
         assert!((6.0..=10.0).contains(&loose), "{loose}");
@@ -958,8 +978,8 @@ mod tests {
             ));
             assert_eq!((p.bots[0].last_touch, p.bots[1].last_touch), (None, None));
             let moved = [
-                p.bots[0].pos.distance(CENTRE - Vec2::X * 7.0),
-                p.bots[1].pos.distance(CENTRE + Vec2::X * 7.0),
+                p.bots[0].pos.distance(p.centre - Vec2::X * 7.0),
+                p.bots[1].pos.distance(p.centre + Vec2::X * 7.0),
             ];
             if braced {
                 assert!(close(moved[0], BRACE_MASS * moved[1]), "{moved:?}");
@@ -1133,12 +1153,6 @@ mod tests {
 
     #[test]
     fn other_counts_play_a_round() {
-        let finite = |p: &Platform| {
-            p.bots
-                .iter()
-                .all(|b| b.pos.is_finite() && b.vel.is_finite())
-        };
-
         let mut game = Game::<Platform>::new(5);
         game.adopt(vec![Population::new(2, SENSE_COUNT, CONTROL_COUNT)])
             .unwrap();
@@ -1155,5 +1169,121 @@ mod tests {
             tick(&mut p);
             assert!(finite(&p));
         }
+    }
+
+    fn finite(p: &Platform) -> bool {
+        p.bots
+            .iter()
+            .all(|b| b.pos.is_finite() && b.vel.is_finite())
+    }
+
+    #[test]
+    fn a_platform_of_any_radius() {
+        let board = board_for(500.0);
+        let mut p = Platform::new(&[40], board, 1);
+        assert_eq!(
+            (p.full_radius, p.centre, p.size()),
+            (500.0, board / 2.0, board)
+        );
+        assert_eq!(p.radius, 500.0);
+        assert!(started_on_the_platform(&p));
+        assert!(
+            p.bots
+                .iter()
+                .any(|b| b.pos.distance(p.centre) > PLATFORM_RADIUS)
+        );
+        assert_eq!(
+            p.phase,
+            Phase::Bout {
+                played: 0,
+                length: BOUT_TICKS
+            }
+        );
+        for t in 1..=BOUT_TICKS {
+            tick(&mut p);
+            assert_eq!(p.radius, 500.0 * (1.0 - t as f32 / BOUT_TICKS as f32));
+            if matches!(p.phase, Phase::Break { .. }) {
+                break;
+            }
+        }
+
+        let mut p = Platform::new(&[2], board, 1);
+        p.bots[0].pos = p.centre + Vec2::new(300.0, 0.0);
+        p.bots[1].pos = p.centre - Vec2::new(300.0, 0.0);
+        for bot in &mut p.bots {
+            bot.vel = Vec2::ZERO;
+        }
+        tick(&mut p);
+        assert_eq!(p.bots[0].fell_at, None);
+
+        let n = Platform::SIDES[0].actors;
+        let mut p = Platform::new(&[n], board, 3);
+        for t in 0..ROUND_TICKS {
+            assert_senses_in_range(&p);
+            p.advance(&busy(t, n));
+        }
+    }
+
+    #[test]
+    fn the_default_board_is_today_s() {
+        assert_eq!(board_for(PLATFORM_RADIUS), WORLD_SIZE);
+        let p = Platform::new(&[40], WORLD_SIZE, 1);
+        assert_eq!(
+            (p.full_radius, p.centre, p.size()),
+            (PLATFORM_RADIUS, WORLD_SIZE / 2.0, WORLD_SIZE)
+        );
+    }
+
+    #[test]
+    fn the_extremes_play_a_round() {
+        for (bots, radius) in [(*BOTS.end(), *RADII.start()), (*BOTS.start(), *RADII.end())] {
+            let mut p = Platform::new(&[bots], board_for(radius), 6);
+            assert_eq!((p.bots.len(), p.full_radius), (bots, radius));
+            for t in 0..ROUND_TICKS {
+                p.advance(&busy(t, bots));
+                assert!(finite(&p), "{bots} bots, radius {radius}, tick {t}");
+            }
+            assert!(
+                matches!(p.phase, Phase::Break { .. }),
+                "{bots} bots, radius {radius}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_set_bout_length_keeps_the_radius() {
+        let mut p = Platform::new(&[40], board_for(500.0), 1);
+        p.set_bout_ticks(2000);
+        assert_eq!(
+            (p.phase, p.radius, p.full_radius),
+            (
+                Phase::Bout {
+                    played: 0,
+                    length: 2000
+                },
+                500.0,
+                500.0
+            )
+        );
+        assert!(started_on_the_platform(&p));
+        assert!(
+            p.bots
+                .iter()
+                .any(|b| b.pos.distance(p.centre) > PLATFORM_RADIUS)
+        );
+    }
+
+    #[test]
+    fn a_loaded_save_keeps_the_radius() {
+        let mut game = Game::<Platform>::start(&[40], board_for(500.0), 3);
+        game.adopt(vec![Population::new(60, SENSE_COUNT, CONTROL_COUNT)])
+            .unwrap();
+        assert_eq!((game.world.bots.len(), game.world.full_radius), (60, 500.0));
+        assert_eq!(game.world.size(), board_for(500.0));
+        for _ in 0..ROUND_TICKS {
+            game.play_tick();
+            assert!(finite(&game.world));
+        }
+        assert_eq!(game.world.full_radius, 500.0);
     }
 }
