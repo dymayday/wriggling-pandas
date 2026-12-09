@@ -1,14 +1,15 @@
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 use bevy::asset::RenderAssetUsages;
+use bevy::camera::Hdr;
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::light::{CascadeShadowConfigBuilder, NotShadowCaster};
 use bevy::math::ops;
 use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::pbr::{DistanceFog, FogFalloff};
+use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
 use bevy::render::render_resource::Face;
-use rand::rngs::StdRng;
-use rand::{RngExt, SeedableRng};
 
 use crate::app::Simulation;
 use crate::game::Game;
@@ -18,22 +19,25 @@ use crate::gods::archipelago::{
     SMITE_FLASH_TICKS, SMITE_RADIUS, SMITE_TELEGRAPH_TICKS, TOTEM_RADIUS, Terrain, bridge_arch_y,
     bridge_half_width, surface_y, terrain_at, totem_axes,
 };
+use crate::gods::sky::{SkyDomeMaterial, register_sky, spawn_sky_clouds_and_citadel};
 use crate::rings::RING_COLORS;
 use crate::world::WORLD_SIZE;
 
-const EYE: Vec3 = Vec3::new(0.0, 368.0, 690.0);
-const AIM: Vec3 = Vec3::new(0.0, 34.0, -28.0);
-const FIELD_OF_VIEW: f32 = 38.0_f32.to_radians();
-const FAR: f32 = 6000.0;
+const EYE: Vec3 = Vec3::new(0.0, 340.0, 1120.0);
+const AIM: Vec3 = Vec3::new(0.0, 44.0, -32.0);
+const FIELD_OF_VIEW: f32 = 20.6_f32.to_radians();
+const FAR: f32 = 6800.0;
 
-const SKY: Color = Color::srgb_u8(94, 168, 242);
-const AMBIENT: f32 = 540.0;
-const SUNLIGHT: f32 = 5600.0;
+const SKY: Color = Color::srgb_u8(82, 156, 236);
+const AMBIENT: f32 = 640.0;
+const SUNLIGHT: f32 = 8800.0;
+const SKY_BOUNCE_LIGHT: f32 = 2500.0;
 const LIGHT_WAY: Vec3 = Vec3::new(0.58, -0.72, -0.38);
+const FILL_LIGHT_WAY: Vec3 = Vec3::new(-0.62, -0.22, 0.75);
 
-const SHADOW_MIN_DISTANCE: f32 = 360.0;
-const SHADOW_FIRST_BOUND: f32 = 860.0;
-const SHADOW_MAX_DISTANCE: f32 = 1220.0;
+const SHADOW_MIN_DISTANCE: f32 = 620.0;
+const SHADOW_FIRST_BOUND: f32 = 1180.0;
+const SHADOW_MAX_DISTANCE: f32 = 1620.0;
 
 const HALO_OUTER_RADIUS: f32 = 40.0;
 const THRONE_BOB_AMP: f32 = 2.2;
@@ -56,26 +60,26 @@ const BLESS_CONE_PEAK_ALPHA: f32 = 0.195;
 const MORTAL_ANGEL_HALO_Y: f32 = 22.25;
 
 const WATERFALL_DEGS: [f32; 5] = [196.0, 220.0, 246.0, 272.0, 294.0];
-const CLOUDS: usize = 24;
-const CLOUD_PUFFS: usize = 4;
+const BLESS_MOTES: usize = 16;
 
 type Rgb = (u8, u8, u8);
 
 const ARCHETYPES: [(Rgb, Rgb); 8] = [
-    ((245, 182, 32), (255, 238, 118)),
-    ((46, 194, 102), (142, 255, 168)),
-    ((48, 128, 238), (125, 212, 255)),
-    ((218, 48, 62), (255, 112, 82)),
-    ((152, 72, 232), (218, 152, 255)),
-    ((226, 222, 214), (255, 232, 156)),
-    ((214, 64, 176), (255, 156, 232)),
-    ((32, 198, 216), (144, 255, 255)),
+    ((246, 184, 34), (255, 236, 112)),
+    ((42, 188, 96), (132, 255, 164)),
+    ((44, 126, 238), (122, 214, 255)),
+    ((224, 48, 60), (255, 146, 74)),
+    ((154, 68, 234), (222, 154, 255)),
+    ((232, 226, 218), (255, 230, 148)),
+    ((216, 62, 178), (255, 152, 232)),
+    ((28, 198, 218), (138, 255, 255)),
 ];
 
 pub fn plugin(app: &mut App) {
+    register_sky(app);
     app.insert_resource(ClearColor(SKY))
         .insert_resource(GlobalAmbientLight {
-            color: Color::srgb_u8(212, 232, 255),
+            color: Color::srgb(0.68, 0.80, 1.0),
             brightness: AMBIENT,
             ..default()
         })
@@ -162,8 +166,30 @@ pub fn camera(camera: &mut EntityCommands) {
             ..default()
         }),
         Transform::from_translation(EYE).looking_at(AIM, Vec3::Y),
-        Tonemapping::None,
-        DebandDither::Disabled,
+        Hdr,
+        Tonemapping::TonyMcMapface,
+        DebandDither::Enabled,
+        Bloom {
+            intensity: 0.19,
+            low_frequency_boost: 0.55,
+            low_frequency_boost_curvature: 0.85,
+            high_pass_frequency: 1.0,
+            prefilter: BloomPrefilter {
+                threshold: 1.10,
+                threshold_softness: 0.35,
+            },
+            composite_mode: BloomCompositeMode::Additive,
+            ..Bloom::NATURAL
+        },
+        DistanceFog {
+            color: Color::srgba(0.36, 0.64, 0.96, 0.78),
+            directional_light_color: Color::srgba(1.0, 0.88, 0.62, 0.42),
+            directional_light_exponent: 36.0,
+            falloff: FogFalloff::Linear {
+                start: 2150.0,
+                end: 5600.0,
+            },
+        },
     ));
 }
 
@@ -179,6 +205,7 @@ struct DeityPalette {
     primary: Handle<StandardMaterial>,
     primary_unlit: Handle<StandardMaterial>,
     glow_unlit: Handle<StandardMaterial>,
+    eye_emissive: Handle<StandardMaterial>,
     trim: Handle<StandardMaterial>,
     reticle: Handle<StandardMaterial>,
     delivery_outer: Handle<StandardMaterial>,
@@ -195,6 +222,8 @@ struct Art {
     unit_annulus: Handle<Mesh>,
     unit_shock_annulus: Handle<Mesh>,
     blessing_cone: Handle<Mesh>,
+    blessing_inner_cone: Handle<Mesh>,
+    bless_pool_disc: Handle<Mesh>,
     bless_outer_ring: Handle<Mesh>,
     bless_inner_ring: Handle<Mesh>,
     smite_outer_ring: Handle<Mesh>,
@@ -243,6 +272,7 @@ struct Art {
     wild_leaf: Handle<StandardMaterial>,
     canal_ripple_mat: Handle<StandardMaterial>,
     bless_cone_mat: Handle<StandardMaterial>,
+    bless_pool_mat: Handle<StandardMaterial>,
     bless_ring_mat: Handle<StandardMaterial>,
     bless_aura_mat: Handle<StandardMaterial>,
     mortal_bless_mat: Handle<StandardMaterial>,
@@ -269,12 +299,13 @@ impl Art {
             let ((pr, pg, pb), (gr, gg, gb)) = ARCHETYPES[d % 8];
             let primary_color = Color::srgb_u8(pr, pg, pb);
             let glow_color = Color::srgb_u8(gr, gg, gb);
+            let glow_lin = LinearRgba::from(glow_color);
             let trim_color = deity_trim_color(d);
             self.palettes.push(DeityPalette {
                 primary: materials.add(StandardMaterial {
                     base_color: primary_color,
-                    perceptual_roughness: 0.42,
-                    reflectance: 0.45,
+                    perceptual_roughness: 0.38,
+                    reflectance: 0.46,
                     ..default()
                 }),
                 primary_unlit: materials.add(StandardMaterial {
@@ -286,14 +317,30 @@ impl Art {
                 }),
                 glow_unlit: materials.add(StandardMaterial {
                     base_color: glow_color,
-                    unlit: true,
+                    emissive: LinearRgba::rgb(
+                        glow_lin.red * 2.45,
+                        glow_lin.green * 2.45,
+                        glow_lin.blue * 2.45,
+                    ),
+                    perceptual_roughness: 0.24,
                     double_sided: true,
                     cull_mode: None,
                     ..default()
                 }),
+                eye_emissive: materials.add(StandardMaterial {
+                    base_color: Color::WHITE,
+                    emissive: LinearRgba::rgb(
+                        glow_lin.red * 4.4 + 0.55,
+                        glow_lin.green * 4.4 + 0.48,
+                        glow_lin.blue * 4.4 + 0.38,
+                    ),
+                    perceptual_roughness: 0.16,
+                    ..default()
+                }),
                 trim: materials.add(StandardMaterial {
                     base_color: trim_color,
-                    perceptual_roughness: 0.48,
+                    perceptual_roughness: 0.42,
+                    metallic: 0.16,
                     ..default()
                 }),
                 reticle: materials.add(StandardMaterial {
@@ -335,9 +382,6 @@ struct CanalRipple(usize);
 struct WaterfallFoam {
     phase: u32,
 }
-
-#[derive(Component)]
-struct Cloud;
 
 #[derive(Component)]
 struct SectorEntity;
@@ -765,49 +809,114 @@ fn overlay_y(pos: Vec2, max_visible_radius: f32, deity_count: usize) -> f32 {
     max_y + 0.55
 }
 
-fn ray_point_distance(ray_start: Vec3, ray_end: Vec3, target: Vec3) -> f32 {
-    let seg = ray_end - ray_start;
-    let len2 = seg.length_squared();
-    if len2 <= 1e-6 {
-        return ray_start.distance(target);
-    }
-    let t = ((target - ray_start).dot(seg) / len2).clamp(0.0, 1.0);
-    (ray_start + seg * t).distance(target)
+fn meadow_color_at(x: f32, z: f32, r_inner: f32, r_outer: f32) -> [f32; 4] {
+    let r = x.hypot(z);
+    let span = (r_outer - r_inner).max(1.0);
+    let radial_t = ((r - r_inner) / span).clamp(0.0, 1.0);
+    let theta = ops::atan2(z, x);
+    let patch_a = ops::sin_cos(x * 0.052 + z * 0.038).0 * ops::sin_cos(x * 0.031 - z * 0.056).1;
+    let patch_b = ops::sin_cos(theta * 8.0).1 * 0.5 + 0.5;
+    let patch_c = ops::sin_cos(x * 0.092 - z * 0.078 + 1.1).0;
+    let sunlit_mix = (0.46 + 0.42 * patch_a + 0.20 * patch_b + 0.16 * patch_c).clamp(0.0, 1.0);
+    let edge_shade = smoothstep01((radial_t - 0.64) / 0.36)
+        + (if r_inner > 1.0 {
+            0.65 * smoothstep01((0.22 - radial_t) / 0.22)
+        } else {
+            0.0
+        });
+    let warm_clover = Vec3::new(0.215, 0.555, 0.066);
+    let rich_emerald = Vec3::new(0.058, 0.335, 0.054);
+    let deep_moss = Vec3::new(0.022, 0.175, 0.046);
+    let base = rich_emerald.lerp(warm_clover, sunlit_mix);
+    let shaded = base.lerp(deep_moss, (edge_shade * 0.82).clamp(0.0, 0.88));
+    [shaded.x, shaded.y, shaded.z, 1.0]
 }
 
-fn cloud_puff_is_sightline_safe(pos: Vec3, reach: f32) -> bool {
-    if pos.y + reach >= -170.0 || pos.z + reach >= -470.0 || EYE.distance(pos) + reach >= FAR - 80.0
-    {
-        return false;
-    }
-    let dy = EYE.y - pos.y;
-    if dy <= 1.0 {
-        return false;
-    }
-    let hit_deck = EYE + (pos - EYE) * (EYE.y / dy);
-    if Vec2::new(hit_deck.x, hit_deck.z).length() <= 295.0 + reach {
-        return false;
-    }
-    let hit_keel = EYE + (pos - EYE) * ((EYE.y + 56.0) / dy);
-    if Vec2::new(hit_keel.x, hit_keel.z).length() <= 295.0 + reach {
-        return false;
-    }
-    if ray_point_distance(EYE, pos, Vec3::new(0.0, -18.0, 0.0)) <= 290.0 + reach {
-        return false;
-    }
-    for sample in -7..=7 {
-        let ang = (sample as f32 * 10.0).to_radians();
-        let (s, c) = ops::sin_cos(ang);
-        let arc_pt = Vec3::new(
-            328.0 * s,
-            86.0 + 36.0 * ops::powf(c.max(0.0), 1.35),
-            -62.0 - 260.0 * c,
-        );
-        if ray_point_distance(EYE, pos, arc_pt) <= 82.0 + reach {
-            return false;
+fn meadow_surface_mesh(
+    r_inner: f32,
+    r_outer: f32,
+    y_top: f32,
+    y_bot: f32,
+    radial_rings: u32,
+    segments: u32,
+) -> Mesh {
+    let stride = segments + 1;
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut colors: Vec<[f32; 4]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    for ring in 0..=radial_rings {
+        let rt = ring as f32 / radial_rings as f32;
+        let r = r_inner + (r_outer - r_inner) * rt;
+        for seg in 0..=segments {
+            let (sin_a, cos_a) = ops::sin_cos(TAU * seg as f32 / segments as f32);
+            let x = r * cos_a;
+            let z = r * sin_a;
+            positions.push([x, y_top, z]);
+            normals.push([0.0, 1.0, 0.0]);
+            colors.push(meadow_color_at(x, z, r_inner, r_outer));
         }
     }
-    true
+    for ring in 0..radial_rings {
+        let row0 = ring * stride;
+        let row1 = row0 + stride;
+        for seg in 0..segments {
+            let a = row0 + seg;
+            let b = row1 + seg;
+            indices.extend_from_slice(&[a, a + 1, b, a + 1, b + 1, b]);
+        }
+    }
+
+    let outer_base = positions.len() as u32;
+    let rim_dark = [0.024, 0.165, 0.042, 1.0];
+    for seg in 0..=segments {
+        let (sin_a, cos_a) = ops::sin_cos(TAU * seg as f32 / segments as f32);
+        let x = r_outer * cos_a;
+        let z = r_outer * sin_a;
+        let top_col = meadow_color_at(x, z, r_inner, r_outer);
+        positions.push([x, y_top, z]);
+        normals.push([cos_a, 0.0, sin_a]);
+        colors.push(top_col);
+        positions.push([x, y_bot, z]);
+        normals.push([cos_a, 0.0, sin_a]);
+        colors.push(rim_dark);
+    }
+    for seg in 0..segments {
+        let a = outer_base + seg * 2;
+        let b = a + 2;
+        indices.extend_from_slice(&[a + 1, a, b + 1, b + 1, a, b]);
+    }
+
+    if r_inner > 0.5 {
+        let inner_base = positions.len() as u32;
+        for seg in 0..=segments {
+            let (sin_a, cos_a) = ops::sin_cos(TAU * seg as f32 / segments as f32);
+            let x = r_inner * cos_a;
+            let z = r_inner * sin_a;
+            let top_col = meadow_color_at(x, z, r_inner, r_outer);
+            positions.push([x, y_top, z]);
+            normals.push([-cos_a, 0.0, -sin_a]);
+            colors.push(top_col);
+            positions.push([x, y_bot, z]);
+            normals.push([-cos_a, 0.0, -sin_a]);
+            colors.push(rim_dark);
+        }
+        for seg in 0..segments {
+            let a = inner_base + seg * 2;
+            let b = a + 2;
+            indices.extend_from_slice(&[a + 1, b + 1, a, b + 1, b, a]);
+        }
+    }
+
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+    .with_inserted_indices(Indices::U32(indices))
 }
 
 fn bolt_hash(a: u32, b: u32, c: u32, d: u32) -> f32 {
@@ -842,10 +951,11 @@ fn setup(
     mut art: ResMut<Art>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut sky_materials: ResMut<Assets<SkyDomeMaterial>>,
 ) {
     commands.spawn((
         DirectionalLight {
-            color: Color::srgb_u8(255, 247, 228),
+            color: Color::srgb(1.0, 0.94, 0.80),
             illuminance: SUNLIGHT,
             shadow_maps_enabled: true,
             ..default()
@@ -859,6 +969,15 @@ fn setup(
             ..default()
         }
         .build(),
+    ));
+    commands.spawn((
+        DirectionalLight {
+            color: Color::srgb(0.50, 0.76, 1.0),
+            illuminance: SKY_BOUNCE_LIGHT,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::default().looking_to(FILL_LIGHT_WAY, Vec3::Y),
     ));
 
     art.block = meshes.add(faceted(Mesh::from(Cuboid::from_length(1.0))));
@@ -878,7 +997,15 @@ fn setup(
         28,
         18,
     ));
-    art.bless_outer_ring = meshes.add(Annulus::new(BLESS_RADIUS - 2.1, BLESS_RADIUS));
+    art.blessing_inner_cone = meshes.add(open_frustum_mesh(
+        BLESS_CONE_TOP_RADIUS * 0.52,
+        BLESS_RADIUS * 0.56,
+        BLESS_CONE_HEIGHT * 1.04,
+        22,
+        14,
+    ));
+    art.bless_pool_disc = meshes.add(Circle::new(BLESS_RADIUS * 0.96));
+    art.bless_outer_ring = meshes.add(Annulus::new(BLESS_RADIUS - 2.3, BLESS_RADIUS));
     art.bless_inner_ring = meshes.add(Annulus::new(22.1, 24.0));
     art.smite_outer_ring = meshes.add(Annulus::new(47.2, SMITE_RADIUS));
     art.smite_bullseye_ring = meshes.add(Annulus::new(3.4, 5.0));
@@ -979,59 +1106,71 @@ fn setup(
     art.mortal_cargo_ring = meshes.add(Annulus::new(4.35, 5.65));
     art.fruit_ground_ring = meshes.add(Annulus::new(5.7, 7.3));
     art.bolt_core_cyl = meshes.add(faceted(
-        Cylinder::new(1.55, 1.07).mesh().resolution(8).build(),
+        Cylinder::new(1.88, 1.07).mesh().resolution(8).build(),
     ));
     art.bolt_plasma_cyl = meshes.add(faceted(
-        Cylinder::new(2.75, 1.05).mesh().resolution(8).build(),
+        Cylinder::new(3.45, 1.05).mesh().resolution(8).build(),
     ));
     art.bolt_sheath_cyl = meshes.add(faceted(
-        Cylinder::new(4.35, 1.03).mesh().resolution(8).build(),
+        Cylinder::new(5.85, 1.03).mesh().resolution(8).build(),
     ));
 
-    art.temple_stone = matte_material(&mut materials, 208, 198, 184, 0.88);
-    art.sandstone = matte_material(&mut materials, 184, 172, 152, 0.90);
-    art.dark_obsidian = matte_material(&mut materials, 42, 36, 48, 0.65);
-    art.cedar_wood = matte_material(&mut materials, 176, 122, 72, 0.85);
-    art.woven_basket = matte_material(&mut materials, 164, 108, 48, 0.84);
+    art.temple_stone = matte_material(&mut materials, 222, 210, 192, 0.84);
+    art.sandstone = matte_material(&mut materials, 206, 184, 150, 0.84);
+    art.dark_obsidian = matte_material(&mut materials, 68, 28, 42, 0.54);
+    art.cedar_wood = materials.add(StandardMaterial {
+        base_color: Color::srgb_u8(168, 102, 52),
+        perceptual_roughness: 0.72,
+        reflectance: 0.28,
+        ..default()
+    });
+    art.woven_basket = materials.add(StandardMaterial {
+        base_color: Color::srgb_u8(162, 100, 44),
+        perceptual_roughness: 0.74,
+        reflectance: 0.24,
+        ..default()
+    });
     art.gold_metal = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(246, 196, 56),
-        perceptual_roughness: 0.32,
-        metallic: 0.35,
+        base_color: Color::srgb_u8(252, 202, 66),
+        perceptual_roughness: 0.28,
+        metallic: 0.78,
         ..default()
     });
     art.gold_unlit = materials.add(StandardMaterial {
         base_color: Color::srgb_u8(255, 226, 96),
-        unlit: true,
+        emissive: LinearRgba::rgb(2.45, 1.85, 0.45),
+        perceptual_roughness: 0.26,
         double_sided: true,
         cull_mode: None,
         ..default()
     });
     art.bless_spark_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(255, 250, 212),
-        unlit: true,
+        base_color: Color::WHITE,
+        emissive: LinearRgba::rgb(5.4, 4.3, 1.35),
+        perceptual_roughness: 0.20,
         ..default()
     });
     art.silver_metal = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(226, 232, 242),
-        perceptual_roughness: 0.35,
-        metallic: 0.4,
+        base_color: Color::srgb_u8(228, 236, 248),
+        perceptual_roughness: 0.30,
+        metallic: 0.76,
         ..default()
     });
-    art.marble_stone = matte_material(&mut materials, 236, 232, 226, 0.55);
-    art.jade_leaf = matte_material(&mut materials, 64, 206, 96, 0.62);
-    art.cream_robe = matte_material(&mut materials, 244, 238, 226, 0.78);
-    art.villager_skin = matte_material(&mut materials, 216, 166, 128, 0.72);
-    art.villager_boot = matte_material(&mut materials, 112, 74, 48, 0.86);
-    art.eye_dark = matte_material(&mut materials, 32, 26, 28, 0.35);
+    art.marble_stone = matte_material(&mut materials, 242, 236, 228, 0.50);
+    art.jade_leaf = matte_material(&mut materials, 54, 198, 88, 0.58);
+    art.cream_robe = matte_material(&mut materials, 246, 238, 224, 0.76);
+    art.villager_skin = matte_material(&mut materials, 222, 170, 130, 0.70);
+    art.villager_boot = matte_material(&mut materials, 108, 68, 42, 0.82);
+    art.eye_dark = matte_material(&mut materials, 30, 24, 26, 0.35);
     art.wild_fruit = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(164, 242, 62),
-        perceptual_roughness: 0.32,
-        reflectance: 0.55,
+        base_color: Color::srgb_u8(168, 242, 58),
+        perceptual_roughness: 0.28,
+        reflectance: 0.58,
         ..default()
     });
-    art.wild_leaf = matte_material(&mut materials, 248, 208, 58, 0.45);
+    art.wild_leaf = matte_material(&mut materials, 250, 206, 54, 0.44);
     art.canal_ripple_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(216, 252, 255, 138),
+        base_color: Color::srgba_u8(224, 254, 255, 168),
         alpha_mode: AlphaMode::Blend,
         unlit: true,
         double_sided: true,
@@ -1039,103 +1178,113 @@ fn setup(
         ..default()
     });
     art.bless_cone_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(255, 224, 78, 255),
+        base_color: Color::srgba_u8(255, 226, 88, 255),
+        emissive: LinearRgba::rgb(6.6, 4.6, 1.02),
         alpha_mode: AlphaMode::Blend,
-        unlit: true,
+        double_sided: true,
+        cull_mode: None,
+        ..default()
+    });
+    art.bless_pool_mat = materials.add(StandardMaterial {
+        base_color: Color::srgba_u8(255, 220, 74, 64),
+        emissive: LinearRgba::rgb(3.2, 2.15, 0.42),
+        alpha_mode: AlphaMode::Blend,
+        double_sided: true,
+        cull_mode: None,
         ..default()
     });
     art.bless_ring_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(255, 232, 98, 228),
+        base_color: Color::srgba_u8(255, 232, 98, 236),
+        emissive: LinearRgba::rgb(3.4, 2.4, 0.56),
         alpha_mode: AlphaMode::Blend,
-        unlit: true,
         double_sided: true,
         cull_mode: None,
         ..default()
     });
     art.bless_aura_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(255, 234, 108, 172),
+        base_color: Color::srgba_u8(255, 234, 108, 178),
+        emissive: LinearRgba::rgb(3.4, 2.45, 0.65),
         alpha_mode: AlphaMode::Blend,
-        unlit: true,
         double_sided: true,
         cull_mode: None,
         ..default()
     });
     art.mortal_bless_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(255, 222, 76, 204),
+        base_color: Color::srgba_u8(255, 222, 76, 218),
+        emissive: LinearRgba::rgb(2.5, 1.80, 0.40),
         alpha_mode: AlphaMode::Blend,
-        unlit: true,
         double_sided: true,
         cull_mode: None,
         ..default()
     });
     art.smite_danger_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(255, 28, 52),
-        unlit: true,
+        base_color: Color::srgb_u8(255, 22, 32),
+        emissive: LinearRgba::rgb(4.2, 0.14, 0.18),
         double_sided: true,
         cull_mode: None,
         ..default()
     });
     art.smite_wash_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(198, 12, 34, 68),
+        base_color: Color::srgba_u8(220, 14, 24, 62),
+        emissive: LinearRgba::rgb(2.4, 0.10, 0.14),
         alpha_mode: AlphaMode::Blend,
-        unlit: true,
         double_sided: true,
         cull_mode: None,
         ..default()
     });
     art.smite_countdown_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(255, 246, 172),
-        unlit: true,
+        base_color: Color::srgb_u8(255, 242, 156),
+        emissive: LinearRgba::rgb(3.8, 2.7, 0.85),
         double_sided: true,
         cull_mode: None,
         ..default()
     });
     art.smite_shockwave_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(255, 218, 226, 236),
+        base_color: Color::srgba_u8(255, 128, 96, 236),
+        emissive: LinearRgba::rgb(6.2, 0.85, 0.65),
         alpha_mode: AlphaMode::Blend,
-        unlit: true,
         double_sided: true,
         cull_mode: None,
         ..default()
     });
     art.smite_core_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(255, 253, 255),
-        unlit: true,
+        base_color: Color::WHITE,
+        emissive: LinearRgba::rgb(8.0, 5.4, 4.6),
         ..default()
     });
     art.smite_plasma_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(255, 22, 58, 214),
+        base_color: Color::srgba_u8(255, 24, 32, 224),
+        emissive: LinearRgba::rgb(6.8, 0.22, 0.26),
         alpha_mode: AlphaMode::Blend,
-        unlit: true,
         cull_mode: Some(Face::Front),
         ..default()
     });
     art.smite_sheath_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(255, 16, 48, 84),
+        base_color: Color::srgba_u8(236, 12, 24, 96),
+        emissive: LinearRgba::rgb(4.4, 0.10, 0.14),
         alpha_mode: AlphaMode::Blend,
-        unlit: true,
         cull_mode: Some(Face::Front),
         ..default()
     });
     art.smite_impact_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(255, 32, 68, 158),
+        base_color: Color::srgba_u8(238, 18, 28, 72),
+        emissive: LinearRgba::rgb(4.8, 0.18, 0.22),
         alpha_mode: AlphaMode::Blend,
-        unlit: true,
         double_sided: true,
         cull_mode: None,
         ..default()
     });
     art.smite_wrath_aura = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(255, 48, 68, 168),
+        base_color: Color::srgba_u8(255, 32, 38, 178),
+        emissive: LinearRgba::rgb(4.2, 0.20, 0.24),
         alpha_mode: AlphaMode::Blend,
-        unlit: true,
         double_sided: true,
         cull_mode: None,
         ..default()
     });
     art.stun_star_mat = materials.add(StandardMaterial {
         base_color: Color::srgb_u8(255, 224, 64),
-        unlit: true,
+        emissive: LinearRgba::rgb(3.0, 2.3, 0.45),
         ..default()
     });
     art.pip_odd_mat = materials.add(StandardMaterial {
@@ -1150,7 +1299,13 @@ fn setup(
     });
 
     spawn_static_archipelago(&mut commands, &art, &mut meshes, &mut materials);
-    spawn_waterfalls_and_clouds(&mut commands, &art, &mut meshes, &mut materials);
+    spawn_waterfalls_and_clouds(
+        &mut commands,
+        &art,
+        &mut meshes,
+        &mut materials,
+        &mut sky_materials,
+    );
     spawn_leader_halos(&mut commands, &mut meshes, &mut materials);
 }
 
@@ -1160,34 +1315,33 @@ fn spawn_static_archipelago(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
 ) {
-    let mut matte = |r: u8, g: u8, b: u8| {
-        materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(r, g, b),
-            perceptual_roughness: 0.90,
-            reflectance: 0.20,
-            ..default()
-        })
-    };
-    let meadow_green = matte(88, 196, 76);
-    let sanctuary_green = matte(78, 182, 68);
-    let mosaic_gold = matte(234, 192, 92);
-    let mosaic_teal = matte(68, 182, 156);
-    let aqua_sand = matte(126, 204, 190);
-    let limestone = matte(152, 140, 126);
-    let slate_rock = matte(116, 108, 106);
-    let basalt_rock = matte(88, 82, 86);
+    let meadow_turf = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        perceptual_roughness: 0.88,
+        reflectance: 0.22,
+        ..default()
+    });
+    let mosaic_gold = materials.add(StandardMaterial {
+        base_color: Color::srgb_u8(244, 198, 86),
+        perceptual_roughness: 0.42,
+        metallic: 0.42,
+        ..default()
+    });
+    let mosaic_teal = materials.add(StandardMaterial {
+        base_color: Color::srgb_u8(42, 178, 162),
+        perceptual_roughness: 0.46,
+        reflectance: 0.38,
+        ..default()
+    });
+    let canal_deep_bed = matte_material(materials, 8, 92, 158, 0.84);
+    let canal_shelf = matte_material(materials, 36, 194, 212, 0.84);
+    let limestone = matte_material(materials, 196, 162, 122, 0.84);
+    let slate_rock = matte_material(materials, 108, 108, 134, 0.84);
+    let basalt_rock = matte_material(materials, 62, 70, 102, 0.84);
 
     commands.spawn((
-        Mesh3d(
-            meshes.add(faceted(
-                Cylinder::new(PLAZA_RADIUS, 3.0)
-                    .mesh()
-                    .resolution(32)
-                    .build(),
-            )),
-        ),
-        MeshMaterial3d(meadow_green),
-        Transform::from_xyz(0.0, -1.5, 0.0),
+        Mesh3d(meshes.add(meadow_surface_mesh(0.0, PLAZA_RADIUS, 0.0, -3.0, 18, 64))),
+        MeshMaterial3d(meadow_turf.clone()),
     ));
     commands.spawn((
         Mesh3d(meshes.add(annular_prism_mesh(
@@ -1195,7 +1349,7 @@ fn spawn_static_archipelago(
             PLAZA_RADIUS,
             RIM_KERB_TOP,
             RIM_KERB_BOTTOM,
-            32,
+            48,
         ))),
         MeshMaterial3d(art.sandstone.clone()),
     ));
@@ -1245,14 +1399,19 @@ fn spawn_static_archipelago(
 
     commands.spawn((
         Mesh3d(meshes.add(Annulus::new(105.0, 147.0))),
-        MeshMaterial3d(aqua_sand),
-        Transform::from_xyz(0.0, -6.0, 0.0).with_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
+        MeshMaterial3d(canal_shelf),
+        Transform::from_xyz(0.0, -5.8, 0.0).with_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
+    ));
+    commands.spawn((
+        Mesh3d(meshes.add(Annulus::new(113.5, 138.5))),
+        MeshMaterial3d(canal_deep_bed),
+        Transform::from_xyz(0.0, -5.6, 0.0).with_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
     ));
     let water_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(36, 208, 226, 196),
+        base_color: Color::srgba_u8(12, 176, 228, 218),
         alpha_mode: AlphaMode::Blend,
-        perceptual_roughness: 0.12,
-        reflectance: 0.75,
+        perceptual_roughness: 0.14,
+        reflectance: 0.65,
         double_sided: true,
         cull_mode: None,
         ..default()
@@ -1278,14 +1437,15 @@ fn spawn_static_archipelago(
     }
 
     commands.spawn((
-        Mesh3d(meshes.add(annular_prism_mesh(
+        Mesh3d(meshes.add(meadow_surface_mesh(
             OUTER_RING_INNER,
             ARENA_RADIUS,
             0.0,
             -3.5,
-            48,
+            16,
+            72,
         ))),
-        MeshMaterial3d(sanctuary_green),
+        MeshMaterial3d(meadow_turf),
     ));
     commands.spawn((
         Mesh3d(meshes.add(annular_prism_mesh(
@@ -1394,23 +1554,27 @@ fn spawn_waterfalls_and_clouds(
     art: &Art,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
+    sky_materials: &mut Assets<SkyDomeMaterial>,
 ) {
     let sheet_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(126, 232, 255, 202),
+        base_color: Color::srgba_u8(46, 196, 238, 214),
         alpha_mode: AlphaMode::Blend,
-        unlit: true,
+        perceptual_roughness: 0.14,
+        reflectance: 0.65,
         ..default()
     });
     let foam_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(242, 254, 255, 232),
+        base_color: Color::srgba_u8(242, 254, 255, 236),
+        emissive: LinearRgba::rgb(0.45, 0.52, 0.58),
         alpha_mode: AlphaMode::Blend,
-        unlit: true,
+        perceptual_roughness: 0.35,
         ..default()
     });
     let mist_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(232, 248, 255, 182),
+        base_color: Color::srgba_u8(232, 248, 255, 192),
+        emissive: LinearRgba::rgb(0.32, 0.38, 0.46),
         alpha_mode: AlphaMode::Blend,
-        unlit: true,
+        perceptual_roughness: 0.50,
         ..default()
     });
 
@@ -1465,53 +1629,15 @@ fn spawn_waterfalls_and_clouds(
             });
     }
 
-    let puff_mesh = meshes.add(faceted(Sphere::new(1.0).mesh().ico(2).unwrap()));
-    let cloud_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(238, 246, 255),
-        perceptual_roughness: 1.0,
-        reflectance: 0.0,
-        ..default()
-    });
-    let mut rng = StdRng::seed_from_u64(11);
-    let mut spawned = 0;
-    let mut tries = 0;
-    while spawned < CLOUDS && tries < 4000 {
-        tries += 1;
-        let size = rng.random_range(46.0..88.0);
-        let heart = Vec3::new(
-            rng.random_range(-1750.0..1750.0),
-            rng.random_range(-620.0..-220.0),
-            rng.random_range(-2100.0..-560.0),
-        );
-        let mut puffs = Vec::with_capacity(CLOUD_PUFFS);
-        for _ in 0..CLOUD_PUFFS {
-            let aside = Vec3::new(
-                rng.random_range(-1.35..1.35),
-                rng.random_range(-0.16..0.16),
-                rng.random_range(-0.75..0.75),
-            );
-            let girth = size * rng.random_range(0.52..0.96);
-            let pos = heart + aside * size;
-            let scale = Vec3::new(girth, girth * 0.44, girth);
-            puffs.push((pos, scale));
-        }
-        if !puffs
-            .iter()
-            .all(|&(pos, scale)| cloud_puff_is_sightline_safe(pos, scale.max_element()))
-        {
-            continue;
-        }
-        spawned += 1;
-        for (pos, scale) in puffs {
-            commands.spawn((
-                Cloud,
-                Mesh3d(puff_mesh.clone()),
-                MeshMaterial3d(cloud_mat.clone()),
-                Transform::from_translation(pos).with_scale(scale),
-                NotShadowCaster,
-            ));
-        }
-    }
+    spawn_sky_clouds_and_citadel(
+        commands,
+        EYE,
+        FAR,
+        LIGHT_WAY,
+        meshes,
+        materials,
+        sky_materials,
+    );
 }
 
 fn spawn_leader_halos(
@@ -1560,9 +1686,12 @@ fn spawn_leader_halos(
     );
 
     for (rank, (r, g, b)) in RING_COLORS.into_iter().enumerate() {
+        let base_color = Color::srgb_u8(r, g, b);
+        let lin = LinearRgba::from(base_color);
         let mat = materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(r, g, b),
-            unlit: true,
+            base_color,
+            emissive: LinearRgba::rgb(lin.red * 2.05, lin.green * 2.05, lin.blue * 2.05),
+            perceptual_roughness: 0.28,
             ..default()
         });
         commands
@@ -2245,7 +2374,6 @@ fn spawn_deity_mask_head(
     let palette = &art.palettes[deity];
     let arch = deity % 8;
     let face_mat = match arch {
-        3 => art.dark_obsidian.clone(),
         5 => art.marble_stone.clone(),
         _ => palette.primary.clone(),
     };
@@ -2293,10 +2421,10 @@ fn spawn_deity_mask_head(
             };
             head.spawn((
                 Mesh3d(art.block.clone()),
-                MeshMaterial3d(palette.glow_unlit.clone()),
-                Transform::from_xyz(side * 4.1, 2.0, 7.4)
+                MeshMaterial3d(palette.eye_emissive.clone()),
+                Transform::from_xyz(side * 4.1, 2.0, 7.6)
                     .with_rotation(eye_rot)
-                    .with_scale(Vec3::new(3.2, 1.35, 1.6)),
+                    .with_scale(Vec3::new(3.35, 1.45, 1.6)),
                 NotShadowCaster,
             ));
         }
@@ -2372,27 +2500,32 @@ fn spawn_deity_mask_head(
             for side in [-1.0_f32, 1.0] {
                 head.spawn((
                     Mesh3d(art.cone.clone()),
-                    MeshMaterial3d(palette.primary.clone()),
+                    MeshMaterial3d(art.dark_obsidian.clone()),
                     Transform::from_xyz(side * 11.8, 9.2, 1.5)
                         .with_rotation(Quat::from_euler(EulerRot::XYZ, 0.22, 0.0, -side * 0.72))
-                        .with_scale(Vec3::new(2.9, 10.6, 2.9)),
+                        .with_scale(Vec3::new(3.1, 11.2, 3.1)),
                 ));
                 head.spawn((
                     Mesh3d(art.block.clone()),
-                    MeshMaterial3d(palette.primary.clone()),
-                    Transform::from_xyz(side * 4.2, 3.8, 8.2)
+                    MeshMaterial3d(art.dark_obsidian.clone()),
+                    Transform::from_xyz(side * 4.2, 3.8, 8.3)
                         .with_rotation(Quat::from_rotation_z(-side * 0.36))
-                        .with_scale(Vec3::new(4.8, 1.2, 1.4)),
+                        .with_scale(Vec3::new(5.0, 1.35, 1.5)),
                 ));
             }
+            head.spawn((
+                Mesh3d(art.block.clone()),
+                MeshMaterial3d(art.dark_obsidian.clone()),
+                Transform::from_xyz(0.0, -3.4, 6.2).with_scale(Vec3::new(6.8, 2.4, 1.4)),
+            ));
             for spike in [-1_i32, 0, 1] {
                 head.spawn((
                     Mesh3d(art.cone.clone()),
                     MeshMaterial3d(palette.glow_unlit.clone()),
-                    Transform::from_xyz(spike as f32 * 3.2, 13.6, 2.2).with_scale(Vec3::new(
-                        1.8,
-                        7.2 - spike.unsigned_abs() as f32 * 1.4,
-                        1.8,
+                    Transform::from_xyz(spike as f32 * 3.2, 13.8, 2.2).with_scale(Vec3::new(
+                        1.95,
+                        7.8 - spike.unsigned_abs() as f32 * 1.4,
+                        1.95,
                     )),
                     NotShadowCaster,
                 ));
@@ -2460,8 +2593,8 @@ fn spawn_deity_mask_head(
             for side in [-1.0_f32, 1.0] {
                 head.spawn((
                     Mesh3d(art.block.clone()),
-                    MeshMaterial3d(palette.glow_unlit.clone()),
-                    Transform::from_xyz(side * 4.2, 2.0, 7.9).with_scale(Vec3::new(4.2, 1.1, 1.0)),
+                    MeshMaterial3d(palette.eye_emissive.clone()),
+                    Transform::from_xyz(side * 4.2, 2.0, 8.0).with_scale(Vec3::new(4.3, 1.2, 1.0)),
                     NotShadowCaster,
                 ));
             }
@@ -2735,13 +2868,28 @@ fn spawn_blessing_slot(commands: &mut Commands, art: &Art, slot: usize) {
                 MeshMaterial3d(art.bless_cone_mat.clone()),
                 Transform::default(),
                 NotShadowCaster,
-            ));
+            ))
+            .with_children(|cone| {
+                cone.spawn((
+                    Mesh3d(art.blessing_inner_cone.clone()),
+                    MeshMaterial3d(art.bless_cone_mat.clone()),
+                    Transform::default(),
+                    NotShadowCaster,
+                ));
+            });
             vfx.spawn((
                 BlessingGroundRings(slot),
                 Transform::from_xyz(0.0, 0.55, 0.0),
                 Visibility::default(),
             ))
             .with_children(|rings| {
+                rings.spawn((
+                    Mesh3d(art.bless_pool_disc.clone()),
+                    MeshMaterial3d(art.bless_pool_mat.clone()),
+                    Transform::from_xyz(0.0, -0.02, 0.0)
+                        .with_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
+                    NotShadowCaster,
+                ));
                 rings.spawn((
                     Mesh3d(art.bless_outer_ring.clone()),
                     MeshMaterial3d(art.bless_ring_mat.clone()),
@@ -2757,7 +2905,7 @@ fn spawn_blessing_slot(commands: &mut Commands, art: &Art, slot: usize) {
                     NotShadowCaster,
                 ));
             });
-            for mote in 0..10 {
+            for mote in 0..BLESS_MOTES {
                 let mat = if mote % 2 == 0 {
                     art.bless_spark_mat.clone()
                 } else {
@@ -2767,7 +2915,7 @@ fn spawn_blessing_slot(commands: &mut Commands, art: &Art, slot: usize) {
                     BlessingMote { slot, mote },
                     Mesh3d(art.octahedron.clone()),
                     MeshMaterial3d(mat),
-                    Transform::from_scale(Vec3::new(1.15, 2.0, 1.15)),
+                    Transform::from_scale(Vec3::new(1.35, 2.35, 1.35)),
                     NotShadowCaster,
                 ));
             }
@@ -3727,19 +3875,19 @@ fn sync_blessing_motes(
         let tilt = Quat::from_rotation_arc(Vec3::Y, dir);
         let phase = (tick * 2 + mote.mote as u32 * 7 + mote.slot as u32 * 11) % 76;
         let t = phase as f32 / 76.0;
-        let y = 3.5 + 118.0 * (1.0 - t);
-        let ring_lane = 0.34 + 0.54 * ((mote.mote % 4) as f32 / 3.0);
-        let r = (7.5 + 24.5 * t) * ring_lane;
-        let ang = mote.mote as f32 * TAU / 10.0 + tick as f32 * 0.045;
+        let y = 3.5 + 124.0 * (1.0 - t);
+        let ring_lane = 0.28 + 0.62 * ((mote.mote % 4) as f32 / 3.0);
+        let r = (7.0 + 25.5 * t) * ring_lane;
+        let ang = mote.mote as f32 * TAU / BLESS_MOTES as f32 + tick as f32 * 0.045;
         let (s, c) = ops::sin_cos(ang);
         let env = smoothstep01(t / 0.14) * smoothstep01((1.0 - t) / 0.14);
-        let twinkle = 0.88 + 0.22 * ops::sin_cos(tick as f32 * 0.32 + mote.mote as f32 * 1.7).0;
-        let sc = (0.35 + 0.95 * env) * twinkle;
+        let twinkle = 0.90 + 0.24 * ops::sin_cos(tick as f32 * 0.32 + mote.mote as f32 * 1.7).0;
+        let sc = (0.42 + 1.08 * env) * twinkle;
         let local_pos = tilt * Vec3::new(r * c, y, r * s);
         at.set_if_neq(
             Transform::from_translation(local_pos)
                 .with_rotation(tilt * Quat::from_rotation_y(ang))
-                .with_scale(Vec3::new(1.15 * sc, 2.05 * sc, 1.15 * sc)),
+                .with_scale(Vec3::new(1.32 * sc, 2.35 * sc, 1.32 * sc)),
         );
     }
 }
@@ -3879,7 +4027,7 @@ fn sync_smite_impacts(
             at.set_if_neq(
                 Transform::from_xyz(0.0, y_ring + 0.06, 0.0)
                     .with_rotation(Quat::from_rotation_x(-FRAC_PI_2))
-                    .with_scale(Vec3::splat(0.18 + 0.45 * ratio)),
+                    .with_scale(Vec3::splat(0.24 + 0.48 * ratio)),
             );
         }
     }
@@ -4086,6 +4234,21 @@ mod tests {
         let entity = world.spawn_empty().id();
         camera(&mut world.commands().entity(entity));
         world.flush();
+        assert!(world.get::<Hdr>(entity).is_some());
+        assert_eq!(
+            world.get::<Tonemapping>(entity),
+            Some(&Tonemapping::TonyMcMapface)
+        );
+        assert_eq!(
+            world.get::<DebandDither>(entity),
+            Some(&DebandDither::Enabled)
+        );
+        let bloom = world.get::<Bloom>(entity).expect("camera missing Bloom");
+        assert!((1.05..=1.15).contains(&bloom.prefilter.threshold));
+        assert!((0.30..=0.40).contains(&bloom.prefilter.threshold_softness));
+        assert!((0.16..=0.24).contains(&bloom.intensity));
+        assert_eq!(bloom.composite_mode, BloomCompositeMode::Additive);
+        assert!(world.get::<DistanceFog>(entity).is_some());
         let view_from_world = world
             .get::<Transform>(entity)
             .unwrap()
@@ -4876,34 +5039,69 @@ mod tests {
             }
         }
 
+        let sky_domes = app
+            .world_mut()
+            .query_filtered::<Entity, With<crate::gods::sky::SkyDome>>()
+            .iter(app.world())
+            .count();
+        let citadels = app
+            .world_mut()
+            .query_filtered::<Entity, With<crate::gods::sky::CelestialCitadel>>()
+            .iter(app.world())
+            .count();
+        assert_eq!(sky_domes, 1);
+        assert_eq!(citadels, 1);
+
         let clouds: Vec<Transform> = app
             .world_mut()
-            .query_filtered::<&Transform, With<Cloud>>()
+            .query_filtered::<&Transform, With<crate::gods::sky::Cloud>>()
             .iter(app.world())
             .copied()
             .collect();
-        assert_eq!(clouds.len(), CLOUDS * CLOUD_PUFFS);
+        assert!(clouds.len() >= 180);
+        let mut sub_island_puffs = 0;
+        let mut horizon_puffs = 0;
         for cloud in clouds {
             let reach = cloud.scale.max_element();
             assert!(EYE.distance(cloud.translation) + reach < FAR);
-            assert!(cloud.translation.y + reach < -170.0);
-            assert!(cloud.translation.z + reach < -470.0);
-            assert!(cloud_puff_is_sightline_safe(cloud.translation, reach));
+            assert!(crate::gods::sky::cloud_puff_is_sightline_safe(
+                EYE,
+                FAR,
+                cloud.translation,
+                reach
+            ));
+            if cloud.translation.y + reach < -150.0 {
+                sub_island_puffs += 1;
+            }
+            if cloud.translation.z + reach < -620.0 {
+                horizon_puffs += 1;
+            }
         }
+        assert!(sub_island_puffs >= 60);
+        assert!(horizon_puffs >= 100);
     }
 
     #[test]
     fn the_light_casts_shadows_across_archipelago_and_pantheon() {
         let mut app = test_app();
         app.update();
-        let lights: Vec<(DirectionalLight, CascadeShadowConfig)> = app
+        let all_lights: Vec<(DirectionalLight, CascadeShadowConfig)> = app
             .world_mut()
             .query::<(&DirectionalLight, &CascadeShadowConfig)>()
             .iter(app.world())
             .map(|(l, c)| (*l, c.clone()))
             .collect();
-        assert_eq!(lights.len(), 1);
-        let (light, cascades) = &lights[0];
+        let shadow_lights: Vec<_> = all_lights
+            .iter()
+            .filter(|(l, _)| l.shadow_maps_enabled)
+            .collect();
+        let fill_lights: Vec<_> = all_lights
+            .iter()
+            .filter(|(l, _)| !l.shadow_maps_enabled)
+            .collect();
+        assert_eq!(shadow_lights.len(), 1);
+        assert_eq!(fill_lights.len(), 1);
+        let (light, cascades) = shadow_lights[0];
         assert!(light.shadow_maps_enabled);
         assert_eq!(cascades.bounds.len(), 2);
         assert!(cascades.bounds.is_sorted());
@@ -5372,9 +5570,9 @@ mod tests {
         let radials: [Vec2; 8] = std::array::from_fn(|d| totem_axes(d, 8).1);
         let tangents: [Vec2; 8] = std::array::from_fn(|d| totem_axes(d, 8).2);
         let pantheon_lens = Some((
-            Vec3::new(0.0, 96.0, 265.0),
-            Vec3::new(0.0, 146.0, -268.0),
-            42.0_f32.to_radians(),
+            Vec3::new(0.0, 224.0, 560.0),
+            Vec3::new(0.0, 102.0, -255.0),
+            24.0_f32.to_radians(),
         ));
         let plaza_shrine_lens = Some((
             Vec3::new(-118.0, 236.0, 545.0),
@@ -5549,16 +5747,16 @@ mod tests {
                         world.totems[0].last_sacrifice_at = Some(frozen_tick - 14);
                     }
                     1 => {
-                        world.deities[6].score = 295;
-                        world.deities[4].score = 230;
-                        world.deities[0].score = 190;
+                        world.deities[0].score = 315;
+                        world.deities[6].score = 265;
+                        world.deities[4].score = 205;
                         world.mortals[0].score = 195;
                         world.mortals[1].score = 150;
                         world.mortals[2].score = 115;
 
-                        let beam_left = centre + Vec2::new(-56.0, 12.0);
-                        let beam_front = centre + Vec2::new(2.0, -44.0);
-                        let beam_right = centre + Vec2::new(58.0, 16.0);
+                        let beam_left = centre + Vec2::new(-58.0, 14.0);
+                        let beam_front = centre + Vec2::new(4.0, -40.0);
+                        let beam_right = centre + Vec2::new(58.0, 18.0);
                         world.blessings = vec![
                             BlessingBeam {
                                 pos: beam_left,
@@ -5567,33 +5765,33 @@ mod tests {
                             },
                             BlessingBeam {
                                 pos: beam_front,
-                                deity: 6,
-                                remaining: 26,
+                                deity: 0,
+                                remaining: BLESS_BEAM_TICKS - 3,
                             },
                             BlessingBeam {
                                 pos: beam_right,
                                 deity: 0,
-                                remaining: 18,
+                                remaining: BLESS_BEAM_TICKS - 5,
                             },
                         ];
                         for d in [0_usize, 4, 6] {
-                            world.deities[d].bless_cd = BLESS_COOLDOWN - 4;
+                            world.deities[d].bless_cd = BLESS_COOLDOWN - 3;
                         }
                         world.deities[4].cursor = beam_left;
-                        world.deities[6].cursor = beam_front;
-                        world.deities[0].cursor = beam_right;
+                        world.deities[0].cursor = beam_front;
+                        world.deities[6].cursor = beam_right;
                         world.smites.clear();
 
                         for (pos, deity, age) in [
                             (beam_left + Vec2::new(-10.0, -8.0), 4, 4),
                             (beam_left + Vec2::new(12.0, 9.0), 4, 9),
                             (beam_left + Vec2::new(4.0, -16.0), 4, 15),
-                            (beam_front + Vec2::new(-12.0, -6.0), 6, 6),
-                            (beam_front + Vec2::new(13.0, -8.0), 6, 11),
-                            (beam_front + Vec2::new(0.0, 12.0), 6, 16),
-                            (beam_right + Vec2::new(-11.0, -9.0), 0, 8),
-                            (beam_right + Vec2::new(10.0, 11.0), 0, 13),
-                            (beam_right + Vec2::new(14.0, -12.0), 0, 19),
+                            (beam_front + Vec2::new(-12.0, -6.0), 0, 5),
+                            (beam_front + Vec2::new(13.0, -8.0), 0, 10),
+                            (beam_front + Vec2::new(0.0, 12.0), 0, 14),
+                            (beam_right + Vec2::new(-11.0, -9.0), 0, 7),
+                            (beam_right + Vec2::new(10.0, 11.0), 0, 12),
+                            (beam_right + Vec2::new(14.0, -12.0), 6, 17),
                             (centre + Vec2::new(-18.0, 24.0), 1, 22),
                             (centre + Vec2::new(24.0, -28.0), 7, 17),
                         ] {
@@ -5606,10 +5804,10 @@ mod tests {
                         }
 
                         let trail_specs = [
-                            (0, beam_front.lerp(totem_spots[6], 0.34), 6, 6),
+                            (0, beam_front.lerp(totem_spots[0], 0.34), 0, 0),
                             (1, beam_left.lerp(totem_spots[4], 0.38), 4, 4),
                             (2, beam_right.lerp(totem_spots[0], 0.36), 0, 0),
-                            (3, beam_front.lerp(totem_spots[6], 0.56), 6, 6),
+                            (3, beam_front.lerp(totem_spots[6], 0.56), 6, 0),
                             (4, beam_front.lerp(totem_spots[6], 0.78), 6, 6),
                             (5, beam_left.lerp(totem_spots[4], 0.62), 4, 4),
                             (6, beam_left.lerp(totem_spots[5], 0.52), 5, 4),
@@ -5631,11 +5829,11 @@ mod tests {
                             world.mortals[idx].blessed_ticks = 78;
                         }
 
-                        world.totems[6].last_sacrifice_at = Some(frozen_tick - 6);
-                        world.totems[7].last_sacrifice_at = Some(frozen_tick - 13);
+                        world.totems[0].last_sacrifice_at = Some(frozen_tick - 6);
+                        world.totems[6].last_sacrifice_at = Some(frozen_tick - 12);
                     }
                     2 => {
-                        world.deities[3].score = 310;
+                        world.deities[3].score = 330;
                         world.deities[6].score = 255;
                         world.deities[5].score = 175;
                         world.mortals[0].score = 185;
@@ -5643,27 +5841,27 @@ mod tests {
                         world.mortals[8].score = 110;
 
                         world.blessings.clear();
-                        let tele_pos = centre + Vec2::new(-56.0, -24.0);
-                        let bolt_pos = centre + Vec2::new(54.0, -20.0);
-                        world.deities[3].cursor = tele_pos;
-                        world.deities[6].cursor = bolt_pos;
-                        world.deities[3].smite_cd = SMITE_COOLDOWN - 5;
-                        world.deities[6].smite_cd = SMITE_COOLDOWN - 3;
+                        let bolt_pos = centre + Vec2::new(-16.0, -24.0);
+                        let tele_pos = centre + Vec2::new(56.0, -20.0);
+                        world.deities[3].cursor = bolt_pos;
+                        world.deities[6].cursor = tele_pos;
+                        world.deities[3].smite_cd = SMITE_COOLDOWN - 2;
+                        world.deities[6].smite_cd = SMITE_COOLDOWN - 6;
 
                         world.smites = vec![
+                            SmiteStrike {
+                                pos: bolt_pos,
+                                deity: 3,
+                                telegraph_left: 0,
+                                flash_left: SMITE_FLASH_TICKS - 1,
+                                initial_targets: vec![],
+                            },
                             SmiteStrike {
                                 pos: tele_pos,
                                 deity: 3,
                                 telegraph_left: 11,
                                 flash_left: SMITE_FLASH_TICKS,
                                 initial_targets: vec![0, 1, 2, 3],
-                            },
-                            SmiteStrike {
-                                pos: bolt_pos,
-                                deity: 6,
-                                telegraph_left: 0,
-                                flash_left: 10,
-                                initial_targets: vec![],
                             },
                         ];
 
@@ -5750,9 +5948,9 @@ mod tests {
                             },
                             SmiteStrike {
                                 pos: fg_bolt,
-                                deity: 6,
+                                deity: 3,
                                 telegraph_left: 0,
-                                flash_left: 9,
+                                flash_left: SMITE_FLASH_TICKS - 1,
                                 initial_targets: vec![],
                             },
                         ];
