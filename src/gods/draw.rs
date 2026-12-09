@@ -23,11 +23,11 @@ use crate::gods::environment::{
     spawn_plaza_embankments_and_cliffs,
 };
 use crate::gods::miracles::{
-    BlessingVfx, MiracleAssets, SmiteVfx, init_miracle_assets, spawn_blessing_slot,
-    spawn_smite_slot, sync_blessing_cones, sync_blessing_motes, sync_blessing_rings,
-    sync_blessing_roots, sync_smite_beacons, sync_smite_bolts, sync_smite_countdowns,
-    sync_smite_flashes, sync_smite_funnels_and_embers, sync_smite_impacts, sync_smite_roots,
-    sync_smite_storm_sparks, sync_smite_telegraphs,
+    BlessingVfx, MiracleAssets, SmiteVfx, blessing_density, init_miracle_assets,
+    spawn_blessing_slot, spawn_smite_slot, sync_blessing_cones, sync_blessing_motes,
+    sync_blessing_rings, sync_blessing_roots, sync_smite_beacons, sync_smite_bolts,
+    sync_smite_countdowns, sync_smite_flashes, sync_smite_funnels_and_embers, sync_smite_impacts,
+    sync_smite_roots, sync_smite_storm_sparks, sync_smite_telegraphs,
 };
 use crate::gods::mortals::{
     MortalMaterials, MortalMeshes, MortalSprite, init_mortal_materials, init_mortal_meshes,
@@ -231,6 +231,7 @@ pub(crate) struct DeityPalette {
     pub(crate) primary: Handle<StandardMaterial>,
     pub(crate) primary_unlit: Handle<StandardMaterial>,
     pub(crate) shrine_inlay: Handle<StandardMaterial>,
+    pub(crate) blessed_fruit: Handle<StandardMaterial>,
     pub(crate) crown_glow: Handle<StandardMaterial>,
     pub(crate) glow_unlit: Handle<StandardMaterial>,
     pub(crate) eye_emissive: Handle<StandardMaterial>,
@@ -259,6 +260,8 @@ pub(crate) struct Art {
     pub(crate) mortal_bless_ring: Handle<Mesh>,
     pub(crate) mortal_cargo_ring: Handle<Mesh>,
     fruit_ground_ring: Handle<Mesh>,
+    fruit_saucer_mesh: Handle<Mesh>,
+    fruit_apple_mesh: Handle<Mesh>,
 
     pub(crate) temple_stone: Handle<StandardMaterial>,
     pub(crate) sandstone: Handle<StandardMaterial>,
@@ -275,6 +278,7 @@ pub(crate) struct Art {
     pub(crate) villager_boot: Handle<StandardMaterial>,
     pub(crate) eye_dark: Handle<StandardMaterial>,
     pub(crate) wild_fruit: Handle<StandardMaterial>,
+    pub(crate) wild_fruit_sun: Handle<StandardMaterial>,
     pub(crate) wild_leaf: Handle<StandardMaterial>,
     pub(crate) canal_ripple_mat: Handle<StandardMaterial>,
     pub(crate) mortal_bless_mat: Handle<StandardMaterial>,
@@ -326,6 +330,12 @@ impl Art {
             let inlay_color = Color::srgb_u8(ir, ig, ib);
             let crown_color = Color::srgb_u8(cr, cg, cb);
             let crown_lin = LinearRgba::from(crown_color);
+            let crown_peak = crown_lin
+                .red
+                .max(crown_lin.green)
+                .max(crown_lin.blue)
+                .max(0.01);
+            let fruit_shimmer = 1.44 / crown_peak;
             let trim_color = deity_trim_color(d);
             self.palettes.push(DeityPalette {
                 primary: materials.add(StandardMaterial {
@@ -354,6 +364,18 @@ impl Art {
                     ),
                     perceptual_roughness: 0.34,
                     reflectance: 0.48,
+                    ..default()
+                }),
+                blessed_fruit: materials.add(StandardMaterial {
+                    base_color: crown_color,
+                    emissive: LinearRgba::rgb(
+                        crown_lin.red * fruit_shimmer,
+                        crown_lin.green * fruit_shimmer,
+                        crown_lin.blue * fruit_shimmer,
+                    ),
+                    perceptual_roughness: 0.14,
+                    reflectance: 0.80,
+                    metallic: 0.08,
                     ..default()
                 }),
                 crown_glow: materials.add(StandardMaterial {
@@ -473,7 +495,19 @@ struct FruitSprite(usize);
 struct FruitBody(usize);
 
 #[derive(Component)]
-struct FruitLeaf(usize);
+struct FruitSaucer(usize);
+
+#[derive(Component)]
+struct FruitClusterApple {
+    fruit: usize,
+    idx: usize,
+}
+
+#[derive(Component)]
+struct FruitLeaf {
+    fruit: usize,
+    idx: usize,
+}
 
 #[derive(Component)]
 struct FruitRing(usize);
@@ -717,25 +751,31 @@ fn meadow_color_at(x: f32, z: f32, r_inner: f32, r_outer: f32) -> [f32; 4] {
         raw_theta
     };
 
-    let patch_a = ops::sin_cos(x * 0.048 + z * 0.040).0 * ops::sin_cos(x * 0.034 - z * 0.056).1;
+    let patch_a = ops::sin_cos(x * 0.052 + z * 0.044).0 * ops::sin_cos(x * 0.038 - z * 0.062).1;
     let patch_b = ops::sin_cos(theta * 8.0 + 0.35).0;
-    let patch_c = ops::sin_cos(x * 0.105 - z * 0.088 + 1.1).0;
-    let dapple = ops::sin_cos(x * 0.19 + z * 0.17).0 * 0.5 + 0.5;
+    let patch_c = ops::sin_cos(x * 0.115 - z * 0.094 + 1.1).0;
+    let patch_d = ops::sin_cos(x * 0.082 + z * 0.076 - 0.7).1;
+    let dapple = ops::sin_cos(x * 0.21 + z * 0.18).0 * 0.5 + 0.5;
 
     let sector_frac = (theta / (TAU / 8.0)).fract();
     let sector_8 = (theta / (TAU / 8.0) + 0.5).fract() - 0.5;
     let across_8 = r * (sector_8 * (TAU / 8.0)).abs();
 
     let orchard_ang = (sector_frac - 0.5).abs();
-    let orchard_grove = (1.0 - smoothstep01((orchard_ang - 0.16) / 0.18))
-        * (1.0 - smoothstep01(((r - 198.0).abs() - 18.0) / 22.0));
+    let orchard_grove = (1.0 - smoothstep01((orchard_ang - 0.18) / 0.16))
+        * (1.0 - smoothstep01(((r - 202.0).abs() - 16.0) / 18.0));
 
-    let bridgehead_sun = (1.0 - smoothstep01((across_8 - 10.0) / 24.0))
-        * (1.0 - smoothstep01((radial_t - 0.36) / 0.30));
+    let bridgehead_sun = (1.0 - smoothstep01((across_8 - 11.0) / 26.0))
+        * (1.0 - smoothstep01((radial_t - 0.38) / 0.30));
 
-    let cliff_rim_moss = smoothstep01((radial_t - 0.68) / 0.30);
+    let prom_r = TOTEM_RING_RADIUS - 24.0 * ops::sin_cos(std::f32::consts::PI * sector_frac).0;
+    let prom_dist = (r - prom_r).abs();
+    let prom_sun = (1.0 - smoothstep01((prom_dist - 4.0) / 11.0)) * 0.45;
+    let prom_wear = (1.0 - smoothstep01((prom_dist - 2.2) / 3.8)) * 0.56;
+
+    let cliff_rim_moss = smoothstep01((radial_t - 0.64) / 0.32);
     let canal_verge = if r_inner > 1.0 {
-        smoothstep01((0.12 - radial_t) / 0.12) * (1.0 - bridgehead_sun * 0.7)
+        smoothstep01((0.14 - radial_t) / 0.14) * (1.0 - bridgehead_sun * 0.72)
     } else {
         0.0
     };
@@ -743,32 +783,37 @@ fn meadow_color_at(x: f32, z: f32, r_inner: f32, r_outer: f32) -> [f32; 4] {
     let shrine_dx = r - TOTEM_RING_RADIUS;
     let shrine_dist = shrine_dx.hypot(across_8);
     let path_wear = if r <= TOTEM_RING_RADIUS + 4.0 {
-        (1.0 - smoothstep01((across_8 - 3.6) / 6.2)) * 0.82
+        (1.0 - smoothstep01((across_8 - 3.6) / 6.2)) * 0.84
     } else {
         0.0
     };
     let shrine_apron = (1.0 - smoothstep01((shrine_dist - 19.5) / 8.5)) * 0.94;
     let shrine_border = (1.0 - ((shrine_dist - 22.5).abs() / 3.2).min(1.0)) * 0.55;
-    let wear = path_wear.max(shrine_apron);
+    let wear = path_wear.max(shrine_apron).max(prom_wear);
 
-    let sunlit_chartreuse = Vec3::new(0.425, 0.765, 0.072);
-    let meadow_emerald = Vec3::new(0.082, 0.455, 0.088);
-    let cool_jade_turf = Vec3::new(0.024, 0.245, 0.082);
-    let deep_cliff_moss = Vec3::new(0.015, 0.145, 0.052);
-    let warm_sand_apron = Vec3::new(0.620, 0.445, 0.240);
-    let apron_trim_earth = Vec3::new(0.380, 0.255, 0.135);
+    let sunlit_chartreuse = Vec3::new(0.565, 0.855, 0.088);
+    let warm_clover_gold = Vec3::new(0.465, 0.775, 0.068);
+    let meadow_emerald = Vec3::new(0.076, 0.475, 0.082);
+    let cool_jade_turf = Vec3::new(0.015, 0.195, 0.072);
+    let deep_cliff_moss = Vec3::new(0.010, 0.125, 0.048);
+    let warm_sand_apron = Vec3::new(0.640, 0.460, 0.248);
+    let apron_trim_earth = Vec3::new(0.390, 0.265, 0.140);
 
-    let organic_sun = (0.38 + 0.48 * patch_a + 0.18 * patch_b + 0.22 * patch_c).clamp(0.0, 1.0);
-    let sun_patch = smoothstep01((organic_sun - 0.32) / 0.44) * (1.0 - 0.75 * orchard_grove);
-    let sun_total = (sun_patch * 0.72 + bridgehead_sun * 0.88).clamp(0.0, 1.0);
-    let grove_shade = (orchard_grove * 0.88 + (1.0 - dapple) * 0.28).clamp(0.0, 1.0);
+    let organic_sun =
+        (0.36 + 0.52 * patch_a + 0.16 * patch_b + 0.26 * patch_c + 0.18 * patch_d).clamp(0.0, 1.0);
+    let sun_patch = smoothstep01((organic_sun - 0.28) / 0.36) * (1.0 - 0.82 * orchard_grove);
+    let sun_total = (sun_patch * 0.86 + bridgehead_sun * 0.90 + prom_sun).clamp(0.0, 1.0);
+    let meadow_shade_pocket = smoothstep01((0.34 - organic_sun) / 0.28) * 0.58;
+    let grove_shade =
+        (orchard_grove * 0.94 + meadow_shade_pocket + (1.0 - dapple) * 0.32).clamp(0.0, 1.0);
 
+    let sun_tint = warm_clover_gold.lerp(sunlit_chartreuse, dapple);
     let grass = meadow_emerald
         .lerp(cool_jade_turf, grove_shade)
-        .lerp(sunlit_chartreuse, sun_total)
+        .lerp(sun_tint, sun_total)
         .lerp(
             deep_cliff_moss,
-            (cliff_rim_moss * 0.82 + canal_verge * 0.38).clamp(0.0, 0.86),
+            (cliff_rim_moss * 0.86 + canal_verge * 0.44).clamp(0.0, 0.90),
         );
 
     let earth = warm_sand_apron.lerp(apron_trim_earth, shrine_border);
@@ -979,8 +1024,19 @@ fn setup(
     ));
     art.mortal_canal_ring = meshes.add(Annulus::new(4.9, 7.3));
     art.mortal_bless_ring = meshes.add(Annulus::new(5.8, 7.8));
-    art.mortal_cargo_ring = meshes.add(Annulus::new(4.55, 5.95));
-    art.fruit_ground_ring = meshes.add(Annulus::new(5.7, 7.3));
+    art.mortal_cargo_ring = meshes.add(Annulus::new(3.85, 4.65));
+    art.fruit_ground_ring = meshes.add(Annulus::new(3.75, 4.48));
+    art.fruit_saucer_mesh = meshes.add(faceted(
+        ConicalFrustum {
+            radius_top: 3.32,
+            radius_bottom: 2.18,
+            height: 0.46,
+        }
+        .mesh()
+        .resolution(12)
+        .build(),
+    ));
+    art.fruit_apple_mesh = meshes.add(Sphere::new(1.0).mesh().ico(2).unwrap());
 
     art.temple_stone = matte_material(&mut materials, 212, 198, 178, 0.84);
     art.sandstone = matte_material(&mut materials, 194, 166, 132, 0.84);
@@ -1031,13 +1087,20 @@ fn setup(
     art.villager_boot = matte_material(&mut materials, 68, 38, 22, 0.82);
     art.eye_dark = matte_material(&mut materials, 22, 16, 18, 0.35);
     art.wild_fruit = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(58, 240, 42),
-        emissive: LinearRgba::rgb(0.28, 1.32, 0.10),
-        perceptual_roughness: 0.12,
-        reflectance: 0.85,
+        base_color: Color::srgb_u8(34, 194, 46),
+        emissive: LinearRgba::BLACK,
+        perceptual_roughness: 0.14,
+        reflectance: 0.84,
         ..default()
     });
-    art.wild_leaf = matte_material(&mut materials, 252, 206, 48, 0.42);
+    art.wild_fruit_sun = materials.add(StandardMaterial {
+        base_color: Color::srgb_u8(116, 222, 32),
+        emissive: LinearRgba::BLACK,
+        perceptual_roughness: 0.14,
+        reflectance: 0.84,
+        ..default()
+    });
+    art.wild_leaf = matte_material(&mut materials, 28, 148, 54, 0.48);
     art.canal_ripple_mat = materials.add(StandardMaterial {
         base_color: Color::srgba_u8(196, 248, 255, 196),
         alpha_mode: AlphaMode::Blend,
@@ -1547,29 +1610,100 @@ fn spawn_fruit_slot(commands: &mut Commands, art: &Art, slot: usize) {
             fruit.spawn((
                 Mesh3d(env_art.contact_shadow.clone()),
                 MeshMaterial3d(env_art.contact_shadow_mat.clone()),
-                Transform::from_xyz(0.0, 0.05, 0.0).with_scale(Vec3::splat(4.8)),
+                Transform::from_xyz(0.0, 0.05, 0.0).with_scale(Vec3::splat(3.45)),
                 NotShadowCaster,
             ));
-            fruit.spawn((
-                FruitBody(slot),
-                Mesh3d(art.ico1.clone()),
-                MeshMaterial3d(art.wild_fruit.clone()),
-                Transform::from_xyz(0.0, 4.4, 0.0).with_scale(Vec3::splat(4.2)),
-            ));
-            fruit.spawn((
-                FruitLeaf(slot),
-                Mesh3d(art.cone.clone()),
-                MeshMaterial3d(art.wild_leaf.clone()),
-                Transform::from_xyz(0.8, 8.2, 0.0)
-                    .with_rotation(Quat::from_rotation_z(-0.55))
-                    .with_scale(Vec3::new(1.1, 2.4, 0.8)),
-            ));
+            fruit
+                .spawn((
+                    FruitBody(slot),
+                    Transform::from_xyz(0.0, 0.10, 0.0),
+                    Visibility::default(),
+                ))
+                .with_children(|cluster| {
+                    cluster
+                        .spawn((
+                            FruitSaucer(slot),
+                            Mesh3d(art.fruit_saucer_mesh.clone()),
+                            MeshMaterial3d(env_art.shade_canopy.clone()),
+                            Transform::from_xyz(0.0, 0.24, 0.0),
+                        ))
+                        .with_children(|pad| {
+                            for k in 0..3 {
+                                let ang = k as f32 * TAU / 3.0 + 0.52;
+                                let (sa, ca) = ops::sin_cos(ang);
+                                pad.spawn((
+                                    FruitLeaf {
+                                        fruit: slot,
+                                        idx: k,
+                                    },
+                                    Mesh3d(art.ico1.clone()),
+                                    MeshMaterial3d(art.jade_leaf.clone()),
+                                    Transform::from_xyz(2.75 * ca, 0.04, 2.75 * sa)
+                                        .with_rotation(Quat::from_rotation_y(-ang))
+                                        .with_scale(Vec3::new(1.25, 0.24, 0.88)),
+                                ));
+                            }
+                        });
+
+                    let apple_specs: [(Vec3, f32); 3] = [
+                        (Vec3::new(0.0, 1.96, -0.92), 2.12),
+                        (Vec3::new(-1.46, 1.84, 0.94), 2.02),
+                        (Vec3::new(1.46, 1.84, 0.94), 2.02),
+                    ];
+                    for (idx, (apos, arad)) in apple_specs.into_iter().enumerate() {
+                        cluster.spawn((
+                            FruitClusterApple { fruit: slot, idx },
+                            Mesh3d(art.fruit_apple_mesh.clone()),
+                            MeshMaterial3d(if idx == 1 {
+                                art.wild_fruit_sun.clone()
+                            } else {
+                                art.wild_fruit.clone()
+                            }),
+                            Transform::from_translation(apos).with_scale(Vec3::new(
+                                arad,
+                                arad * 0.93,
+                                arad,
+                            )),
+                        ));
+                    }
+
+                    cluster.spawn((
+                        Mesh3d(art.cylinder.clone()),
+                        MeshMaterial3d(env_art.orchard_bark.clone()),
+                        Transform::from_xyz(0.0, 3.78, -0.22)
+                            .with_rotation(Quat::from_rotation_z(0.18))
+                            .with_scale(Vec3::new(0.24, 1.15, 0.24)),
+                    ));
+                    cluster.spawn((
+                        FruitLeaf {
+                            fruit: slot,
+                            idx: 3,
+                        },
+                        Mesh3d(art.cone.clone()),
+                        MeshMaterial3d(art.wild_leaf.clone()),
+                        Transform::from_xyz(0.68, 4.02, -0.18)
+                            .with_rotation(Quat::from_rotation_z(-0.74))
+                            .with_scale(Vec3::new(0.58, 1.48, 0.42)),
+                    ));
+                    cluster.spawn((
+                        FruitLeaf {
+                            fruit: slot,
+                            idx: 4,
+                        },
+                        Mesh3d(art.cone.clone()),
+                        MeshMaterial3d(art.jade_leaf.clone()),
+                        Transform::from_xyz(-0.52, 3.92, 0.14)
+                            .with_rotation(Quat::from_euler(EulerRot::XYZ, 0.25, 0.4, 0.68))
+                            .with_scale(Vec3::new(0.48, 1.24, 0.36)),
+                    ));
+                });
+
             fruit
                 .spawn((
                     FruitRing(slot),
                     Mesh3d(art.fruit_ground_ring.clone()),
                     MeshMaterial3d(art.gold_unlit.clone()),
-                    Transform::from_xyz(0.0, 0.24, 0.0)
+                    Transform::from_xyz(0.0, 0.20, 0.0)
                         .with_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
                     Visibility::Hidden,
                     NotShadowCaster,
@@ -1585,8 +1719,8 @@ fn spawn_fruit_slot(commands: &mut Commands, art: &Art, slot: usize) {
                             },
                             Mesh3d(art.octahedron.clone()),
                             MeshMaterial3d(art.pip_odd_mat.clone()),
-                            Transform::from_xyz(6.45 * c, 6.45 * s, 0.0)
-                                .with_scale(Vec3::splat(0.82)),
+                            Transform::from_xyz(4.12 * c, 4.12 * s, 0.0)
+                                .with_scale(Vec3::splat(0.62)),
                             Visibility::Hidden,
                             NotShadowCaster,
                         ));
@@ -1615,8 +1749,13 @@ fn sync_water_materials(
     let d_count = game.world.deities.len().max(1);
     let hw = bridge_half_width(d_count);
     let d_f = d_count as f32;
-    let active_beams = game.world.blessings.len().max(1) as f32;
-    let bless_atten = 1.0 / (1.0 + 0.38 * (active_beams - 1.0));
+    let active_blessings = game.world.blessings.len();
+    let density = blessing_density(active_blessings);
+    let bless_atten = if active_blessings <= 3 {
+        density.max(0.88)
+    } else {
+        density.powf(3.35) * 0.80
+    };
     for (_, mat) in water_materials.iter_mut() {
         mat.water_params.x = tick;
         if mat.water_params.y < 0.5 {
@@ -1711,15 +1850,19 @@ fn sync_fruit_roots(
 fn sync_fruit_bodies(
     game: Res<Game<Archipelago>>,
     art: Res<Art>,
-    mut bodies: Query<(
-        &FruitBody,
-        &mut Transform,
-        &mut MeshMaterial3d<StandardMaterial>,
-    )>,
+    mut bodies: Query<(&FruitBody, &mut Transform)>,
+    mut saucers: Query<
+        (&FruitSaucer, &mut MeshMaterial3d<StandardMaterial>),
+        Without<FruitClusterApple>,
+    >,
+    mut apples: Query<
+        (&FruitClusterApple, &mut MeshMaterial3d<StandardMaterial>),
+        Without<FruitSaucer>,
+    >,
 ) {
     let world = &game.world;
     let tick = world.tick;
-    for (body, mut at, mut mat) in &mut bodies {
+    for (body, mut at) in &mut bodies {
         let Some(f) = world.fruits.get(body.0) else {
             continue;
         };
@@ -1732,54 +1875,86 @@ fn sync_fruit_bodies(
             ((age + 1) as f32 / 8.0).min(1.0)
         };
         let pulse = if f.expires_in.is_some_and(|ttl| ttl <= 45) {
-            1.0 + 0.18 * ops::sin_cos(tick as f32 * 0.45).0
+            1.0 + 0.14 * ops::sin_cos(tick as f32 * 0.45).0
         } else {
             1.0
         };
         match f.origin {
             FruitOrigin::Wild => {
                 at.set_if_neq(
-                    Transform::from_xyz(0.0, 4.4 + 0.7 * bob_sin, 0.0)
-                        .with_scale(Vec3::splat(4.2 * pop * pulse)),
+                    Transform::from_xyz(0.0, 0.08 + 0.16 * bob_sin.abs(), 0.0)
+                        .with_rotation(Quat::from_rotation_y(body.0 as f32 * 1.1))
+                        .with_scale(Vec3::splat(pop * pulse)),
                 );
-                if mat.0 != art.wild_fruit {
-                    mat.0 = art.wild_fruit.clone();
-                }
             }
-            FruitOrigin::Blessed(d) if d < art.palettes.len() => {
+            FruitOrigin::Blessed(_) => {
                 at.set_if_neq(
-                    Transform::from_xyz(0.0, 5.6 + 0.9 * bob_sin, 0.0)
-                        .with_rotation(Quat::from_rotation_y(tick as f32 * 0.06 + body.0 as f32))
-                        .with_scale(Vec3::splat(5.1 * pop * pulse)),
+                    Transform::from_xyz(0.0, 0.24 + 0.28 * bob_sin, 0.0)
+                        .with_rotation(Quat::from_rotation_y(tick as f32 * 0.05 + body.0 as f32))
+                        .with_scale(Vec3::splat(1.04 * pop * pulse)),
                 );
-                let glow = &art.palettes[d].glow_unlit;
-                if mat.0 != *glow {
-                    mat.0 = glow.clone();
+            }
+        }
+    }
+
+    if let Some(env_art) = art.env.as_ref() {
+        for (saucer, mut mat) in &mut saucers {
+            let Some(f) = world.fruits.get(saucer.0) else {
+                continue;
+            };
+            let target = match f.origin {
+                FruitOrigin::Wild => &env_art.shade_canopy,
+                FruitOrigin::Blessed(_) => &art.gold_metal,
+            };
+            if mat.0 != *target {
+                mat.0 = target.clone();
+            }
+        }
+    }
+
+    for (apple, mut mat) in &mut apples {
+        let Some(f) = world.fruits.get(apple.fruit) else {
+            continue;
+        };
+        let target = match f.origin {
+            FruitOrigin::Wild => {
+                if apple.idx == 1 {
+                    &art.wild_fruit_sun
+                } else {
+                    &art.wild_fruit
                 }
             }
-            _ => {}
+            FruitOrigin::Blessed(d) if d < art.palettes.len() => &art.palettes[d].blessed_fruit,
+            FruitOrigin::Blessed(_) => &art.gold_metal,
+        };
+        if mat.0 != *target {
+            mat.0 = target.clone();
         }
     }
 }
 
 fn sync_fruit_leaves(
     game: Res<Game<Archipelago>>,
-    mut leaves: Query<(&FruitLeaf, &mut Transform, &mut Visibility)>,
+    art: Res<Art>,
+    mut leaves: Query<(&FruitLeaf, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
     let world = &game.world;
-    let tick = world.tick;
-    for (leaf, mut at, mut shown) in &mut leaves {
-        let Some(f) = world.fruits.get(leaf.0) else {
-            shown.set_if_neq(Visibility::Hidden);
+    for (leaf, mut mat) in &mut leaves {
+        let Some(f) = world.fruits.get(leaf.fruit) else {
             continue;
         };
-        if f.origin == FruitOrigin::Wild {
-            let (bob_sin, _) =
-                ops::sin_cos(tick as f32 * 0.08 + f.spawned_at as f32 * 0.7 + leaf.0 as f32 * 1.3);
-            at.translation.y = 8.2 + 0.7 * bob_sin;
-            shown.set_if_neq(Visibility::Inherited);
-        } else {
-            shown.set_if_neq(Visibility::Hidden);
+        let target = match f.origin {
+            FruitOrigin::Wild => {
+                if leaf.idx == 3 {
+                    &art.wild_leaf
+                } else {
+                    &art.jade_leaf
+                }
+            }
+            FruitOrigin::Blessed(_) => &art.gold_metal,
+        };
+        if mat.0 != *target {
+            mat.0 = target.clone();
         }
     }
 }
@@ -2253,8 +2428,11 @@ mod tests {
         assert_eq!(frustum.count_vertices(), (28 + 1) * (18 + 1));
         assert_eq!(frustum.indices().unwrap().len(), 28 * 18 * 6);
         assert!(blessing_cone_alpha(1.0) == 0.0);
-        const { assert!(BLESS_CONE_PEAK_ALPHA <= 0.085) };
-        assert!((0.045..=0.085).contains(&blessing_cone_alpha(0.10)));
+        const { assert!(BLESS_CONE_PEAK_ALPHA >= 0.15 && BLESS_CONE_PEAK_ALPHA <= 0.175) };
+        assert!((0.12..=0.175).contains(&blessing_cone_alpha(0.10)));
+        assert!((blessing_density(1) - 1.0).abs() < 1e-6);
+        assert!((blessing_density(2) - 1.0).abs() < 1e-6);
+        assert!(blessing_density(8) < 0.55 && blessing_density(8) >= 0.45);
 
         let mut app = test_app();
         adopt_counts(&mut app, 12, 8);
@@ -3715,6 +3893,32 @@ mod tests {
                             );
                         }
 
+                        for slot in 16..world.mortals.len() {
+                            let ring_r = 34.0 + ((slot * 17) % 58) as f32;
+                            let ang = (slot - 16) as f32 * (TAU / 32.0) + 0.22;
+                            let (sa, ca) = ops::sin_cos(ang);
+                            let mut pos = centre + Vec2::new(ring_r * ca, ring_r * sa);
+                            if pos.distance(smite_pos) < 38.0 {
+                                pos = centre + Vec2::new(ring_r * ca + 48.0, ring_r * sa + 32.0);
+                            }
+                            let deity_pick = (slot * 3) % 8;
+                            let (carry, blessed) = match slot % 5 {
+                                0 | 1 => (Some(FruitOrigin::Blessed(deity_pick)), 62),
+                                2 => (None, 54),
+                                3 => (Some(FruitOrigin::Wild), 0),
+                                _ => (None, 0),
+                            };
+                            stage_mortal(
+                                &mut world,
+                                slot,
+                                pos,
+                                totem_spots[deity_pick],
+                                MORTAL_SPEED,
+                                carry,
+                            );
+                            world.mortals[slot].blessed_ticks = blessed;
+                        }
+
                         world.totems[6].last_sacrifice_at = Some(frozen_tick - 7);
                         world.totems[0].last_sacrifice_at = Some(frozen_tick - 14);
                     }
@@ -3801,6 +4005,33 @@ mod tests {
                             world.mortals[idx].blessed_ticks = 78;
                         }
 
+                        for slot in 12..world.mortals.len() {
+                            let ring_r = 28.0 + ((slot * 19) % 72) as f32;
+                            let ang = (slot - 12) as f32 * (TAU / 36.0) + 0.14;
+                            let (sa, ca) = ops::sin_cos(ang);
+                            let pos = if slot % 6 == 0 {
+                                let bd = (slot / 6) % 8;
+                                centre + radials[bd] * 158.0 + tangents[bd] * 3.5
+                            } else {
+                                centre + Vec2::new(ring_r * ca, ring_r * sa)
+                            };
+                            let bless_pick = [0_usize, 4, 6, 1, 2, 7][slot % 6];
+                            let (carry, blessed) = match slot % 4 {
+                                0 | 1 => (Some(FruitOrigin::Blessed(bless_pick)), 72),
+                                2 => (Some(FruitOrigin::Wild), 48),
+                                _ => (Some(FruitOrigin::Wild), 0),
+                            };
+                            stage_mortal(
+                                &mut world,
+                                slot,
+                                pos,
+                                totem_spots[bless_pick],
+                                MORTAL_SPEED * 1.15,
+                                carry,
+                            );
+                            world.mortals[slot].blessed_ticks = blessed;
+                        }
+
                         world.totems[0].last_sacrifice_at = Some(frozen_tick - 6);
                         world.totems[6].last_sacrifice_at = Some(frozen_tick - 12);
                     }
@@ -3813,8 +4044,8 @@ mod tests {
                         world.mortals[8].score = 110;
 
                         world.blessings.clear();
-                        let bolt_pos = centre + Vec2::new(-16.0, -24.0);
-                        let tele_pos = centre + Vec2::new(56.0, -20.0);
+                        let bolt_pos = centre + Vec2::new(-38.0, -18.0);
+                        let tele_pos = centre + Vec2::new(56.0, -22.0);
                         world.deities[3].cursor = bolt_pos;
                         world.deities[6].cursor = tele_pos;
                         world.deities[3].smite_cd = SMITE_COOLDOWN - 2;
@@ -3837,6 +4068,8 @@ mod tests {
                             },
                         ];
 
+                        world.fruits.retain(|f| f.pos.distance(bolt_pos) > 42.0);
+
                         for (idx, offset, carry) in [
                             (0, Vec2::new(-28.0, -18.0), Some(FruitOrigin::Blessed(4))),
                             (1, Vec2::new(26.0, -22.0), Some(FruitOrigin::Blessed(2))),
@@ -3857,10 +4090,10 @@ mod tests {
                         }
 
                         for (idx, offset) in [
-                            (4, Vec2::new(-18.0, -14.0)),
-                            (5, Vec2::new(20.0, -12.0)),
-                            (6, Vec2::new(-14.0, 18.0)),
-                            (7, Vec2::new(16.0, 19.0)),
+                            (4, Vec2::new(-27.0, -18.0)),
+                            (5, Vec2::new(26.0, -19.0)),
+                            (6, Vec2::new(-24.0, 24.0)),
+                            (7, Vec2::new(25.0, 22.0)),
                         ] {
                             let pos = bolt_pos + offset;
                             stage_mortal(&mut world, idx, pos, pos + offset, 0.0, None);
@@ -3876,6 +4109,43 @@ mod tests {
                             Some(FruitOrigin::Blessed(6)),
                         );
                         world.mortals[8].blessed_ticks = 50;
+
+                        for slot in 9..world.mortals.len() {
+                            let bd = slot % 8;
+                            let r_ring = if slot < 22 {
+                                124.0 + ((slot * 11) % 48) as f32
+                            } else {
+                                56.0 + ((slot * 13) % 42) as f32
+                            };
+                            let ang = (slot - 9) as f32 * (TAU / 39.0) + 0.31;
+                            let (sa, ca) = ops::sin_cos(ang);
+                            let mut pos = if slot < 22 {
+                                centre
+                                    + radials[bd] * r_ring
+                                    + tangents[bd] * ((slot % 3) as f32 - 1.0) * 3.0
+                            } else {
+                                centre + Vec2::new(r_ring * ca, r_ring * sa)
+                            };
+                            if pos.distance(bolt_pos) < 46.0 {
+                                pos = centre + Vec2::new(8.0, 68.0 + (slot % 5) as f32 * 6.0);
+                            }
+                            let carry = match slot % 4 {
+                                0 => Some(FruitOrigin::Blessed(bd)),
+                                1 => Some(FruitOrigin::Wild),
+                                _ => None,
+                            };
+                            stage_mortal(
+                                &mut world,
+                                slot,
+                                pos,
+                                totem_spots[bd],
+                                MORTAL_SPEED,
+                                carry,
+                            );
+                            if slot % 4 == 0 {
+                                world.mortals[slot].blessed_ticks = 46;
+                            }
+                        }
                     }
                     3 => {
                         world.deities[6].score = 340;
@@ -3889,7 +4159,7 @@ mod tests {
                             let spread_x = (d as f32 - 3.5) * 28.0;
                             world.deities[d].cursor = centre + Vec2::new(spread_x, -210.0);
                         }
-                        world.deities[0].bless_cd = BLESS_COOLDOWN - 4;
+                        world.deities[0].bless_cd = 0;
                         world.deities[3].smite_cd = SMITE_COOLDOWN - 4;
                         world.blessings.clear();
                         world.smites.clear();
@@ -3988,10 +4258,12 @@ mod tests {
                             world.mortals[idx].dash_cooldown = 56;
                         }
 
+                        world.fruits.retain(|f| f.pos.distance(fg_bolt) > 42.0);
+
                         for (idx, offset) in [
-                            (6, Vec2::new(-16.0, -14.0)),
-                            (7, Vec2::new(18.0, -12.0)),
-                            (8, Vec2::new(6.0, 18.0)),
+                            (6, Vec2::new(-26.0, -19.0)),
+                            (7, Vec2::new(27.0, -16.0)),
+                            (8, Vec2::new(8.0, 27.0)),
                         ] {
                             let pos = fg_bolt + offset;
                             stage_mortal(&mut world, idx, pos, pos + offset, 0.0, None);
@@ -4004,7 +4276,7 @@ mod tests {
                             (11, 7, 126.0, -0.8, Some(FruitOrigin::Blessed(7)), 60),
                             (12, 7, 158.0, 4.0, Some(FruitOrigin::Wild), 0),
                             (13, 5, 160.0, -3.5, Some(FruitOrigin::Blessed(5)), 48),
-                            (14, 4, 125.0, -0.6, Some(FruitOrigin::Wild), 0),
+                            (14, 4, 125.0, -0.6, Some(FruitOrigin::Blessed(4)), 52),
                             (15, 5, 134.0, -1.2, Some(FruitOrigin::Wild), 0),
                         ] {
                             let pos =
@@ -4030,6 +4302,31 @@ mod tests {
                             MORTAL_SPEED * 0.55,
                             Some(FruitOrigin::Blessed(7)),
                         );
+
+                        for slot in 17..world.mortals.len() {
+                            let ring_r = 26.0 + ((slot * 17) % 66) as f32;
+                            let ang = (slot - 17) as f32 * (TAU / 31.0) + 0.18;
+                            let (sa, ca) = ops::sin_cos(ang);
+                            let mut pos = centre + Vec2::new(ring_r * ca, ring_r * sa);
+                            if pos.distance(fg_bolt) < 46.0 {
+                                pos = centre + Vec2::new(-18.0 + (slot % 5) as f32 * 8.0, 52.0);
+                            }
+                            let dp = [6_usize, 5, 7, 0, 4, 1, 2][slot % 7];
+                            let (carry, blessed) = match slot % 4 {
+                                0 | 1 => (Some(FruitOrigin::Blessed(dp)), 64),
+                                2 => (Some(FruitOrigin::Wild), 0),
+                                _ => (None, 46),
+                            };
+                            stage_mortal(
+                                &mut world,
+                                slot,
+                                pos,
+                                totem_spots[dp],
+                                MORTAL_SPEED,
+                                carry,
+                            );
+                            world.mortals[slot].blessed_ticks = blessed;
+                        }
 
                         world.totems[6].last_sacrifice_at = Some(frozen_tick - 7);
                         world.totems[5].last_sacrifice_at = Some(frozen_tick - 15);

@@ -123,16 +123,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         @if(VERTEX_COLORS) {
             base_col = in.color;
         }
-        let rich_amber_gold = vec3<f32>(5.4, 2.95, 0.14);
-        let hot_sun_gold = vec3<f32>(9.2, 5.65, 0.38);
-        let ray_mix = clamp(0.60 * ray_crisp + 0.45 * ray_fine + 0.20 * ray_broad, 0.0, 1.0);
+        let rich_amber_gold = vec3<f32>(6.4, 3.65, 0.16);
+        let hot_sun_gold = vec3<f32>(11.2, 7.15, 0.52);
+        let ray_mix = clamp(0.60 * ray_crisp + 0.45 * ray_fine + 0.24 * ray_broad, 0.0, 1.0);
         let ray_tint = mix(rich_amber_gold, hot_sun_gold, ray_mix);
-        let shafts = 0.18 + 0.58 * ray_broad + 0.76 * ray_crisp + 0.54 * ray_fine;
+        let shafts = 0.44 + 0.66 * ray_broad + 0.82 * ray_crisp + 0.56 * ray_fine;
         let glow = ray_tint * base_col.rgb * shafts * cascade_wave;
+        let peak_cap = 0.170 * clamp(sun_and_bridge.w, 0.24, 1.0);
         let alpha = clamp(
             base_col.a * edge_feather * center_clear * shafts * sun_and_bridge.w,
             0.0,
-            0.082,
+            peak_cap,
         );
         return vec4<f32>(glow, alpha);
     }
@@ -204,55 +205,58 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let nz = 0.095 * (w1 * 0.42 - w2 * 0.58) + 0.062 * w3 * rad_dir.y + 0.048 * w4 * tang_dir.y;
     let n_water = normalize(vec3<f32>(nx, 1.0, nz));
 
-    let depth_t = smoothstep(0.5, 13.0, bank_dist);
-    let shallow_aqua = vec3<f32>(0.058, 0.875, 0.865);
-    let mid_turquoise = vec3<f32>(0.020, 0.505, 0.860);
-    let deep_sapphire = vec3<f32>(0.007, 0.115, 0.535);
-    let shelf_col = mix(shallow_aqua, mid_turquoise, smoothstep(0.0, 0.52, depth_t));
-    var water_col = mix(shelf_col, deep_sapphire, smoothstep(0.34, 1.0, depth_t));
-    water_col = mix(water_col, vec3<f32>(0.005, 0.065, 0.290), under_bridge * 0.82);
+    let depth_t = smoothstep(0.4, 11.8, bank_dist);
+    let trench_core = smoothstep(6.8, 13.6, bank_dist);
+    let shallow_aqua = vec3<f32>(0.035, 0.985, 0.935);
+    let mid_turquoise = vec3<f32>(0.014, 0.545, 0.885);
+    let deep_sapphire = vec3<f32>(0.002, 0.042, 0.345);
+    let shelf_col = mix(shallow_aqua, mid_turquoise, smoothstep(0.0, 0.46, depth_t));
+    var water_col = mix(shelf_col, deep_sapphire, smoothstep(0.28, 0.94, depth_t));
+    water_col = mix(water_col, vec3<f32>(0.001, 0.024, 0.195), trench_core * 0.46);
+    water_col = mix(water_col, vec3<f32>(0.002, 0.035, 0.220), under_bridge * 0.86);
 
     let caust = caustic_lattice(p * 0.145, t);
     let caust_fine = caustic_lattice(p * 0.26 + vec2<f32>(4.2, -3.1), -t * 0.90);
-    let shallow_focus = 1.0 - 0.58 * depth_t;
-    let caust_total = (caust * 0.95 + caust_fine * 0.58) * shallow_focus * (1.0 - 0.85 * under_bridge);
-    water_col = water_col + vec3<f32>(0.32, 0.96, 0.98) * caust_total * 0.88;
+    let shallow_focus = pow(1.0 - 0.78 * depth_t, 1.25);
+    let caust_total = (caust * 1.05 + caust_fine * 0.64) * shallow_focus * (1.0 - 0.85 * under_bridge);
+    water_col = water_col + vec3<f32>(0.36, 1.06, 1.04) * caust_total * 0.96;
 
-    let fresnel = pow(1.0 - clamp(dot(n_water, v_dir), 0.0, 1.0), 2.65);
-    let sky_reflect = mix(vec3<f32>(0.36, 0.72, 1.05), vec3<f32>(0.86, 0.84, 0.96), 0.28);
-    water_col = mix(water_col, sky_reflect, fresnel * 0.48 * (1.0 - 0.60 * under_bridge));
+    let fresnel = pow(1.0 - clamp(dot(n_water, v_dir), 0.0, 1.0), 2.85);
+    let sky_reflect = mix(vec3<f32>(0.34, 0.72, 1.04), vec3<f32>(0.84, 0.84, 0.96), 0.24);
+    let fresnel_weight = (0.30 - 0.18 * trench_core) * (1.0 - 0.65 * under_bridge);
+    water_col = mix(water_col, sky_reflect, fresnel * fresnel_weight);
 
     let sun_dir = normalize(vec3<f32>(-0.58, 0.72, 0.38));
     let half_v = normalize(sun_dir + v_dir);
     let ndoth = max(dot(n_water, half_v), 0.0);
-    let spec_broad = pow(ndoth, 20.0);
+    let spec_broad = pow(ndoth, 22.0);
     let spec_band = pow(ndoth, 64.0);
     let glint_cell = caustic_lattice(p * 0.29 + vec2<f32>(t * 0.62, -t * 0.48), t * 1.45);
     let glint_spark = pow(ndoth, 11.0) * smoothstep(0.20, 0.56, glint_cell);
     let sun_vis = 1.0 - 0.92 * under_bridge;
-    water_col = water_col + vec3<f32>(0.54, 0.90, 1.04) * spec_broad * 0.62 * sun_vis;
-    water_col = water_col + vec3<f32>(2.45, 2.15, 1.48) * (spec_band * 2.8 + glint_spark * 1.95) * sun_vis;
+    water_col = water_col + vec3<f32>(0.50, 0.88, 1.04) * spec_broad * 0.56 * sun_vis;
+    water_col = water_col + vec3<f32>(2.55, 2.22, 1.52) * (spec_band * 2.8 + glint_spark * 2.05) * sun_vis;
 
     let foam_n = fbm2(vec2<f32>(theta * 32.0 + t * 0.28, r * 0.45 - t * 0.92));
     let scallop = 0.5 + 0.5 * sin(theta * 44.0 + t * 1.45 + foam_n * 3.0);
-    let lip_width = 3.10 + 1.25 * foam_n + 0.50 * scallop;
-    let bank_foam = (1.0 - smoothstep(lip_width * 0.68, lip_width, bank_dist))
-        * (1.0 - 0.28 * under_bridge);
-    let lap_wave = 5.4 + 1.05 * sin(t * 1.32 + theta * 9.0 + foam_n * 2.3);
-    let lap_ring = (1.0 - smoothstep(0.0, 0.92, abs(bank_dist - lap_wave)))
-        * (0.50 + 0.52 * foam_n)
-        * (1.0 - 0.55 * under_bridge);
-    let pier_rip = (1.0 - smoothstep(0.0, 0.90, abs(pier_dist - (2.8 + 0.75 * sin(t * 1.65 + r * 0.45)))))
-        * (1.0 - smoothstep(1.5, 9.0, bank_dist))
-        * 0.82;
+    let lip_width = 3.65 + 1.35 * foam_n + 0.58 * scallop;
+    let bank_foam = (1.0 - smoothstep(lip_width * 0.64, lip_width, bank_dist))
+        * (1.0 - 0.24 * under_bridge);
+    let lap_wave = 6.1 + 1.10 * sin(t * 1.32 + theta * 9.0 + foam_n * 2.3);
+    let lap_ring = (1.0 - smoothstep(0.0, 1.08, abs(bank_dist - lap_wave)))
+        * (0.62 + 0.54 * foam_n)
+        * (1.0 - 0.50 * under_bridge);
+    let pier_rip = (1.0 - smoothstep(0.0, 1.05, abs(pier_dist - (2.9 + 0.78 * sin(t * 1.65 + r * 0.45)))))
+        * (1.0 - smoothstep(1.5, 9.6, bank_dist))
+        * 0.92;
     let pier_collar = max(
-        pier_flank * (0.88 + 0.42 * foam_n),
-        max(pier_arch_foot * (0.90 + 0.34 * scallop), pier_rip),
+        pier_flank * (0.96 + 0.44 * foam_n),
+        max(pier_arch_foot * (0.96 + 0.38 * scallop), pier_rip),
     );
-    let foam = clamp(bank_foam * 1.35 + lap_ring + pier_collar * 1.28, 0.0, 1.0);
+    let foam = clamp(bank_foam * 1.48 + lap_ring * 1.15 + pier_collar * 1.42, 0.0, 1.0);
 
-    let foam_col = vec3<f32>(0.98, 1.00, 1.04);
+    let foam_col = vec3<f32>(1.04, 1.06, 1.10);
     let final_col = mix(water_col, foam_col, foam);
-    let alpha = clamp(0.90 + 0.09 * foam + 0.06 * fresnel + 0.04 * under_bridge, 0.88, 0.995);
+    let alpha = clamp(0.92 + 0.08 * foam + 0.05 * fresnel + 0.04 * under_bridge, 0.90, 0.996);
     return vec4<f32>(final_col, alpha);
 }

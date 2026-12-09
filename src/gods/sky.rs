@@ -108,14 +108,15 @@ pub(crate) fn cloud_puff_is_sightline_safe(eye: Vec3, far: f32, pos: Vec3, reach
                 86.0 + 36.0 * ops::powf(c.max(0.0), 1.35),
                 -62.0 - 260.0 * c,
             );
-            let t = ((arc_pt - eye).dot(seg) / len2).clamp(0.0, 1.0);
+            let deity_crown = arc_pt + Vec3::Y * 14.0;
+            let t = ((deity_crown - eye).dot(seg) / len2).clamp(0.0, 1.0);
             let closest = eye + seg * t;
-            let clearance = if closest.y >= arc_pt.y + 42.0 {
-                52.0
+            let clearance = if closest.y >= arc_pt.y - 12.0 {
+                58.0
             } else {
-                138.0
+                24.0
             };
-            if closest.distance(arc_pt) <= clearance + reach {
+            if closest.distance(deity_crown) <= clearance + reach {
                 return false;
             }
         }
@@ -154,25 +155,65 @@ fn cumulus_puff_mesh(sun_dir: Vec3) -> Mesh {
     let mut mesh = Sphere::new(1.0).mesh().ico(3).unwrap();
     mesh.asset_usage = RenderAssetUsages::default();
     let sun = sun_dir.normalize_or_zero();
+
+    if let Some(VertexAttributeValues::Float32x3(positions)) =
+        mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+    {
+        for p in positions.iter_mut() {
+            let orig_y = p[1];
+            if orig_y < -0.16 {
+                let depth = (-0.16 - orig_y).clamp(0.0, 0.84);
+                let flare = 1.0 + 0.08 * (depth / 0.84);
+                p[0] *= flare;
+                p[2] *= flare;
+                p[1] = -0.16 - depth * 0.22;
+            } else {
+                let dome = ((orig_y + 0.16) / 1.16).clamp(0.0, 1.0);
+                let crown_taper = 1.0 - 0.05 * dome * dome;
+                p[0] *= crown_taper;
+                p[2] *= crown_taper;
+            }
+            let len = Vec3::from_array(*p).length();
+            if len > 1.0 {
+                p[0] /= len;
+                p[1] /= len;
+                p[2] /= len;
+            }
+        }
+    }
+
+    if let Some(VertexAttributeValues::Float32x3(normals)) =
+        mesh.attribute_mut(Mesh::ATTRIBUTE_NORMAL)
+    {
+        for n in normals.iter_mut() {
+            let mut nv = Vec3::from_array(*n).normalize_or_zero();
+            if nv.y < -0.16 {
+                let flat_t = ((-0.16 - nv.y) / 0.72).clamp(0.0, 1.0);
+                nv = nv.lerp(Vec3::NEG_Y, flat_t * 0.74).normalize_or_zero();
+                *n = nv.to_array();
+            }
+        }
+    }
+
     let colors: Vec<[f32; 4]> = match mesh.attribute(Mesh::ATTRIBUTE_NORMAL) {
         Some(VertexAttributeValues::Float32x3(normals)) => normals
             .iter()
             .map(|&n| {
                 let nv = Vec3::from_array(n).normalize_or_zero();
-                let up_t = ((nv.y + 0.44) / 1.38).clamp(0.0, 1.0);
+                let up_t = ((nv.y + 0.34) / 1.28).clamp(0.0, 1.0);
                 let up_smooth = up_t * up_t * (3.0 - 2.0 * up_t);
                 let sun_kiss = nv.dot(sun).max(0.0);
-                let sun_rim = sun_kiss.powf(1.50);
-                let shadow_lavender = Vec3::new(0.22, 0.31, 0.77);
-                let mid_periwinkle = Vec3::new(0.58, 0.72, 0.98);
-                let top_warm_ivory = Vec3::new(1.04, 1.00, 0.94);
-                let rim_golden = Vec3::new(1.22, 0.93, 0.58);
-                let body = shadow_lavender
-                    .lerp(mid_periwinkle, (up_smooth * 1.16).min(1.0))
-                    .lerp(top_warm_ivory, up_smooth.powi(2));
+                let sun_rim = sun_kiss.powf(1.38);
+                let base_lavender = Vec3::new(0.30, 0.43, 0.86);
+                let mid_periwinkle = Vec3::new(0.60, 0.74, 0.99);
+                let top_warm_ivory = Vec3::new(1.06, 1.01, 0.93);
+                let rim_golden = Vec3::new(1.36, 0.98, 0.56);
+                let body = base_lavender
+                    .lerp(mid_periwinkle, (up_smooth * 1.20).min(1.0))
+                    .lerp(top_warm_ivory, up_smooth.powf(1.75));
                 let lit = body.lerp(
                     rim_golden,
-                    (0.58 * sun_rim * (0.22 + 0.78 * up_smooth)).min(0.90),
+                    (0.72 * sun_rim * (0.18 + 0.82 * up_smooth)).min(0.94),
                 );
                 [lit.x, lit.y, lit.z, 1.0]
             })
@@ -284,91 +325,72 @@ fn build_cumulus_cluster(
     tallness: f32,
 ) -> Vec<(Vec3, Quat, Vec3)> {
     let mut puffs = Vec::with_capacity(9);
-    let base_yaw = rng.random_range(-0.68..0.68);
-    let base_roll = rng.random_range(-0.14..0.14);
-    let stretch_x = rng.random_range(0.86..1.34);
-    let turret_bias = rng.random_range(-0.34..0.28);
+    let base_yaw = rng.random_range(-0.42..0.42);
+    let stretch_x = rng.random_range(1.02..1.38);
+    let turret_bias = rng.random_range(-0.32..0.28);
+    let base_y = heart.y - 0.30 * size * tallness;
+
+    let main_sy = size * 0.96 * tallness;
     puffs.push((
-        heart + Vec3::new(turret_bias * size * 0.35, 0.24 * size * tallness, 0.0),
-        Quat::from_euler(
-            EulerRot::YXZ,
-            base_yaw,
-            rng.random_range(-0.08..0.08),
-            base_roll,
+        Vec3::new(
+            heart.x + turret_bias * size * 0.36,
+            base_y + 0.345 * main_sy,
+            heart.z,
         ),
-        Vec3::new(size * 0.98 * stretch_x, size * 0.90 * tallness, size * 0.88),
+        Quat::from_rotation_y(base_yaw),
+        Vec3::new(size * 1.06 * stretch_x, main_sy, size * 0.90),
     ));
+
     for side in [-1.0_f32, 1.0] {
-        let shoulder = size * rng.random_range(0.64..0.98);
+        let shoulder = size * rng.random_range(0.70..0.98);
+        let sh_sy = shoulder * rng.random_range(0.68..0.86) * tallness;
         puffs.push((
-            heart
-                + Vec3::new(
-                    side * size * rng.random_range(0.58..0.98) * stretch_x,
-                    rng.random_range(-0.06..0.10) * size * tallness,
-                    rng.random_range(-0.32..0.32) * size,
-                ),
-            Quat::from_euler(
-                EulerRot::YXZ,
-                base_yaw + side * rng.random_range(0.15..0.42),
-                rng.random_range(-0.10..0.10),
-                -side * rng.random_range(0.04..0.16),
-            ),
             Vec3::new(
-                shoulder * rng.random_range(0.92..1.22),
-                shoulder * rng.random_range(0.68..0.88) * tallness,
-                shoulder * rng.random_range(0.80..0.96),
+                heart.x + side * size * rng.random_range(0.66..1.04) * stretch_x,
+                base_y + 0.345 * sh_sy,
+                heart.z + rng.random_range(-0.28..0.28) * size,
+            ),
+            Quat::from_rotation_y(base_yaw + side * rng.random_range(0.12..0.34)),
+            Vec3::new(
+                shoulder * rng.random_range(1.04..1.30),
+                sh_sy,
+                shoulder * rng.random_range(0.82..0.96),
             ),
         ));
-        let flank = size * rng.random_range(0.44..0.76);
+
+        let flank = size * rng.random_range(0.52..0.80);
+        let fl_sy = flank * rng.random_range(0.42..0.58) * tallness;
         puffs.push((
-            heart
-                + Vec3::new(
-                    side * size * rng.random_range(1.18..1.68) * stretch_x,
-                    rng.random_range(-0.26..-0.10) * size * tallness,
-                    rng.random_range(-0.36..0.36) * size,
-                ),
-            Quat::from_euler(
-                EulerRot::YXZ,
-                base_yaw - side * rng.random_range(0.12..0.38),
-                0.0,
-                side * 0.08,
-            ),
             Vec3::new(
-                flank * rng.random_range(1.06..1.36),
-                flank * rng.random_range(0.50..0.68) * tallness,
-                flank * 0.84,
+                heart.x + side * size * rng.random_range(1.26..1.76) * stretch_x,
+                base_y + 0.345 * fl_sy,
+                heart.z + rng.random_range(-0.30..0.30) * size,
             ),
+            Quat::from_rotation_y(base_yaw - side * rng.random_range(0.10..0.30)),
+            Vec3::new(flank * rng.random_range(1.22..1.52), fl_sy, flank * 0.86),
         ));
     }
+
     for k in 0..4 {
-        let ang = k as f32 * 1.57 + rng.random_range(-0.52..0.52);
+        let ang = k as f32 * 1.57 + rng.random_range(-0.48..0.48);
         let (s, c) = ops::sin_cos(ang);
-        let turret = size * rng.random_range(0.44..0.82);
-        let lift = if k == 0 {
-            rng.random_range(0.42..0.70)
+        let turret = size * rng.random_range(0.52..0.86);
+        let height_mul = if k == 0 {
+            rng.random_range(1.02..1.26)
         } else if k == 1 {
-            rng.random_range(0.24..0.50)
+            rng.random_range(0.84..1.08)
         } else {
-            rng.random_range(-0.18..0.18)
+            rng.random_range(0.52..0.76)
         };
+        let t_sy = turret * height_mul * tallness;
         puffs.push((
-            heart
-                + Vec3::new(
-                    c * size * rng.random_range(0.28..0.86),
-                    lift * size * tallness,
-                    s * size * rng.random_range(0.20..0.62),
-                ),
-            Quat::from_euler(
-                EulerRot::YXZ,
-                ang * 0.45,
-                rng.random_range(-0.12..0.12),
-                rng.random_range(-0.14..0.14),
-            ),
             Vec3::new(
-                turret * rng.random_range(0.86..1.12),
-                turret * rng.random_range(0.76..1.04) * tallness,
-                turret * 0.90,
+                heart.x + c * size * rng.random_range(0.28..0.92),
+                base_y + 0.345 * t_sy,
+                heart.z + s * size * rng.random_range(0.18..0.56),
             ),
+            Quat::from_rotation_y(ang * 0.38),
+            Vec3::new(turret * rng.random_range(0.94..1.22), t_sy, turret * 0.90),
         ));
     }
     puffs
@@ -392,13 +414,24 @@ fn spawn_cumulus_cloud_sea(
 
     for idx in 0..16 {
         let u = (idx as f32 / 15.0) * 2.0 - 1.0;
-        let center_dip = (1.0 - (u.abs() / 0.68).min(1.0)) * 124.0;
-        let z = -680.0 - (1.0 - u * u) * 340.0 - (idx % 3) as f32 * 85.0;
-        let x = u * 940.0 + rng.random_range(-32.0..32.0);
-        let y = -292.0 - center_dip - (idx % 2) as f32 * 22.0;
-        let size = rng.random_range(66.0..92.0);
-        let puffs = build_cumulus_cluster(&mut rng, Vec3::new(x, y, z), size, 0.78);
+        let center_dip = (1.0 - (u.abs() / 0.72).min(1.0)) * 54.0;
+        let z = -720.0 - (1.0 - u * u) * 320.0 - (idx % 3) as f32 * 82.0;
+        let x = u * 920.0 + rng.random_range(-28.0..28.0);
+        let y = -172.0 - center_dip - (idx % 2) as f32 * 18.0;
+        let size = rng.random_range(64.0..88.0);
+        let puffs = build_cumulus_cluster(&mut rng, Vec3::new(x, y, z), size, 0.74);
         try_spawn_cluster(commands, eye, far, puff_mesh, mats.mid, &puffs);
+    }
+
+    for gap_idx in 0..14 {
+        let u = (gap_idx as f32 / 13.0) * 2.0 - 1.0;
+        let z = -980.0 - (1.0 - u * u * 0.6) * 360.0 - (gap_idx % 2) as f32 * 110.0;
+        let x = u * 780.0 + rng.random_range(-26.0..26.0);
+        let y = -148.0 - (1.0 - u.abs()) * 32.0 - (gap_idx % 3) as f32 * 14.0;
+        let size = rng.random_range(68.0..94.0);
+        let puffs = build_cumulus_cluster(&mut rng, Vec3::new(x, y, z), size, 0.70);
+        let mat = if gap_idx % 2 == 0 { mats.mid } else { mats.far };
+        try_spawn_cluster(commands, eye, far, puff_mesh, mat, &puffs);
     }
 
     let mut under_sea = 0;
@@ -423,23 +456,23 @@ fn spawn_cumulus_cloud_sea(
 
     for side in [-1.0_f32, 1.0] {
         for slot in 0..4 {
-            let z = 125.0 - slot as f32 * 135.0;
-            let x = side * (382.0 + slot as f32 * 42.0);
-            let y = -256.0 - slot as f32 * 18.0;
-            let size = 62.0 + slot as f32 * 6.0;
-            let puffs = build_cumulus_cluster(&mut rng, Vec3::new(x, y, z), size, 0.82);
+            let z = 110.0 - slot as f32 * 135.0;
+            let x = side * (418.0 + slot as f32 * 40.0);
+            let y = -284.0 - slot as f32 * 18.0;
+            let size = 58.0 + slot as f32 * 6.0;
+            let puffs = build_cumulus_cluster(&mut rng, Vec3::new(x, y, z), size, 0.78);
             try_spawn_cluster(commands, eye, far, puff_mesh, mats.near, &puffs);
         }
     }
 
     for band in 0..18 {
         let u = (band as f32 / 17.0) * 2.0 - 1.0;
-        let center_dip = (1.0 - (u.abs() / 0.72).min(1.0)) * 235.0;
+        let center_dip = (1.0 - (u.abs() / 0.72).min(1.0)) * 135.0;
         let z = -1580.0 - (1.0 - u * u * 0.5) * 520.0 - (band % 3) as f32 * 145.0;
         let x = u * (-z) * 0.70;
-        let y = -345.0 - center_dip + u.abs() * 38.0 - (band % 2) as f32 * 24.0;
+        let y = -255.0 - center_dip + u.abs() * 32.0 - (band % 2) as f32 * 22.0;
         let size = rng.random_range(96.0..132.0);
-        let puffs = build_cumulus_cluster(&mut rng, Vec3::new(x, y, z), size, 0.76);
+        let puffs = build_cumulus_cluster(&mut rng, Vec3::new(x, y, z), size, 0.72);
         try_spawn_cluster(commands, eye, far, puff_mesh, mats.far, &puffs);
     }
 

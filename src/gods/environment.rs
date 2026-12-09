@@ -526,31 +526,52 @@ fn cloud_collar_puff_mesh() -> Mesh {
     let mut mesh = Sphere::new(1.0).mesh().ico(3).unwrap();
     mesh.asset_usage = RenderAssetUsages::default();
     let sun = Vec3::new(-0.58, 0.72, 0.38).normalize();
-    let colors: Vec<[f32; 4]> = match mesh.attribute(Mesh::ATTRIBUTE_NORMAL) {
-        Some(VertexAttributeValues::Float32x3(normals)) => normals
-            .iter()
-            .map(|&n| {
-                let nv = Vec3::from_array(n).normalize_or_zero();
-                let up_t = ((nv.y + 0.44) / 1.38).clamp(0.0, 1.0);
-                let up_smooth = up_t * up_t * (3.0 - 2.0 * up_t);
-                let sun_kiss = nv.dot(sun).max(0.0);
-                let sun_rim = sun_kiss.powf(1.55);
-                let deep_periwinkle = Vec3::new(0.24, 0.34, 0.78);
-                let mid_lavender_blue = Vec3::new(0.62, 0.74, 0.98);
-                let top_ivory = Vec3::new(1.04, 1.00, 0.95);
-                let rim_gold = Vec3::new(1.18, 0.94, 0.64);
-                let body = deep_periwinkle
-                    .lerp(mid_lavender_blue, (up_smooth * 1.18).min(1.0))
-                    .lerp(top_ivory, up_smooth.powi(2));
-                let lit = body.lerp(
-                    rim_gold,
-                    (0.54 * sun_rim * (0.25 + 0.75 * up_smooth)).min(0.88),
-                );
-                [lit.x, lit.y, lit.z, 1.0]
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
+    if let Some(VertexAttributeValues::Float32x3(positions)) =
+        mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+    {
+        for p in positions.iter_mut() {
+            if p[1] < -0.16 {
+                let depth = (-0.16 - p[1]).clamp(0.0, 0.84);
+                p[1] = -0.16 - depth * 0.22;
+                let skirt = 1.0 + 0.08 * (depth / 0.84);
+                p[0] = (p[0] * skirt).clamp(-0.99, 0.99);
+                p[2] = (p[2] * skirt).clamp(-0.99, 0.99);
+            }
+        }
+    }
+    let mut colors: Vec<[f32; 4]> = Vec::new();
+    if let (
+        Some(VertexAttributeValues::Float32x3(positions)),
+        Some(VertexAttributeValues::Float32x3(normals)),
+    ) = (
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION),
+        mesh.attribute(Mesh::ATTRIBUTE_NORMAL),
+    ) {
+        colors.reserve(positions.len());
+        for (pos, n) in positions.iter().zip(normals.iter()) {
+            let py = pos[1];
+            let base_blend = smooth01((-0.10 - py) / 0.24);
+            let nv = Vec3::from_array(*n)
+                .lerp(Vec3::NEG_Y, base_blend * 0.72)
+                .normalize_or_zero();
+            let up_t = ((py + 0.34) / 1.28).clamp(0.0, 1.0);
+            let up_smooth = up_t * up_t * (3.0 - 2.0 * up_t);
+            let sun_kiss = nv.dot(sun).max(0.0);
+            let sun_rim = sun_kiss.powf(1.42);
+            let base_lavender = Vec3::new(0.32, 0.44, 0.86);
+            let mid_lavender_blue = Vec3::new(0.62, 0.75, 0.99);
+            let top_ivory = Vec3::new(1.06, 1.01, 0.93);
+            let rim_gold = Vec3::new(1.32, 0.98, 0.58);
+            let body = base_lavender
+                .lerp(mid_lavender_blue, (up_smooth * 1.22).min(1.0))
+                .lerp(top_ivory, up_smooth.powi(2));
+            let lit = body.lerp(
+                rim_gold,
+                (0.68 * sun_rim * (0.18 + 0.82 * up_smooth)).min(0.92),
+            );
+            colors.push([lit.x, lit.y, lit.z, 1.0]);
+        }
+    }
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
     mesh
 }
@@ -592,15 +613,15 @@ pub(crate) fn init_environment_art(
             ..default()
         }),
         orchard_peach: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(255, 184, 34),
-            emissive: LinearRgba::rgb(0.42, 0.22, 0.03),
-            perceptual_roughness: 0.24,
+            base_color: Color::srgb_u8(255, 178, 32),
+            emissive: LinearRgba::rgb(0.08, 0.04, 0.01),
+            perceptual_roughness: 0.22,
             ..default()
         }),
         orchard_berry: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(255, 52, 146),
-            emissive: LinearRgba::rgb(0.42, 0.06, 0.20),
-            perceptual_roughness: 0.24,
+            base_color: Color::srgb_u8(246, 48, 138),
+            emissive: LinearRgba::rgb(0.08, 0.01, 0.04),
+            perceptual_roughness: 0.22,
             ..default()
         }),
         blossom_pink: materials.add(StandardMaterial {
@@ -876,13 +897,13 @@ pub(crate) fn spawn_plaza_embankments_and_cliffs<F>(
     }
 
     let canal_sand_bed = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(22, 196, 198),
-        perceptual_roughness: 0.84,
+        base_color: Color::srgb_u8(26, 232, 222),
+        perceptual_roughness: 0.80,
         ..default()
     });
     let canal_deep_trench = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(6, 38, 128),
-        perceptual_roughness: 0.88,
+        base_color: Color::srgb_u8(3, 18, 86),
+        perceptual_roughness: 0.90,
         ..default()
     });
     commands.spawn((
@@ -1107,6 +1128,108 @@ fn spawn_irregular_rim_outcrops_and_vines(
                 .with_rotation(Quat::from_rotation_y(yaw + k as f32 * 0.35))
                 .with_scale(Vec3::new(w, 2.4 + (k % 2) as f32 * 0.8, 5.4)),
         ));
+    }
+
+    for k in 0..64 {
+        let h1 = stone_hash(k, 13);
+        let h2 = stone_hash(k, 29);
+        let h3 = stone_hash(k, 47);
+        let deg = (k as f32 + 0.18 + 0.64 * h1) * (360.0 / 64.0);
+        if waterfall_degs.iter().any(|&w| {
+            let mut d = (deg - w).rem_euclid(360.0);
+            if d > 180.0 {
+                d = 360.0 - d;
+            }
+            d < 7.8
+        }) {
+            continue;
+        }
+        let (s, c) = ops::sin_cos(deg.to_radians());
+        let yaw = ops::atan2(c, -s);
+        let r_turf = 239.4 + 3.4 * h2;
+        let turf_w = 8.4 + 5.6 * h3;
+        let turf_d = 4.0 + 2.8 * h1;
+        let turf_mat = match k % 3 {
+            0 => env_art.moss_turf.clone(),
+            1 => env_art.shade_canopy.clone(),
+            _ => env_art.sun_clover.clone(),
+        };
+        commands.spawn((
+            Mesh3d(ico_mesh.clone()),
+            MeshMaterial3d(turf_mat),
+            Transform::from_xyz(r_turf * c, 0.08 + 0.20 * h2, -r_turf * s)
+                .with_rotation(Quat::from_rotation_y(yaw + 0.18 * (h1 - 0.5)))
+                .with_scale(Vec3::new(turf_w, 0.74 + 0.36 * h3, turf_d)),
+        ));
+
+        if k % 3 != 2 {
+            let r_stone = 237.8 + 3.0 * h3;
+            let stone_w = 3.4 + 3.2 * h1;
+            let stone_h = 1.45 + 1.65 * h2;
+            let stone_d = 2.6 + 2.2 * h3;
+            let rock_mat = match (k / 2) % 3 {
+                0 => cliff_stone.clone(),
+                1 => warm_cliff_rock.clone(),
+                _ => env_art.ashlar_dark.clone(),
+            };
+            let pos = Vec3::new(r_stone * c, 0.35 * stone_h, -r_stone * s);
+            commands
+                .spawn((
+                    Transform::from_translation(pos).with_rotation(Quat::from_rotation_y(yaw)),
+                    Visibility::default(),
+                ))
+                .with_children(|curb| {
+                    curb.spawn((
+                        Mesh3d(ico_mesh.clone()),
+                        MeshMaterial3d(rock_mat.clone()),
+                        Transform::from_rotation(Quat::from_euler(
+                            EulerRot::YXZ,
+                            0.45 * (h1 - 0.5),
+                            0.18 * (h2 - 0.5),
+                            0.24 * (h3 - 0.5),
+                        ))
+                        .with_scale(Vec3::new(stone_w, stone_h, stone_d)),
+                    ));
+                    curb.spawn((
+                        Mesh3d(ico_mesh.clone()),
+                        MeshMaterial3d(env_art.moss_turf.clone()),
+                        Transform::from_xyz(0.15 * stone_w, 0.56 * stone_h, -0.10 * stone_d)
+                            .with_scale(Vec3::new(stone_w * 0.72, 0.38, stone_d * 0.68)),
+                    ));
+                    if k % 2 == 0 {
+                        curb.spawn((
+                            Mesh3d(block_mesh.clone()),
+                            MeshMaterial3d(kit.sandstone.clone()),
+                            Transform::from_xyz(-stone_w * 0.72, -0.10 * stone_h, -0.25)
+                                .with_rotation(Quat::from_euler(EulerRot::YXZ, 0.25, 0.12, -0.16))
+                                .with_scale(Vec3::new(
+                                    stone_w * 0.85,
+                                    stone_h * 0.78,
+                                    stone_d * 0.92,
+                                )),
+                        ));
+                    }
+                    for blade in 0..3 {
+                        let bx = (blade as f32 - 1.0) * 0.95;
+                        curb.spawn((
+                            Mesh3d(cone_mesh.clone()),
+                            MeshMaterial3d(if blade == 1 {
+                                env_art.sun_clover.clone()
+                            } else {
+                                env_art.shade_canopy.clone()
+                            }),
+                            Transform::from_xyz(stone_w * 0.62 + bx, 0.75, -0.65)
+                                .with_rotation(Quat::from_euler(
+                                    EulerRot::XYZ,
+                                    -0.16,
+                                    0.0,
+                                    (blade as f32 - 1.0) * -0.24,
+                                ))
+                                .with_scale(Vec3::new(0.46, 2.25 + 0.55 * h2, 0.46)),
+                        ));
+                    }
+                });
+        }
     }
 }
 
@@ -1755,8 +1878,53 @@ pub(crate) fn spawn_outer_ring_walkways_and_orchards<S>(
     }
 
     let wedge_scale = (8.0 / deity_count.max(8) as f32).clamp(0.52, 1.0);
+    let sector_span = TAU / deity_count as f32;
+    let prom_steps = if deity_count <= 10 { 19 } else { 11 };
 
     for d in 0..deity_count {
+        let theta0 = d as f32 * sector_span;
+        let apron_margin = (21.5 / (TOTEM_RING_RADIUS * sector_span)).clamp(0.11, 0.28);
+        for step in 0..prom_steps {
+            let u = apron_margin
+                + (1.0 - 2.0 * apron_margin) * (step as f32 / (prom_steps - 1).max(1) as f32);
+            let theta_p = theta0 + u * sector_span;
+            let (sin_p, cos_p) = ops::sin_cos(theta_p);
+            let r_p = TOTEM_RING_RADIUS - 24.0 * ops::sin_cos(PI * u).0;
+            let dr_du = -24.0 * PI * ops::sin_cos(PI * u).1;
+            let dir_p = Vec2::new(cos_p, sin_p);
+            let tang_p = Vec2::new(-sin_p, cos_p);
+            let curve_tan = (tang_p * (r_p * sector_span) + dir_p * dr_du).normalize_or_zero();
+            let stone_yaw = ops::atan2(curve_tan.x, -curve_tan.y);
+            let wobble = if step % 2 == 0 { 0.48 } else { -0.48 };
+            let pt = ground_pt(centre + dir_p * (r_p + wobble));
+            let p_mat = match (step + d) % 3 {
+                0 => sandstone_mat.clone(),
+                1 => temple_stone_mat.clone(),
+                _ => kit.marble.clone(),
+            };
+            commands.spawn((
+                sector_marker(),
+                Mesh3d(block_mesh.clone()),
+                MeshMaterial3d(p_mat),
+                Transform::from_xyz(pt.x, 0.048, pt.z)
+                    .with_rotation(Quat::from_rotation_y(
+                        stone_yaw + (step % 3) as f32 * 0.04 - 0.04,
+                    ))
+                    .with_scale(Vec3::new(5.4 * wedge_scale, 0.14, 6.0 * wedge_scale)),
+            ));
+            if step % 3 == 1 {
+                let curb_side = if step % 2 == 0 { 3.1 } else { -3.1 } * wedge_scale;
+                let curb_pt = ground_pt(centre + dir_p * (r_p + curb_side));
+                commands.spawn((
+                    sector_marker(),
+                    Mesh3d(ico_mesh.clone()),
+                    MeshMaterial3d(env_art.moss_turf.clone()),
+                    Transform::from_xyz(curb_pt.x, 0.16, curb_pt.z)
+                        .with_scale(Vec3::new(1.55, 0.34, 1.35)),
+                ));
+            }
+        }
+
         let mid_theta = TAU * (d as f32 + 0.5) / deity_count as f32;
         let (sin_m, cos_m) = ops::sin_cos(mid_theta);
         let radial = Vec2::new(cos_m, sin_m);
@@ -1779,7 +1947,7 @@ pub(crate) fn spawn_outer_ring_walkways_and_orchards<S>(
                     env_art,
                     cone_mesh,
                     ico_mesh,
-                    Vec3::new(-14.5 * wedge_scale, 0.0, -14.0),
+                    Vec3::new(-16.0 * wedge_scale, 0.0, -14.5),
                     tree_h,
                     peach_primary,
                 );
@@ -1788,7 +1956,7 @@ pub(crate) fn spawn_outer_ring_walkways_and_orchards<S>(
                     env_art,
                     cone_mesh,
                     ico_mesh,
-                    Vec3::new(15.0 * wedge_scale, 0.0, -10.5),
+                    Vec3::new(16.5 * wedge_scale, 0.0, -11.0),
                     tree_h * 0.90,
                     !peach_primary,
                 );
@@ -1798,40 +1966,135 @@ pub(crate) fn spawn_outer_ring_walkways_and_orchards<S>(
                         env_art,
                         cone_mesh,
                         ico_mesh,
-                        Vec3::new(1.5 * wedge_scale, 0.0, 14.5),
+                        Vec3::new(2.0 * wedge_scale, 0.0, 12.5),
                         tree_h * 0.78,
+                        peach_primary,
+                    );
+                    spawn_mini_orchard_tree(
+                        wedge,
+                        env_art,
+                        cone_mesh,
+                        ico_mesh,
+                        Vec3::new(-31.5 * wedge_scale, 0.0, 6.5),
+                        tree_h * 0.68,
+                        !peach_primary,
+                    );
+                    spawn_mini_orchard_tree(
+                        wedge,
+                        env_art,
+                        cone_mesh,
+                        ico_mesh,
+                        Vec3::new(32.0 * wedge_scale, 0.0, 8.5),
+                        tree_h * 0.66,
                         peach_primary,
                     );
                 }
 
+                for spur in 0..4 {
+                    let sz = 22.0 - spur as f32 * 6.8;
+                    let sx = if spur % 2 == 0 { 0.45 } else { -0.45 } * wedge_scale;
+                    wedge.spawn((
+                        Mesh3d(block_mesh.clone()),
+                        MeshMaterial3d(if spur % 2 == 0 {
+                            sandstone_mat.clone()
+                        } else {
+                            temple_stone_mat.clone()
+                        }),
+                        Transform::from_xyz(sx, 0.04, sz)
+                            .with_rotation(Quat::from_rotation_y(spur as f32 * 0.06 - 0.08))
+                            .with_scale(Vec3::new(3.8 * wedge_scale, 0.10, 3.4)),
+                    ));
+                }
+
                 for seg in -1..=1 {
-                    let x_w = seg as f32 * 7.2 * wedge_scale;
+                    let x_w = seg as f32 * 7.4 * wedge_scale;
                     wedge.spawn((
                         Mesh3d(block_mesh.clone()),
                         MeshMaterial3d(sandstone_mat.clone()),
-                        Transform::from_xyz(x_w, 1.05, -22.5)
+                        Transform::from_xyz(x_w, 1.05, -24.0)
                             .with_rotation(Quat::from_rotation_y(seg as f32 * 0.08))
-                            .with_scale(Vec3::new(6.8 * wedge_scale, 2.1, 1.5)),
+                            .with_scale(Vec3::new(7.0 * wedge_scale, 2.1, 1.5)),
                     ));
                     wedge.spawn((
                         Mesh3d(block_mesh.clone()),
                         MeshMaterial3d(env_art.moss_turf.clone()),
-                        Transform::from_xyz(x_w, 2.22, -22.5)
+                        Transform::from_xyz(x_w, 2.22, -24.0)
                             .with_rotation(Quat::from_rotation_y(seg as f32 * 0.08))
-                            .with_scale(Vec3::new(7.1 * wedge_scale, 0.35, 1.8)),
+                            .with_scale(Vec3::new(7.3 * wedge_scale, 0.35, 1.8)),
                     ));
                 }
 
+                if deity_count <= 12 {
+                    for &(fx, fz, fyaw, flen) in &[
+                        (-20.5 * wedge_scale, 31.5_f32, 0.22_f32, 13.5 * wedge_scale),
+                        (20.5 * wedge_scale, 31.5_f32, -0.22_f32, 13.5 * wedge_scale),
+                        (
+                            -26.5 * wedge_scale,
+                            -19.5_f32,
+                            -0.18_f32,
+                            12.0 * wedge_scale,
+                        ),
+                        (26.5 * wedge_scale, -19.5_f32, 0.18_f32, 12.0 * wedge_scale),
+                    ] {
+                        spawn_rustic_wooden_fence(wedge, kit, Vec3::new(fx, 0.0, fz), fyaw, flen);
+                    }
+
+                    for &(rx, rz, rscale, rflip) in &[
+                        (-34.0 * wedge_scale, 24.5_f32, 1.05_f32, false),
+                        (33.5 * wedge_scale, 22.5_f32, 0.96_f32, true),
+                        (-29.5 * wedge_scale, -11.5_f32, 0.92_f32, true),
+                        (30.5 * wedge_scale, -10.5_f32, 1.00_f32, false),
+                        (-11.5 * wedge_scale, 41.0_f32, 0.84_f32, false),
+                        (12.5 * wedge_scale, 40.0_f32, 0.82_f32, true),
+                    ] {
+                        spawn_mossy_rock_outcrop(
+                            wedge,
+                            kit,
+                            Vec3::new(rx, 0.0, rz),
+                            rscale * wedge_scale,
+                            rflip,
+                        );
+                    }
+                }
+
+                for &(gx, gz, gsc) in &[
+                    (-26.0 * wedge_scale, 38.0_f32, 1.05_f32),
+                    (25.5 * wedge_scale, 37.0_f32, 1.00),
+                    (-6.5 * wedge_scale, 44.5_f32, 0.95),
+                    (7.5 * wedge_scale, 43.5_f32, 0.92),
+                    (-38.0 * wedge_scale, 15.0_f32, 1.12),
+                    (37.5 * wedge_scale, 16.0_f32, 1.08),
+                    (-15.5 * wedge_scale, 28.5_f32, 0.94),
+                    (16.0 * wedge_scale, 28.0_f32, 0.96),
+                    (-35.0 * wedge_scale, -4.0_f32, 1.10),
+                    (34.5 * wedge_scale, -3.5_f32, 1.06),
+                    (-22.0 * wedge_scale, -25.0_f32, 1.15),
+                    (22.5 * wedge_scale, -24.5_f32, 1.12),
+                    (-8.0 * wedge_scale, -29.0_f32, 1.04),
+                    (8.5 * wedge_scale, -28.5_f32, 1.02),
+                ] {
+                    spawn_tall_grass_tuft(
+                        wedge,
+                        env_art,
+                        cone_mesh,
+                        ico_mesh,
+                        Vec3::new(gx, 0.0, gz),
+                        gsc,
+                    );
+                }
+
                 for &(hx, hz, blossom_kind) in &[
-                    (-8.5 * wedge_scale, 18.0_f32, 0_u8),
-                    (9.5 * wedge_scale, 16.5_f32, 1),
-                    (-18.0 * wedge_scale, 4.0_f32, 2),
-                    (17.5 * wedge_scale, 5.5_f32, 3),
+                    (-9.5 * wedge_scale, 18.0_f32, 0_u8),
+                    (10.5 * wedge_scale, 16.5_f32, 1),
+                    (-20.0 * wedge_scale, 3.5_f32, 2),
+                    (19.5 * wedge_scale, 5.0_f32, 3),
+                    (-31.0 * wedge_scale, 33.0_f32, 1),
+                    (30.5 * wedge_scale, 32.0_f32, 0),
                 ] {
                     wedge.spawn((
                         Mesh3d(ico_mesh.clone()),
                         MeshMaterial3d(env_art.moss_turf.clone()),
-                        Transform::from_xyz(hx, 1.35, hz).with_scale(Vec3::new(3.3, 1.9, 2.8)),
+                        Transform::from_xyz(hx, 1.35, hz).with_scale(Vec3::new(3.6, 2.0, 3.1)),
                     ));
                     let b_mat = match (blossom_kind as usize + d) % 4 {
                         0 => env_art.blossom_pink.clone(),
@@ -1839,30 +2102,34 @@ pub(crate) fn spawn_outer_ring_walkways_and_orchards<S>(
                         2 => env_art.blossom_cyan.clone(),
                         _ => env_art.blossom_ivory.clone(),
                     };
-                    for b in 0..4 {
-                        let ba = b as f32 * FRAC_PI_2 + 0.35;
+                    for b in 0..5 {
+                        let ba = b as f32 * (TAU / 5.0) + 0.35;
                         let (sb, cb) = ops::sin_cos(ba);
                         wedge.spawn((
                             Mesh3d(ico_mesh.clone()),
                             MeshMaterial3d(b_mat.clone()),
-                            Transform::from_xyz(hx + 1.55 * cb, 2.28, hz + 1.35 * sb)
-                                .with_scale(Vec3::splat(0.72)),
+                            Transform::from_xyz(hx + 1.72 * cb, 2.34, hz + 1.48 * sb)
+                                .with_scale(Vec3::splat(0.78)),
                             NotShadowCaster,
                         ));
                     }
                 }
 
                 for &(fx, fz, f_kind) in &[
-                    (-22.0 * wedge_scale, 19.0_f32, 0_usize),
-                    (21.5 * wedge_scale, 20.5_f32, 1),
-                    (-11.0 * wedge_scale, 28.0_f32, 2),
-                    (12.0 * wedge_scale, 27.5_f32, 3),
-                    (0.0, -3.5_f32, 1),
+                    (-23.0 * wedge_scale, 19.5_f32, 0_usize),
+                    (22.5 * wedge_scale, 20.5_f32, 1),
+                    (-11.5 * wedge_scale, 35.5_f32, 2),
+                    (12.5 * wedge_scale, 34.5_f32, 3),
+                    (0.0, 42.5_f32, 0),
+                    (-38.5 * wedge_scale, 26.5_f32, 2),
+                    (38.0 * wedge_scale, 25.5_f32, 3),
+                    (-15.0 * wedge_scale, -21.0_f32, 1),
+                    (15.5 * wedge_scale, -20.5_f32, 0),
                 ] {
                     wedge.spawn((
                         Mesh3d(ico_mesh.clone()),
                         MeshMaterial3d(env_art.sun_clover.clone()),
-                        Transform::from_xyz(fx, 0.14, fz).with_scale(Vec3::new(2.2, 0.32, 1.9)),
+                        Transform::from_xyz(fx, 0.16, fz).with_scale(Vec3::new(2.85, 0.38, 2.45)),
                     ));
                     let fl_mat = match (f_kind + d) % 4 {
                         0 => env_art.blossom_pink.clone(),
@@ -1870,31 +2137,45 @@ pub(crate) fn spawn_outer_ring_walkways_and_orchards<S>(
                         2 => env_art.blossom_cyan.clone(),
                         _ => env_art.blossom_ivory.clone(),
                     };
-                    for p in 0..3 {
-                        let pa = p as f32 * 2.09 + d as f32 * 0.5;
+                    for p in 0..5 {
+                        let pa = p as f32 * (TAU / 5.0) + d as f32 * 0.5;
                         let (sp, cp) = ops::sin_cos(pa);
                         wedge.spawn((
                             Mesh3d(ico_mesh.clone()),
                             MeshMaterial3d(fl_mat.clone()),
-                            Transform::from_xyz(fx + 0.95 * cp, 0.42, fz + 0.95 * sp)
-                                .with_scale(Vec3::new(0.62, 0.42, 0.62)),
+                            Transform::from_xyz(fx + 1.28 * cp, 0.48, fz + 1.15 * sp)
+                                .with_scale(Vec3::new(0.74, 0.48, 0.74)),
                             NotShadowCaster,
                         ));
                     }
+                    wedge.spawn((
+                        Mesh3d(ico_mesh.clone()),
+                        MeshMaterial3d(env_art.blossom_gold.clone()),
+                        Transform::from_xyz(fx, 0.56, fz).with_scale(Vec3::new(0.64, 0.46, 0.64)),
+                        NotShadowCaster,
+                    ));
                 }
 
-                if d % 2 == 1 && deity_count <= 12 {
-                    spawn_market_stall(wedge, kit, Vec3::new(0.0, 0.0, -8.5), wedge_scale);
-                } else {
+                if deity_count <= 12 {
                     let _ = tangent;
+                    if d % 2 == 1 {
+                        spawn_market_stall(wedge, kit, Vec3::new(0.0, 0.0, -6.5), wedge_scale);
+                    } else {
+                        spawn_market_stall(
+                            wedge,
+                            kit,
+                            Vec3::new(0.0, 0.0, -6.5),
+                            wedge_scale * 0.88,
+                        );
+                    }
                     spawn_fruit_crate(
                         wedge,
                         env_art,
                         block_mesh,
                         ico_mesh,
                         wood_mat,
-                        Vec3::new(-3.2 * wedge_scale, 0.0, -7.5),
-                        true,
+                        Vec3::new(-9.8 * wedge_scale, 0.0, 2.5),
+                        peach_primary,
                     );
                     spawn_fruit_crate(
                         wedge,
@@ -1902,12 +2183,136 @@ pub(crate) fn spawn_outer_ring_walkways_and_orchards<S>(
                         block_mesh,
                         ico_mesh,
                         wood_mat,
-                        Vec3::new(3.0 * wedge_scale, 0.0, -6.2),
-                        false,
+                        Vec3::new(9.6 * wedge_scale, 0.0, 3.2),
+                        !peach_primary,
                     );
                 }
             });
     }
+}
+
+fn spawn_rustic_wooden_fence(
+    parent: &mut ChildSpawnerCommands,
+    kit: SharedEnvKit<'_>,
+    pos: Vec3,
+    yaw: f32,
+    length: f32,
+) {
+    parent
+        .spawn((
+            Transform::from_translation(pos).with_rotation(Quat::from_rotation_y(yaw)),
+            Visibility::default(),
+        ))
+        .with_children(|fence| {
+            for post in -1_i32..=1 {
+                let px = post as f32 * 0.48 * length;
+                fence.spawn((
+                    Mesh3d(kit.cyl.clone()),
+                    MeshMaterial3d(kit.env.orchard_bark.clone()),
+                    Transform::from_xyz(px, 1.35, 0.0)
+                        .with_rotation(Quat::from_rotation_z(post as f32 * 0.04))
+                        .with_scale(Vec3::new(0.46, 2.7, 0.46)),
+                ));
+            }
+            for &ry in &[0.95_f32, 1.95] {
+                fence.spawn((
+                    Mesh3d(kit.block.clone()),
+                    MeshMaterial3d(kit.wood.clone()),
+                    Transform::from_xyz(0.0, ry, 0.0).with_scale(Vec3::new(length, 0.34, 0.32)),
+                ));
+            }
+        });
+}
+
+fn spawn_mossy_rock_outcrop(
+    parent: &mut ChildSpawnerCommands,
+    kit: SharedEnvKit<'_>,
+    pos: Vec3,
+    scale: f32,
+    flip: bool,
+) {
+    let sx = if flip { -1.0_f32 } else { 1.0_f32 };
+    parent
+        .spawn((
+            Transform::from_translation(pos).with_scale(Vec3::splat(scale)),
+            Visibility::default(),
+        ))
+        .with_children(|rock| {
+            rock.spawn((
+                Mesh3d(kit.env.contact_shadow.clone()),
+                MeshMaterial3d(kit.env.contact_shadow_mat.clone()),
+                Transform::from_xyz(0.0, 0.05, 0.0).with_scale(Vec3::splat(4.8)),
+                NotShadowCaster,
+            ));
+            rock.spawn((
+                Mesh3d(kit.ico.clone()),
+                MeshMaterial3d(kit.env.ashlar_dark.clone()),
+                Transform::from_xyz(-0.7 * sx, 1.35, 0.0)
+                    .with_rotation(Quat::from_euler(EulerRot::YXZ, 0.35 * sx, 0.18, -0.22 * sx))
+                    .with_scale(Vec3::new(3.1, 2.2, 2.5)),
+            ));
+            rock.spawn((
+                Mesh3d(kit.ico.clone()),
+                MeshMaterial3d(kit.sandstone.clone()),
+                Transform::from_xyz(1.8 * sx, 0.92, 0.65)
+                    .with_rotation(Quat::from_euler(EulerRot::YXZ, -0.4 * sx, -0.15, 0.25 * sx))
+                    .with_scale(Vec3::new(2.2, 1.5, 1.9)),
+            ));
+            rock.spawn((
+                Mesh3d(kit.ico.clone()),
+                MeshMaterial3d(kit.env.moss_turf.clone()),
+                Transform::from_xyz(-0.5 * sx, 2.35, 0.1).with_scale(Vec3::new(2.3, 0.68, 1.85)),
+            ));
+            for b in 0..3 {
+                let bx = (b as f32 - 1.0) * 0.85;
+                rock.spawn((
+                    Mesh3d(kit.cone.clone()),
+                    MeshMaterial3d(kit.env.shade_canopy.clone()),
+                    Transform::from_xyz(1.2 * sx + bx, 1.35, -1.25)
+                        .with_rotation(Quat::from_rotation_z((b as f32 - 1.0) * -0.25))
+                        .with_scale(Vec3::new(0.45, 2.7, 0.45)),
+                ));
+            }
+        });
+}
+
+fn spawn_tall_grass_tuft(
+    parent: &mut ChildSpawnerCommands,
+    env_art: &EnvironmentArt,
+    cone_mesh: &Handle<Mesh>,
+    ico_mesh: &Handle<Mesh>,
+    pos: Vec3,
+    scale: f32,
+) {
+    parent
+        .spawn((
+            Transform::from_translation(pos).with_scale(Vec3::splat(scale)),
+            Visibility::default(),
+        ))
+        .with_children(|tuft| {
+            tuft.spawn((
+                Mesh3d(ico_mesh.clone()),
+                MeshMaterial3d(env_art.shade_canopy.clone()),
+                Transform::from_xyz(0.0, 0.18, 0.0).with_scale(Vec3::new(1.85, 0.42, 1.75)),
+            ));
+            for blade in 0..5 {
+                let ang = blade as f32 * (TAU / 5.0) + 0.25;
+                let (sb, cb) = ops::sin_cos(ang);
+                let h = if blade % 2 == 0 { 3.35 } else { 2.55 };
+                let mat = match blade % 3 {
+                    0 => env_art.shade_canopy.clone(),
+                    1 => env_art.moss_turf.clone(),
+                    _ => env_art.sun_clover.clone(),
+                };
+                tuft.spawn((
+                    Mesh3d(cone_mesh.clone()),
+                    MeshMaterial3d(mat),
+                    Transform::from_xyz(0.55 * cb, 0.48 * h, 0.55 * sb)
+                        .with_rotation(Quat::from_euler(EulerRot::YXZ, -ang, 0.0, -0.28))
+                        .with_scale(Vec3::new(0.48, h, 0.42)),
+                ));
+            }
+        });
 }
 
 fn spawn_market_stall(
@@ -2218,54 +2623,35 @@ fn spawn_pillar_cumulus_bank(
         -1.0_f32
     };
     let lean = ((variant * 37 % 11) as f32 - 5.0) * 0.06;
-    let tower_shift = flip * (0.24 + (variant % 3) as f32 * 0.14);
-    let tail_stretch = 1.18 + (variant % 4) as f32 * 0.16;
+    let tower_shift = flip * (0.20 + (variant % 3) as f32 * 0.14);
+    let tail_stretch = 1.24 + (variant % 4) as f32 * 0.14;
+    let base_y = heart.y - breadth * 0.24;
 
-    let puffs: [(f32, f32, f32, f32, f32, f32); 14] = [
-        (tower_shift * 0.5, 1.4, 3.8, 0.88, 0.64, 0.80),
-        (tower_shift, 5.4, 4.4, 0.66, 0.66, 0.64),
-        (-flip * 0.52, 3.1, 4.8, 0.62, 0.54, 0.60),
-        (-flip * 0.94, -0.5, 2.8, 0.80, 0.52, 0.72),
-        (flip * 0.86, -0.9, 3.4, 0.74, 0.46, 0.68),
-        (-flip * 1.56 * tail_stretch, -2.8, 1.6, 0.64, 0.36, 0.56),
-        (flip * 1.38, -2.2, 2.2, 0.58, 0.42, 0.54),
-        (tower_shift + flip * 0.46, 3.8, 2.2, 0.54, 0.52, 0.52),
-        (-flip * 0.24, -3.8, 3.6, 0.82, 0.38, 0.70),
-        (flip * 0.52, -4.6, 2.4, 0.64, 0.34, 0.58),
-        (-flip * 1.12, 1.6, 5.6, 0.50, 0.44, 0.48),
-        (flip * 1.04, 1.0, 5.2, 0.48, 0.40, 0.46),
-        (
-            -flip * (2.08 + (variant % 2) as f32 * 0.28),
-            -4.2,
-            0.8,
-            0.44,
-            0.28,
-            0.40,
-        ),
-        (
-            flip * (1.88 + ((variant + 1) % 3) as f32 * 0.22),
-            -0.6,
-            4.2,
-            0.42,
-            0.30,
-            0.38,
-        ),
+    let puffs: [(f32, f32, f32, f32, f32); 13] = [
+        (0.0, 3.2, 1.38, 0.36, 0.96),
+        (-flip * 0.96, 2.4, 1.12, 0.34, 0.84),
+        (flip * 0.94, 2.8, 1.08, 0.32, 0.80),
+        (-flip * 1.72 * tail_stretch, 1.4, 0.82, 0.26, 0.64),
+        (flip * 1.62, 1.8, 0.78, 0.26, 0.62),
+        (tower_shift * 0.55, 3.8, 0.94, 0.78, 0.84),
+        (tower_shift, 4.4, 0.68, 0.98, 0.66),
+        (-flip * 0.56, 4.6, 0.70, 0.66, 0.64),
+        (flip * 0.58, 3.6, 0.66, 0.60, 0.60),
+        (-flip * 1.18, 3.8, 0.56, 0.48, 0.52),
+        (flip * 1.14, 3.4, 0.54, 0.44, 0.50),
+        (-flip * 2.15 * tail_stretch, 0.8, 0.52, 0.22, 0.46),
+        (flip * 2.04, 1.2, 0.50, 0.22, 0.44),
     ];
 
-    for (k, (ox, oy, oz, sx, sy, sz)) in puffs.into_iter().enumerate() {
-        let jitter_y = ops::sin_cos((variant * 7 + k * 5) as f32 * 0.9).0 * 1.15;
-        let yaw = lean + (k as f32 - 6.0) * 0.14 * flip;
-        let roll = ops::sin_cos((variant * 3 + k) as f32 * 1.3).1 * 0.10;
+    for (k, (ox, oz, sx, sy, sz)) in puffs.into_iter().enumerate() {
+        let yaw = lean + (k as f32 - 6.0) * 0.12 * flip;
+        let py = base_y + 0.35 * breadth * sy;
         sky.spawn((
             Mesh3d(env_art.cloud_wisp_mesh.clone()),
             MeshMaterial3d(env_art.cloud_wisp_mat.clone()),
-            Transform::from_xyz(
-                heart.x + ox * breadth,
-                heart.y + oy + jitter_y,
-                heart.z + oz,
-            )
-            .with_rotation(Quat::from_euler(EulerRot::YXZ, yaw, 0.0, roll))
-            .with_scale(Vec3::new(breadth * sx, breadth * sy, breadth * sz)),
+            Transform::from_xyz(heart.x + ox * breadth, py, heart.z + oz)
+                .with_rotation(Quat::from_rotation_y(yaw))
+                .with_scale(Vec3::new(breadth * sx, breadth * sy, breadth * sz)),
             NotShadowCaster,
         ));
     }
