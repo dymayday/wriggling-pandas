@@ -175,7 +175,7 @@ pub(super) fn tail_points(layout: &Layout) -> Vec<Vec3> {
         .collect()
 }
 
-fn hull_face(face: [usize; 3], hull: Vec2) -> (Vec3, Vec3) {
+pub(super) fn hull_face(face: [usize; 3], hull: Vec2) -> (Vec3, Vec3) {
     let size = Vec3::new(hull.x, hull.x, hull.y);
     let [a, b, c] = face.map(|point| HULL_POINTS[point] * size);
     ((b - a).cross(c - a).normalize(), a)

@@ -5,6 +5,7 @@ use bevy::prelude::*;
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
+use super::space::{FOG_END, MAX_ROAM};
 use super::strokes::{NEGATIVE, POSITIVE, shade};
 use crate::minds::abyss::BOX;
 
@@ -25,8 +26,8 @@ const CRYSTAL_SIDES: u32 = 6;
 const CRYSTAL_TIP: f32 = 0.3;
 const CRYSTAL_GLOW: f32 = 4.0;
 
-const SEABED_SIZE: Vec2 = Vec2::new(12_000.0, 8_000.0);
-const SEABED_MIDDLE: f32 = -2_000.0;
+const SEABED_SIZE: Vec2 = Vec2::splat(2.0 * (MAX_ROAM + FOG_END));
+const SEABED_MIDDLE: f32 = 0.0;
 const SAND: Color = Color::srgb(0.08, 0.14, 0.3);
 const STONE: Color = Color::srgb(0.12, 0.13, 0.22);
 
@@ -355,5 +356,12 @@ mod tests {
             assert!(half.y < half.x.min(half.z), "{prop:?} {half}");
             assert_eq!(at.rotation, Quat::from_rotation_y(prop.turn));
         }
+    }
+
+    #[test]
+    fn seabed_edges_stay_beyond_fog_end_from_roam_sphere() {
+        let half = SEABED_SIZE / 2.0;
+        assert!(half.x - MAX_ROAM >= FOG_END);
+        assert!(half.y - MAX_ROAM - SEABED_MIDDLE.abs() >= FOG_END);
     }
 }

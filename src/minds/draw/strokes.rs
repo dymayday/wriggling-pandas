@@ -4,7 +4,7 @@ use fluffy_penguin::activation::isrlu;
 
 use super::effects::{flare, lunge_trail, respawn_ring, shards, shown_state, stalk};
 use super::layout::{HULL_EDGES, HULL_POINTS, Layout};
-use super::space::{light_at, to_scene};
+use super::space::{light_from, to_scene};
 use super::{BROW, Built, angler_pose, body_pose, body_scale, since};
 use crate::minds::abyss::{Abyss, CONTROL_COUNT, sanitized};
 use crate::minds::angler::AnglerState;
@@ -229,30 +229,40 @@ pub(super) fn body_strokes(
     }
 }
 
-pub(super) fn frame_strokes(abyss: &Abyss, bodies: &[Built], out: &mut Vec<Stroke>) {
+pub(super) fn frame_strokes(abyss: &Abyss, bodies: &[Built], eye: Vec3, out: &mut Vec<Stroke>) {
     out.clear();
     let tick = abyss.tick;
     for (slot, (creature, built)) in abyss.creatures.iter().zip(bodies).enumerate() {
         let body = body_pose(creature, built.plan.genes, tick);
-        let light = light_at(body.translation);
-        let live = Live {
-            senses: &built.senses,
-            alpha: built.alpha,
-            tick,
-            slot,
-            flare: flare(since(creature.last_meal, tick)),
-        };
-        body_strokes(&built.plan, &built.layout, &live, &body, light, out);
+        let light = light_from(eye, body.translation);
+        if light > 0.0 {
+            let live = Live {
+                senses: &built.senses,
+                alpha: built.alpha,
+                tick,
+                slot,
+                flare: flare(since(creature.last_meal, tick)),
+            };
+            body_strokes(&built.plan, &built.layout, &live, &body, light, out);
+        }
         if let Some((_, place)) = creature.last_catch {
             let (place, caught) = (to_scene(place), since(creature.last_catch, tick));
-            shards(place, caught, light_at(place), out);
-            let reach = body_scale(built.plan.genes) * built.layout.hull.y / 2.0;
-            respawn_ring(body.translation, reach, caught, light, out);
+            let shard_light = light_from(eye, place);
+            if shard_light > 0.0 {
+                shards(place, caught, shard_light, out);
+            }
+            if light > 0.0 {
+                let reach = body_scale(built.plan.genes) * built.layout.hull.y / 2.0;
+                respawn_ring(body.translation, reach, caught, light, out);
+            }
         }
     }
     for angler in &abyss.anglers {
         let body = angler_pose(angler);
-        let light = light_at(body.translation);
+        let light = light_from(eye, body.translation);
+        if light <= 0.0 {
+            continue;
+        }
         let lure = to_scene(angler.lure());
         stalk(body.transform_point(BROW), lure, light, out);
         if let (AnglerState::Lunging, Some(lunge)) = (shown_state(angler, tick), &angler.lunge) {
@@ -273,7 +283,7 @@ mod tests {
         fresh, grown, links_like, neuron_with_id, output, plan, reciprocal, rest,
         strike_that_catches_at_once, tangled,
     };
-    use crate::minds::draw::space::body_transform;
+    use crate::minds::draw::space::{EYE, body_transform, light_at};
     use crate::world::{WORLD_SIZE, World};
 
     const HUES: [LinearRgba; 8] = [
@@ -984,7 +994,7 @@ mod tests {
             kind: Kind::Ring,
         };
         let mut out = vec![stale; 3];
-        frame_strokes(abyss, bodies, &mut out);
+        frame_strokes(abyss, bodies, EYE, &mut out);
         assert!(!out.contains(&stale));
         out
     }
@@ -1174,5 +1184,9 @@ mod tests {
                 .iter()
                 .all(|stroke| stroke.color.alpha == 1.0)
         );
+
+        let mut fogged = Vec::new();
+        frame_strokes(&abyss, &bodies, Vec3::new(0.0, 0.0, 4500.0), &mut fogged);
+        assert!(fogged.is_empty());
     }
 }

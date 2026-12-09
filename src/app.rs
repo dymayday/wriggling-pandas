@@ -60,6 +60,7 @@ pub struct AppKeys;
 pub struct KeyCapture {
     pub suppress_fly_keys: bool,
     pub consume_escape: bool,
+    pub gen_input_handled: bool,
 }
 
 /// Where saves go. A resource so tests can point it at a temporary directory.
@@ -670,14 +671,19 @@ fn typed_digit(event: &KeyboardInput) -> Option<char> {
 fn keys<W: World>(
     mut game: ResMut<Game<W>>,
     (mut speed, mut time): (ResMut<Speed>, ResMut<Time<Fixed>>),
-    (dir, capture): (Res<SaveDir>, Option<Res<KeyCapture>>),
+    (dir, mut capture): (Res<SaveDir>, Option<ResMut<KeyCapture>>),
     mut events: MessageReader<KeyboardInput>,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
     mut panels: Query<(&Panel, &mut Visibility)>,
 ) {
-    let fly_captured = capture.as_deref().is_some_and(|c| c.suppress_fly_keys);
-    let escape_captured = capture.as_deref().is_some_and(|c| c.consume_escape);
+    let (fly_captured, escape_captured) = capture
+        .as_deref_mut()
+        .map(|c| {
+            c.gen_input_handled = false;
+            (c.suppress_fly_keys, c.consume_escape)
+        })
+        .unwrap_or((false, false));
     let game = &mut *game;
     for event in events.read() {
         if event.state != ButtonState::Pressed {
@@ -702,6 +708,9 @@ fn keys<W: World>(
         }
 
         if let Some(buf) = &mut game.gen_input {
+            if let Some(state) = capture.as_deref_mut() {
+                state.gen_input_handled = true;
+            }
             if let Some(digit) = typed_digit(event) {
                 buf.push(digit);
                 continue;
@@ -768,7 +777,12 @@ fn keys<W: World>(
                     info!("Finishing round...");
                 }
             }
-            "g" => game.gen_input = Some(String::new()),
+            "g" => {
+                game.gen_input = Some(String::new());
+                if let Some(state) = capture.as_deref_mut() {
+                    state.gen_input_handled = true;
+                }
+            }
             "?" => toggle_panel(&mut panels, Panel::Controls),
             "r" => {
                 // Per mode and side: files are named by specimen and generation only.
@@ -1722,5 +1736,73 @@ mod tests {
             (render_dir::<Pair>(0), render_dir::<Pair>(1)),
             ("tmp/pair/left/".into(), "tmp/pair/right/".into())
         );
+    }
+
+    #[test]
+    fn key_capture_suppresses_fly_keys_and_tracks_gen_input() {
+        let dir = temp_dir("key-capture-minds");
+        let mut app = test_app::<Garden>(&dir, Duration::ZERO);
+        app.insert_resource(KeyCapture {
+            suppress_fly_keys: true,
+            ..default()
+        });
+
+        press(&mut app, letter("e"));
+        press(&mut app, letter("s"));
+        assert_eq!(game(&app).fast_forward, None);
+        assert_eq!(last_save::<Garden>(&dir), None);
+
+        app.world_mut().resource_mut::<Game<Garden>>().gen_input = Some(String::from("5"));
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::Escape,
+            logical_key: Key::Escape,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::KeyE,
+            logical_key: letter("e"),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.update();
+        assert_eq!(game(&app).gen_input, None);
+        assert_eq!(game(&app).fast_forward, None);
+        assert!(app.world().resource::<KeyCapture>().gen_input_handled);
+
+        app.world_mut()
+            .resource_mut::<KeyCapture>()
+            .suppress_fly_keys = false;
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::KeyG,
+            logical_key: letter("g"),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::KeyF,
+            logical_key: letter("f"),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::Escape,
+            logical_key: Key::Escape,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.update();
+        assert_eq!(game(&app).gen_input, None);
+        assert!(app.world().resource::<KeyCapture>().gen_input_handled);
     }
 }
