@@ -518,10 +518,11 @@ fn steer(
     });
     if buttons.just_pressed(MouseButton::Left) {
         *grab = under_cursor;
-    } else if !buttons.pressed(MouseButton::Left) {
-        *grab = None;
     } else if let (Some(grabbed), Some(now)) = (*grab, under_cursor) {
         next.look = dragged(next.look, grabbed, now, full_radius);
+    }
+    if !buttons.pressed(MouseButton::Left) {
+        *grab = None;
     }
 
     let resets = keys
@@ -1631,6 +1632,19 @@ mod tests {
         assert_ne!(step(&mut app).look, Vec2::ZERO);
         assert!(under(&app, far + Vec2::new(-60.0, 45.0)).distance(grab) < 0.5);
         left_button(&mut app, ButtonState::Released);
+        step(&mut app);
+
+        point_at(&mut app, window, Some(first));
+        left_button(&mut app, ButtonState::Pressed);
+        step(&mut app);
+        let grab = under(&app, first);
+        point_at(&mut app, window, Some(second));
+        left_button(&mut app, ButtonState::Released);
+        let let_go = step(&mut app);
+        assert!(under(&app, second).distance(grab) < 0.5);
+        point_at(&mut app, window, Some(first));
+        assert_eq!(step(&mut app), let_go);
+
         turn_wheel(&mut app, MouseScrollUnit::Line, 3.0);
         let typing_over = step(&mut app);
         assert_ne!(typing_over, Lens::default());
@@ -1652,11 +1666,19 @@ mod tests {
         let mut windowless = test_app();
         windowless.update();
         turn_wheel(&mut windowless, MouseScrollUnit::Line, 3.0);
-        press_letter(&mut windowless, "z");
         left_button(&mut windowless, ButtonState::Pressed);
         windowless.update();
         windowless.update();
         assert_eq!(view(&windowless), Lens::default());
+        let moved = Lens {
+            zoom: 2.0,
+            look: Vec2::new(40.0, -30.0),
+        };
+        *windowless.world_mut().resource_mut::<Lens>() = moved;
+        press_letter(&mut windowless, "z");
+        windowless.update();
+        windowless.update();
+        assert_eq!(view(&windowless), moved);
     }
 
     #[test]
