@@ -109,14 +109,6 @@ impl Angler {
         tick: u32,
         rng: &mut StdRng,
     ) -> Option<usize> {
-        let rested = match self.state {
-            AnglerState::CoolingDown => COOLDOWN_TICKS,
-            AnglerState::Digesting => DIGEST_TICKS,
-            _ => u32::MAX,
-        };
-        if self.ticks >= rested {
-            self.enter(AnglerState::Cruising);
-        }
         if self.state == AnglerState::Cruising
             && let Some((target, by_lure)) = self.trigger(creatures, taken)
         {
@@ -131,6 +123,14 @@ impl Angler {
         };
         self.cruise(creatures, taken, speed, rng);
         self.ticks += 1;
+        let rested = match self.state {
+            AnglerState::CoolingDown => COOLDOWN_TICKS,
+            AnglerState::Digesting => DIGEST_TICKS,
+            _ => u32::MAX,
+        };
+        if self.ticks >= rested {
+            self.enter(AnglerState::Cruising);
+        }
         None
     }
 
@@ -539,8 +539,9 @@ mod tests {
             }
             digesting += 1;
         }
-        assert_eq!(digesting, DIGEST_TICKS + 1);
+        assert_eq!(digesting, DIGEST_TICKS);
         assert_eq!(abyss.anglers[0].state, AnglerState::Cruising);
+        assert!(abyss.anglers[0].hungry());
 
         let pitch = 45.0_f32.to_radians();
         let above = MIDDLE + Vec3::new(13.02, 73.86, 0.0);
@@ -571,7 +572,12 @@ mod tests {
                 cooled_pitch = a.pitch;
             }
         }
-        assert_eq!(cooling, COOLDOWN_TICKS + 1);
+        assert_eq!(cooling, COOLDOWN_TICKS);
+        assert!(abyss.anglers[0].hungry());
+        let a = &abyss.anglers[0];
+        abyss.creatures[0].pos =
+            (a.pos + a.frame().forward * 60.0).clamp(Vec3::splat(8.0), BOX - 8.0);
+        step(&mut abyss);
         let started = abyss.anglers[0].lunge.as_ref().unwrap().started;
         assert_eq!(started, abyss.tick);
         assert!(cooled_pitch.abs() <= CRUISE_PITCH, "{cooled_pitch}");

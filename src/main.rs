@@ -167,7 +167,6 @@ fn main() -> AppExit {
     })
 }
 
-/// Only the reef and the sumo take options: any word after another mode's word is refused.
 fn no_options(options: &[String]) -> Result<(), String> {
     match options.first() {
         None => Ok(()),
