@@ -1,8 +1,9 @@
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-use bevy::camera::Hdr;
 use bevy::camera::visibility::NoFrustumCulling;
+use bevy::camera::{Hdr, ShadowLodOrigin};
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
+use bevy::ecs::system::SystemParam;
 use bevy::light::NotShadowCaster;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
@@ -15,7 +16,11 @@ use crate::brains::arena::{
     ARENA_START_RADIUS, BOLT_RADIUS, BOLT_TTL, BREAK_TICKS, CombatEvent, EventKind, FIRE_COOLDOWN,
     Nebula, Ship,
 };
-use crate::brains::materials::{NebulaSkyMaterial, register_materials};
+use crate::brains::materials::{
+    BoundaryFieldMaterial, CrystalMaterial, NebulaSkyMaterial, PortalVortexMaterial,
+    register_materials,
+};
+use crate::brains::meshes::{crystal_rock_base_mesh, crystal_shard_mesh, portal_ring_mesh};
 use crate::brains::topology::{
     CONTROL_COUNT, CORE_RADIUS, DISH_COUNT, DISH_POSITIONS, Endpoint, HIDDEN_RADIUS,
     OUTPUT_POSITIONS, OUTPUT_RADIUS, SourcePod, unit_or_zero, vec_len,
@@ -36,15 +41,15 @@ const _: () = assert!(DESTROY_LIFETIME < BREAK_TICKS);
 
 const GOLDEN_ANGLE_DEG: f32 = 137.508;
 const DUST_MOTE_COUNT: usize = 80;
-const SPIRE_CLUSTERS: usize = 20;
+const PORTAL_PYLONS: usize = 16;
 const MAX_VFX_BURSTS: usize = 48;
 const SHARDS_PER_BURST: usize = 6;
 
-const SKY: Color = Color::srgb_u8(5, 6, 18);
+const SKY: Color = Color::srgb_u8(4, 5, 16);
 const AMBIENT_BRIGHTNESS: f32 = 140.0;
 const KEY_LIGHT: f32 = 6500.0;
 const RIM_LIGHT: f32 = 4200.0;
-const CYAN_VORTEX_LIGHT_INTENSITY: f32 = 2_400_000_000.0;
+const CYAN_VORTEX_LIGHT_INTENSITY: f32 = 2_800_000_000.0;
 const VIOLET_ACCENT_LIGHT_INTENSITY: f32 = 900_000_000.0;
 
 pub fn plugin(app: &mut App) {
@@ -85,6 +90,7 @@ pub fn plugin(app: &mut App) {
 pub fn camera(camera: &mut EntityCommands) {
     camera.insert((
         Camera3d::default(),
+        ShadowLodOrigin,
         Projection::from(PerspectiveProjection {
             fov: FIELD_OF_VIEW,
             far: FAR,
@@ -95,20 +101,23 @@ pub fn camera(camera: &mut EntityCommands) {
         Tonemapping::TonyMcMapface,
         DebandDither::Enabled,
         Bloom {
-            intensity: 0.22,
+            intensity: 0.17,
             low_frequency_boost: 0.65,
             low_frequency_boost_curvature: 0.90,
             high_pass_frequency: 1.0,
             prefilter: BloomPrefilter {
-                threshold: 1.15,
-                threshold_softness: 0.35,
+                threshold: 1.35,
+                threshold_softness: 0.28,
             },
             composite_mode: BloomCompositeMode::Additive,
             ..default()
         },
         DistanceFog {
-            color: Color::srgba(0.035, 0.028, 0.12, 1.0),
-            falloff: FogFalloff::ExponentialSquared { density: 0.00048 },
+            color: Color::srgba(0.032, 0.022, 0.11, 1.0),
+            falloff: FogFalloff::Linear {
+                start: 680.0,
+                end: 2350.0,
+            },
             ..default()
         },
     ));
@@ -136,6 +145,9 @@ impl BenchView {
 
 #[derive(Component)]
 struct BoundaryRing;
+
+#[derive(Component)]
+struct BoundaryField;
 
 #[derive(Component)]
 struct ShipRoot {
@@ -228,6 +240,8 @@ struct Art {
     shard_absorb: Handle<StandardMaterial>,
     shard_vital: Handle<StandardMaterial>,
     shard_core: Handle<StandardMaterial>,
+    portal_vortex_mat: Handle<PortalVortexMaterial>,
+    boundary_field_mat: Handle<BoundaryFieldMaterial>,
 
     glass_by_slot: Vec<Handle<StandardMaterial>>,
     bolt_pool_size: usize,
@@ -287,13 +301,118 @@ fn hdr_add_mat(
     })
 }
 
-fn setup(
-    mut commands: Commands,
-    mut art: ResMut<Art>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut sky_materials: ResMut<Assets<NebulaSkyMaterial>>,
+#[derive(SystemParam)]
+struct SceneAssets<'w> {
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<StandardMaterial>>,
+    sky_materials: ResMut<'w, Assets<NebulaSkyMaterial>>,
+    crystal_materials: ResMut<'w, Assets<CrystalMaterial>>,
+    vortex_materials: ResMut<'w, Assets<PortalVortexMaterial>>,
+    boundary_materials: ResMut<'w, Assets<BoundaryFieldMaterial>>,
+}
+
+struct CrystalPalette<'a> {
+    shard_mesh: &'a Handle<Mesh>,
+    rock_mesh: &'a Handle<Mesh>,
+    crystal_mats: &'a [Handle<CrystalMaterial>],
+    rock_mat: &'a Handle<CrystalMaterial>,
+}
+
+struct CrystalClusterSpec {
+    origin: Vec3,
+    up_dir: Vec3,
+    scale: f32,
+    shard_count: usize,
+    primary_mat: usize,
+}
+
+fn spawn_crystal_cluster(
+    commands: &mut Commands,
+    palette: &CrystalPalette<'_>,
+    spec: CrystalClusterSpec,
+    rng: &mut StdRng,
 ) {
+    let cluster_rot = Quat::from_rotation_arc(Vec3::Y, spec.up_dir.normalize_or_zero());
+    let rock_spin = Quat::from_rotation_y(rng.random_range(0.0..TAU));
+    commands.spawn((
+        Mesh3d(palette.rock_mesh.clone()),
+        MeshMaterial3d(palette.rock_mat.clone()),
+        Transform::from_translation(spec.origin)
+            .with_rotation(cluster_rot * rock_spin)
+            .with_scale(Vec3::new(
+                spec.scale * 0.40,
+                spec.scale * 0.56,
+                spec.scale * 0.40,
+            )),
+        NotShadowCaster,
+    ));
+
+    let count = spec.shard_count.max(1);
+    for idx in 0..count {
+        let is_hero = idx == 0;
+        let angle = if is_hero {
+            rng.random_range(0.0..TAU)
+        } else {
+            let step = TAU / (count - 1).max(1) as f32;
+            (idx - 1) as f32 * step + rng.random_range(-0.28..0.28)
+        };
+        let radial = if is_hero {
+            rng.random_range(0.0..spec.scale * 0.05)
+        } else {
+            rng.random_range(spec.scale * 0.11..spec.scale * 0.23)
+        };
+        let local_offset = Vec3::new(
+            angle.cos() * radial,
+            -spec.scale * 0.05,
+            angle.sin() * radial,
+        );
+        let tilt = if is_hero {
+            rng.random_range(0.04..0.14)
+        } else {
+            rng.random_range(0.20..0.46)
+        };
+        let tilt_axis = Vec3::new(-angle.sin(), 0.0, angle.cos());
+        let local_rot = Quat::from_axis_angle(tilt_axis, tilt)
+            * Quat::from_rotation_y(rng.random_range(0.0..TAU));
+
+        let height = if is_hero {
+            spec.scale * rng.random_range(1.20..1.48)
+        } else {
+            spec.scale * rng.random_range(0.56..1.04)
+        };
+        let radius = if is_hero {
+            spec.scale * rng.random_range(0.18..0.24)
+        } else {
+            spec.scale * rng.random_range(0.11..0.18)
+        };
+
+        let mat_idx = if is_hero || idx % 3 != 0 {
+            spec.primary_mat % palette.crystal_mats.len()
+        } else {
+            (spec.primary_mat + 1 + (idx / 3)) % palette.crystal_mats.len()
+        };
+
+        let world_pos = spec.origin + cluster_rot * local_offset;
+        commands.spawn((
+            Mesh3d(palette.shard_mesh.clone()),
+            MeshMaterial3d(palette.crystal_mats[mat_idx].clone()),
+            Transform::from_translation(world_pos)
+                .with_rotation(cluster_rot * local_rot)
+                .with_scale(Vec3::new(radius, height, radius)),
+            NotShadowCaster,
+        ));
+    }
+}
+
+fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
+    let SceneAssets {
+        mut meshes,
+        mut materials,
+        mut sky_materials,
+        mut crystal_materials,
+        mut vortex_materials,
+        mut boundary_materials,
+    } = assets;
     art.sphere = meshes.add(Sphere::new(1.0).mesh().uv(24, 16));
     art.cone = meshes.add(Cone::new(1.0, 2.0));
     art.cylinder = meshes.add(Cylinder::new(1.0, 1.0));
@@ -417,17 +536,17 @@ fn setup(
     art.flash_absorb = hdr_add_mat(
         &mut materials,
         Color::srgba_u8(110, 242, 255, 235),
-        LinearRgba::rgb(1.0, 5.5, 8.0),
+        LinearRgba::rgb(1.4, 7.6, 11.2),
     );
     art.flash_vital = hdr_add_mat(
         &mut materials,
         Color::srgba_u8(255, 110, 225, 240),
-        LinearRgba::rgb(8.5, 1.0, 5.5),
+        LinearRgba::rgb(13.5, 1.6, 9.0),
     );
     art.flash_core = hdr_add_mat(
         &mut materials,
         Color::srgba_u8(255, 220, 110, 245),
-        LinearRgba::rgb(9.5, 5.2, 0.8),
+        LinearRgba::rgb(15.5, 8.8, 1.4),
     );
     art.shard_absorb = hdr_emissive_mat(
         &mut materials,
@@ -483,11 +602,11 @@ fn setup(
         PointLight {
             color: Color::srgb_u8(45, 225, 255),
             intensity: CYAN_VORTEX_LIGHT_INTENSITY,
-            range: 1400.0,
+            range: 1500.0,
             shadow_maps_enabled: false,
             ..default()
         },
-        Transform::from_xyz(0.0, -210.0, -480.0),
+        Transform::from_xyz(0.0, -165.0, -425.0),
     ));
     commands.spawn((
         PointLight {
@@ -528,109 +647,271 @@ fn setup(
         ));
     }
 
-    let spire_mats = [
-        hdr_emissive_mat(
-            &mut materials,
-            Color::srgb_u8(28, 22, 72),
-            LinearRgba::rgb(0.08, 0.09, 0.30),
-            0.55,
-            0.22,
-        ),
-        hdr_emissive_mat(
-            &mut materials,
-            Color::srgb_u8(24, 54, 98),
-            LinearRgba::rgb(0.05, 0.22, 0.38),
-            0.52,
-            0.20,
-        ),
-        hdr_emissive_mat(
-            &mut materials,
-            Color::srgb_u8(58, 24, 96),
-            LinearRgba::rgb(0.22, 0.06, 0.36),
-            0.55,
-            0.22,
-        ),
+    let crystal_shard = meshes.add(crystal_shard_mesh());
+    let crystal_rock = meshes.add(crystal_rock_base_mesh());
+    let crystal_mats = [
+        crystal_materials.add(CrystalMaterial {
+            base_color: LinearRgba::rgb(0.032, 0.014, 0.145),
+            tip_color: LinearRgba::rgb(0.46, 0.15, 0.88),
+            rim_color: LinearRgba::rgb(0.44, 0.42, 1.05),
+            params: Vec4::new(2.5, 0.72, 0.34, 0.68),
+        }),
+        crystal_materials.add(CrystalMaterial {
+            base_color: LinearRgba::rgb(0.012, 0.044, 0.135),
+            tip_color: LinearRgba::rgb(0.08, 0.72, 0.96),
+            rim_color: LinearRgba::rgb(0.28, 0.92, 1.12),
+            params: Vec4::new(2.4, 0.76, 0.38, 0.72),
+        }),
+        crystal_materials.add(CrystalMaterial {
+            base_color: LinearRgba::rgb(0.018, 0.022, 0.155),
+            tip_color: LinearRgba::rgb(0.20, 0.34, 0.94),
+            rim_color: LinearRgba::rgb(0.24, 0.70, 1.08),
+            params: Vec4::new(2.6, 0.70, 0.32, 0.66),
+        }),
+        crystal_materials.add(CrystalMaterial {
+            base_color: LinearRgba::rgb(0.052, 0.012, 0.132),
+            tip_color: LinearRgba::rgb(0.68, 0.15, 0.78),
+            rim_color: LinearRgba::rgb(0.84, 0.36, 1.02),
+            params: Vec4::new(2.5, 0.70, 0.34, 0.65),
+        }),
     ];
-    for i in 0..SPIRE_CLUSTERS {
-        let side = if i % 2 == 0 { -1.0_f32 } else { 1.0 };
-        let t = (i / 2) as f32 / (SPIRE_CLUSTERS / 2).max(1) as f32;
-        let x = side * rng.random_range(340.0..540.0);
-        let z = -540.0 + t * 620.0 + rng.random_range(-35.0..35.0);
-        let y = rng.random_range(-190.0..120.0);
-        let base = Vec3::new(x, y, z);
-        for c in 0..3 {
-            let offset = Vec3::new(
-                rng.random_range(-28.0..28.0),
-                rng.random_range(-20.0..20.0),
-                rng.random_range(-28.0..28.0),
+    let rock_mat = crystal_materials.add(CrystalMaterial {
+        base_color: LinearRgba::rgb(0.008, 0.007, 0.026),
+        tip_color: LinearRgba::rgb(0.036, 0.024, 0.092),
+        rim_color: LinearRgba::rgb(0.12, 0.22, 0.44),
+        params: Vec4::new(3.4, 0.32, 0.04, 0.24),
+    });
+
+    let palette = CrystalPalette {
+        shard_mesh: &crystal_shard,
+        rock_mesh: &crystal_rock,
+        crystal_mats: &crystal_mats,
+        rock_mat: &rock_mat,
+    };
+
+    let cam_fwd = (AIM - EYE).normalize();
+    let cam_right = Vec3::X;
+    let cam_up = cam_right.cross(cam_fwd).normalize();
+    let cam_point =
+        |cx: f32, cy: f32, depth: f32| EYE + cam_right * cx + cam_up * cy + cam_fwd * depth;
+
+    let foreground_clusters = [
+        CrystalClusterSpec {
+            origin: cam_point(-254.0, -152.0, 325.0),
+            up_dir: cam_right * 0.42 + cam_up * 0.88 - cam_fwd * 0.10,
+            scale: 60.0,
+            shard_count: 5,
+            primary_mat: 0,
+        },
+        CrystalClusterSpec {
+            origin: cam_point(286.0, -166.0, 345.0),
+            up_dir: -cam_right * 0.46 + cam_up * 0.85 - cam_fwd * 0.10,
+            scale: 46.0,
+            shard_count: 4,
+            primary_mat: 1,
+        },
+        CrystalClusterSpec {
+            origin: cam_point(-278.0, 108.0, 340.0),
+            up_dir: cam_right * 0.56 - cam_up * 0.80 - cam_fwd * 0.10,
+            scale: 46.0,
+            shard_count: 4,
+            primary_mat: 2,
+        },
+        CrystalClusterSpec {
+            origin: cam_point(256.0, 150.0, 330.0),
+            up_dir: -cam_right * 0.44 - cam_up * 0.88 - cam_fwd * 0.10,
+            scale: 56.0,
+            shard_count: 5,
+            primary_mat: 3,
+        },
+    ];
+    for spec in foreground_clusters {
+        spawn_crystal_cluster(&mut commands, &palette, spec, &mut rng);
+    }
+
+    for side_idx in 0..2 {
+        let side = if side_idx == 0 { -1.0_f32 } else { 1.0 };
+        for step in 0..8 {
+            let t = step as f32 / 7.0;
+            let azimuth_deg = 32.0 + t * 116.0 + rng.random_range(-4.5..4.5);
+            let azimuth = azimuth_deg.to_radians();
+            let ring_r = rng.random_range(405.0..565.0);
+            let x = side * azimuth.sin() * ring_r;
+            let z = -azimuth.cos() * ring_r;
+            let y = -195.0 + t * 215.0 + rng.random_range(-34.0..34.0);
+            let origin = Vec3::new(x, y, z);
+            let inward = Vec3::new(-x, 0.0, -z).normalize_or_zero();
+            let up_dir = (Vec3::Y + inward * rng.random_range(0.14..0.34)).normalize();
+            let scale = rng.random_range(64.0..98.0);
+            let shard_count = rng.random_range(4..=6);
+            spawn_crystal_cluster(
+                &mut commands,
+                &palette,
+                CrystalClusterSpec {
+                    origin,
+                    up_dir,
+                    scale,
+                    shard_count,
+                    primary_mat: (step + side_idx * 2) % crystal_mats.len(),
+                },
+                &mut rng,
             );
-            let h = rng.random_range(48.0..115.0);
-            let rad = rng.random_range(9.0..20.0);
-            let rot = Quat::from_euler(
-                EulerRot::XYZ,
-                rng.random_range(-0.38..0.38),
-                rng.random_range(0.0..TAU),
-                rng.random_range(-0.38..0.38),
-            );
-            commands.spawn((
-                Mesh3d(art.cone.clone()),
-                MeshMaterial3d(spire_mats[(i + c) % spire_mats.len()].clone()),
-                Transform::from_translation(base + offset)
-                    .with_rotation(rot)
-                    .with_scale(Vec3::new(rad, h * 0.5, rad)),
-                NotShadowCaster,
-            ));
         }
     }
 
-    let portal_mesh = meshes.add(
-        Torus::new(0.96, 1.0)
+    for side_idx in 0..2 {
+        let side = if side_idx == 0 { -1.0_f32 } else { 1.0 };
+        for i in 0..6 {
+            let t = i as f32 / 5.0;
+            let x = side * (230.0 + t * 560.0 + rng.random_range(-28.0..28.0));
+            let z = -690.0 - rng.random_range(0.0..290.0);
+            let y = -155.0 + t * 195.0 + rng.random_range(-35.0..45.0);
+            let origin = Vec3::new(x, y, z);
+            let up_dir = Vec3::new(-side * rng.random_range(0.04..0.15), 1.0, 0.05).normalize();
+            let scale = rng.random_range(165.0..255.0);
+            let shard_count = rng.random_range(3..=4);
+            spawn_crystal_cluster(
+                &mut commands,
+                &palette,
+                CrystalClusterSpec {
+                    origin,
+                    up_dir,
+                    scale,
+                    shard_count,
+                    primary_mat: (i + side_idx) % crystal_mats.len(),
+                },
+                &mut rng,
+            );
+        }
+    }
+
+    let portal_ring = meshes.add(portal_ring_mesh(48, 205.0, 22.0, 18.0));
+    let portal_upper_ring = meshes.add(portal_ring_mesh(48, 207.0, 14.0, 10.0));
+    let portal_lower_ring = meshes.add(portal_ring_mesh(48, 214.0, 14.0, 10.0));
+    let portal_pylon = meshes.add(Cuboid::new(11.0, 50.0, 18.0));
+    let portal_inner_energy = meshes.add(
+        Torus::new(190.5, 193.8)
             .mesh()
-            .minor_resolution(18)
-            .major_resolution(64),
+            .minor_resolution(14)
+            .major_resolution(72),
     );
-    let portal_mat = hdr_add_mat(
+    let portal_vortex_quad = meshes.add(Plane3d::default().mesh().size(2.0, 2.0));
+
+    let portal_stone_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb_u8(32, 42, 74),
+        emissive: LinearRgba::rgb(0.032, 0.095, 0.21),
+        metallic: 0.72,
+        perceptual_roughness: 0.32,
+        ..default()
+    });
+    let portal_dark_stone_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb_u8(22, 28, 52),
+        emissive: LinearRgba::rgb(0.018, 0.048, 0.11),
+        metallic: 0.68,
+        perceptual_roughness: 0.38,
+        ..default()
+    });
+    let portal_energy_mat = hdr_emissive_mat(
         &mut materials,
-        Color::srgba_u8(48, 195, 240, 72),
-        LinearRgba::rgb(0.14, 0.72, 1.05),
+        Color::srgb_u8(105, 248, 255),
+        LinearRgba::rgb(0.45, 2.45, 3.25),
+        0.15,
+        0.16,
     );
+    art.portal_vortex_mat = vortex_materials.add(PortalVortexMaterial::default());
+
+    commands
+        .spawn((
+            Transform::from_xyz(0.0, -182.0, -442.0).with_rotation(Quat::from_rotation_x(0.24)),
+            Visibility::Inherited,
+        ))
+        .with_children(|portal| {
+            portal.spawn((
+                Mesh3d(portal_ring),
+                MeshMaterial3d(portal_stone_mat.clone()),
+                Transform::IDENTITY,
+                NotShadowCaster,
+            ));
+            portal.spawn((
+                Mesh3d(portal_upper_ring),
+                MeshMaterial3d(portal_stone_mat.clone()),
+                Transform::from_xyz(0.0, 31.0, 0.0),
+                NotShadowCaster,
+            ));
+            portal.spawn((
+                Mesh3d(portal_lower_ring),
+                MeshMaterial3d(portal_dark_stone_mat.clone()),
+                Transform::from_xyz(0.0, -18.0, 0.0),
+                NotShadowCaster,
+            ));
+            portal.spawn((
+                Mesh3d(portal_inner_energy),
+                MeshMaterial3d(portal_energy_mat),
+                Transform::from_xyz(0.0, 2.0, 0.0),
+                NotShadowCaster,
+            ));
+            portal.spawn((
+                Mesh3d(portal_vortex_quad),
+                MeshMaterial3d(art.portal_vortex_mat.clone()),
+                Transform::from_xyz(0.0, 2.5, 0.0).with_scale(Vec3::splat(195.0)),
+                NotShadowCaster,
+            ));
+
+            for i in 0..PORTAL_PYLONS {
+                let angle = i as f32 * TAU / PORTAL_PYLONS as f32;
+                let radial = Vec3::new(angle.cos(), 0.0, angle.sin());
+                let rot = Quat::from_rotation_y(-angle);
+
+                portal.spawn((
+                    Mesh3d(portal_pylon.clone()),
+                    MeshMaterial3d(portal_dark_stone_mat.clone()),
+                    Transform::from_translation(radial * 207.0 + Vec3::Y * 7.0)
+                        .with_rotation(rot * Quat::from_rotation_z(-0.05)),
+                    NotShadowCaster,
+                ));
+
+                let crystal_h = if i % 2 == 0 { 54.0 } else { 36.0 };
+                let crystal_r = if i % 2 == 0 { 8.4 } else { 6.2 };
+                let crystal_mat = crystal_mats[if i % 2 == 0 { 1 } else { 0 }].clone();
+                portal.spawn((
+                    Mesh3d(crystal_shard.clone()),
+                    MeshMaterial3d(crystal_mat),
+                    Transform::from_translation(radial * 213.0 + Vec3::Y * 26.0)
+                        .with_rotation(rot * Quat::from_rotation_z(-0.28))
+                        .with_scale(Vec3::new(crystal_r, crystal_h, crystal_r)),
+                    NotShadowCaster,
+                ));
+            }
+        });
+
+    let boundary_sphere = meshes.add(Sphere::new(1.0).mesh().uv(48, 32));
+    art.boundary_field_mat = boundary_materials.add(BoundaryFieldMaterial::default());
     commands.spawn((
-        Mesh3d(portal_mesh),
-        MeshMaterial3d(portal_mat),
-        Transform::from_xyz(0.0, -210.0, -540.0)
-            .with_rotation(Quat::from_rotation_x(0.18))
-            .with_scale(Vec3::splat(250.0)),
+        BoundaryField,
+        Mesh3d(boundary_sphere),
+        MeshMaterial3d(art.boundary_field_mat.clone()),
+        Transform::from_scale(Vec3::splat(ARENA_START_RADIUS)),
         NotShadowCaster,
     ));
 
     let boundary_mesh = meshes.add(
-        Torus::new(0.992, 1.0)
+        Torus::new(0.994, 1.0)
             .mesh()
-            .minor_resolution(14)
+            .minor_resolution(12)
             .major_resolution(96),
     );
-    let boundary_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.18, 0.78, 0.96, 0.28),
-        emissive: LinearRgba::rgb(0.10, 0.42, 0.56),
-        perceptual_roughness: 0.2,
-        metallic: 0.1,
-        alpha_mode: AlphaMode::Blend,
-        ..default()
-    });
-    let diag = std::f32::consts::FRAC_PI_4;
-    for rot in [
-        Quat::IDENTITY,
-        Quat::from_rotation_y(diag) * Quat::from_rotation_z(FRAC_PI_2),
-        Quat::from_rotation_y(-diag) * Quat::from_rotation_z(FRAC_PI_2),
-    ] {
-        commands.spawn((
-            BoundaryRing,
-            Mesh3d(boundary_mesh.clone()),
-            MeshMaterial3d(boundary_mat.clone()),
-            Transform::from_rotation(rot).with_scale(Vec3::splat(ARENA_START_RADIUS)),
-            NotShadowCaster,
-        ));
-    }
+    let boundary_mat = hdr_add_mat(
+        &mut materials,
+        Color::srgba(0.18, 0.88, 1.0, 0.28),
+        LinearRgba::rgb(0.10, 0.56, 0.78),
+    );
+    commands.spawn((
+        BoundaryRing,
+        Mesh3d(boundary_mesh),
+        MeshMaterial3d(boundary_mat),
+        Transform::from_scale(Vec3::splat(ARENA_START_RADIUS)),
+        NotShadowCaster,
+    ));
 
     let halo_emissives = [
         LinearRgba::rgb(5.2, 3.3, 0.45),
@@ -866,12 +1147,32 @@ fn spawn_ship_entity(
         });
 }
 
-fn sync_boundary(game: Res<Game<Nebula>>, mut rings: Query<&mut Transform, With<BoundaryRing>>) {
-    let scale = Vec3::splat(game.world.current_radius.max(1.0));
-    for mut tf in &mut rings {
+type BoundaryFilter = Or<(With<BoundaryRing>, With<BoundaryField>)>;
+
+fn sync_boundary(
+    game: Res<Game<Nebula>>,
+    art: Res<Art>,
+    mut boundaries: Query<&mut Transform, BoundaryFilter>,
+    mut boundary_materials: ResMut<Assets<BoundaryFieldMaterial>>,
+    mut vortex_materials: ResMut<Assets<PortalVortexMaterial>>,
+) {
+    let radius = game.world.current_radius.max(1.0);
+    let scale = Vec3::splat(radius);
+    for mut tf in &mut boundaries {
         if tf.scale != scale {
             tf.scale = scale;
         }
+    }
+
+    let shrink_progress = (1.0 - radius / ARENA_START_RADIUS).clamp(0.0, 1.0);
+    let field_time = game.world.tick as f32 * 0.04;
+    if let Some(mut mat) = boundary_materials.get_mut(&art.boundary_field_mat) {
+        mat.params.x = shrink_progress;
+        mat.params.y = field_time;
+    }
+
+    if let Some(mut mat) = vortex_materials.get_mut(&art.portal_vortex_mat) {
+        mat.params.x = game.world.tick as f32 * 0.035;
     }
 }
 
@@ -1705,5 +2006,62 @@ mod tests {
         let impact_tf = *app.world().entity(cam_entity).get::<Transform>().unwrap();
         let expected_impact_eye = Vec3::new(-30.0, 15.0, 25.0) + Vec3::new(0.0, 42.0, 96.0);
         assert!((impact_tf.translation - expected_impact_eye).length() < 1e-3);
+    }
+
+    #[test]
+    fn boundary_field_and_portal_vortex_sync_with_arena_radius_and_tick() {
+        let mut app = test_app();
+        app.update();
+
+        let field_count = app
+            .world_mut()
+            .query::<&BoundaryField>()
+            .iter(app.world())
+            .count();
+        let ring_count = app
+            .world_mut()
+            .query::<&BoundaryRing>()
+            .iter(app.world())
+            .count();
+        assert_eq!(field_count, 1);
+        assert_eq!(ring_count, 1);
+
+        {
+            let mut game = app.world_mut().resource_mut::<Game<Nebula>>();
+            game.world.current_radius = ARENA_START_RADIUS * 0.5;
+            game.world.tick = 100;
+        }
+        app.update();
+
+        let field_scale = app
+            .world_mut()
+            .query_filtered::<&Transform, With<BoundaryField>>()
+            .single(app.world())
+            .unwrap()
+            .scale;
+        let ring_scale = app
+            .world_mut()
+            .query_filtered::<&Transform, With<BoundaryRing>>()
+            .single(app.world())
+            .unwrap()
+            .scale;
+        assert!((field_scale - Vec3::splat(ARENA_START_RADIUS * 0.5)).length() < 1e-3);
+        assert!((ring_scale - Vec3::splat(ARENA_START_RADIUS * 0.5)).length() < 1e-3);
+
+        let art = app.world().resource::<Art>();
+        let bf_mat = app
+            .world()
+            .resource::<Assets<BoundaryFieldMaterial>>()
+            .get(&art.boundary_field_mat)
+            .unwrap();
+        assert!((bf_mat.params.x - 0.5).abs() < 1e-4);
+        assert!((bf_mat.params.y - 4.0).abs() < 1e-4);
+
+        let pv_mat = app
+            .world()
+            .resource::<Assets<PortalVortexMaterial>>()
+            .get(&art.portal_vortex_mat)
+            .unwrap();
+        assert!((pv_mat.params.x - 3.5).abs() < 1e-4);
     }
 }

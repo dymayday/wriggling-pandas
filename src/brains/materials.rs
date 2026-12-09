@@ -3,13 +3,16 @@ use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::pbr::{MATERIAL_BIND_GROUP_INDEX, MaterialPipeline, MaterialPipelineKey};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
-    AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError,
+    AsBindGroup, Face, RenderPipelineDescriptor, SpecializedMeshPipelineError,
 };
 use bevy::shader::ShaderRef;
 
 const _: () = assert!(MATERIAL_BIND_GROUP_INDEX == 3);
 
 const NEBULA_SKY_SHADER: Handle<Shader> = uuid_handle!("8c3f1d90-4a7e-4b2c-9f05-6d1e2a3b4c5d");
+const CRYSTAL_SHADER: Handle<Shader> = uuid_handle!("4a91e30c-7b52-4d18-a6e4-91c2b3d4e5f6");
+const PORTAL_VORTEX_SHADER: Handle<Shader> = uuid_handle!("7e24b8f1-1c93-4e0a-8d72-53a4c6e8f012");
+const BOUNDARY_FIELD_SHADER: Handle<Shader> = uuid_handle!("2d68a5c3-9f14-4b7e-b209-84e1d3c5a7b9");
 
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 pub struct NebulaSkyMaterial {
@@ -28,11 +31,11 @@ pub struct NebulaSkyMaterial {
 impl Default for NebulaSkyMaterial {
     fn default() -> Self {
         Self {
-            deep_color: LinearRgba::rgb(0.0022, 0.0024, 0.012),
-            nebula_violet: LinearRgba::rgb(0.038, 0.014, 0.14),
-            nebula_cyan: LinearRgba::rgb(0.015, 0.26, 0.38),
-            nebula_magenta: LinearRgba::rgb(0.15, 0.016, 0.14),
-            params: Vec4::new(1.15, 1.85, 1.1, 0.0),
+            deep_color: LinearRgba::rgb(0.0014, 0.0016, 0.0085),
+            nebula_violet: LinearRgba::rgb(0.046, 0.015, 0.165),
+            nebula_cyan: LinearRgba::rgb(0.014, 0.25, 0.36),
+            nebula_magenta: LinearRgba::rgb(0.165, 0.017, 0.155),
+            params: Vec4::new(1.18, 2.05, 0.48, 0.0),
         }
     }
 }
@@ -68,6 +71,152 @@ impl Material for NebulaSkyMaterial {
     }
 }
 
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct CrystalMaterial {
+    #[uniform(0)]
+    pub base_color: LinearRgba,
+    #[uniform(0)]
+    pub tip_color: LinearRgba,
+    #[uniform(0)]
+    pub rim_color: LinearRgba,
+    #[uniform(0)]
+    pub params: Vec4,
+}
+
+impl Default for CrystalMaterial {
+    fn default() -> Self {
+        Self {
+            base_color: LinearRgba::rgb(0.035, 0.018, 0.14),
+            tip_color: LinearRgba::rgb(0.32, 0.14, 0.72),
+            rim_color: LinearRgba::rgb(0.22, 0.78, 1.05),
+            params: Vec4::new(2.6, 0.72, 0.34, 0.65),
+        }
+    }
+}
+
+impl Material for CrystalMaterial {
+    fn fragment_shader() -> ShaderRef {
+        CRYSTAL_SHADER.into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Opaque
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+}
+
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct PortalVortexMaterial {
+    #[uniform(0)]
+    pub core_color: LinearRgba,
+    #[uniform(0)]
+    pub outer_color: LinearRgba,
+    #[uniform(0)]
+    pub accent_color: LinearRgba,
+    #[uniform(0)]
+    pub params: Vec4,
+}
+
+impl Default for PortalVortexMaterial {
+    fn default() -> Self {
+        Self {
+            core_color: LinearRgba::rgb(0.22, 1.35, 1.55),
+            outer_color: LinearRgba::rgb(0.02, 0.22, 0.54),
+            accent_color: LinearRgba::rgb(0.20, 0.12, 0.62),
+            params: Vec4::new(0.0, 3.0, 2.25, 0.92),
+        }
+    }
+}
+
+impl Material for PortalVortexMaterial {
+    fn fragment_shader() -> ShaderRef {
+        PORTAL_VORTEX_SHADER.into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Add
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn specialize(
+        _pipeline: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        descriptor.primitive.cull_mode = None;
+        if let Some(depth_stencil) = descriptor.depth_stencil.as_mut() {
+            depth_stencil.depth_write_enabled = Some(false);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct BoundaryFieldMaterial {
+    #[uniform(0)]
+    pub cool_color: LinearRgba,
+    #[uniform(0)]
+    pub hot_color: LinearRgba,
+    #[uniform(0)]
+    pub params: Vec4,
+}
+
+impl Default for BoundaryFieldMaterial {
+    fn default() -> Self {
+        Self {
+            cool_color: LinearRgba::rgb(0.10, 0.88, 1.15),
+            hot_color: LinearRgba::rgb(1.05, 0.18, 0.96),
+            params: Vec4::new(0.0, 0.0, 22.0, 0.56),
+        }
+    }
+}
+
+impl Material for BoundaryFieldMaterial {
+    fn fragment_shader() -> ShaderRef {
+        BOUNDARY_FIELD_SHADER.into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Add
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn specialize(
+        _pipeline: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        descriptor.primitive.cull_mode = Some(Face::Back);
+        if let Some(depth_stencil) = descriptor.depth_stencil.as_mut() {
+            depth_stencil.depth_write_enabled = Some(false);
+        }
+        Ok(())
+    }
+}
+
 pub fn register_materials(app: &mut App) {
     if app.is_plugin_added::<AssetPlugin>() {
         if let Some(mut shaders) = app.world_mut().get_resource_mut::<Assets<Shader>>() {
@@ -78,9 +227,38 @@ pub fn register_materials(app: &mut App) {
                     "wriggling_pandas/brains/shaders/nebula_sky.wgsl",
                 ),
             );
+            let _ = shaders.insert(
+                CRYSTAL_SHADER.id(),
+                Shader::from_wgsl(
+                    include_str!("shaders/crystal.wgsl"),
+                    "wriggling_pandas/brains/shaders/crystal.wgsl",
+                ),
+            );
+            let _ = shaders.insert(
+                PORTAL_VORTEX_SHADER.id(),
+                Shader::from_wgsl(
+                    include_str!("shaders/portal_vortex.wgsl"),
+                    "wriggling_pandas/brains/shaders/portal_vortex.wgsl",
+                ),
+            );
+            let _ = shaders.insert(
+                BOUNDARY_FIELD_SHADER.id(),
+                Shader::from_wgsl(
+                    include_str!("shaders/boundary_field.wgsl"),
+                    "wriggling_pandas/brains/shaders/boundary_field.wgsl",
+                ),
+            );
         }
-        app.add_plugins(MaterialPlugin::<NebulaSkyMaterial>::default());
+        app.add_plugins((
+            MaterialPlugin::<NebulaSkyMaterial>::default(),
+            MaterialPlugin::<CrystalMaterial>::default(),
+            MaterialPlugin::<PortalVortexMaterial>::default(),
+            MaterialPlugin::<BoundaryFieldMaterial>::default(),
+        ));
     } else {
-        app.init_resource::<Assets<NebulaSkyMaterial>>();
+        app.init_resource::<Assets<NebulaSkyMaterial>>()
+            .init_resource::<Assets<CrystalMaterial>>()
+            .init_resource::<Assets<PortalVortexMaterial>>()
+            .init_resource::<Assets<BoundaryFieldMaterial>>();
     }
 }
