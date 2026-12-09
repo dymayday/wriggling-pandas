@@ -471,10 +471,6 @@ pub fn geodesic_dome_mesh() -> Mesh {
     subdivided_icosphere_mesh(1, true)
 }
 
-pub fn crystal_pod_mesh() -> Mesh {
-    subdivided_icosphere_mesh(1, false)
-}
-
 pub fn parabolic_dish_mesh() -> Mesh {
     const SIDES: usize = 8;
     const RINGS: [(f32, f32, f32); 7] = [
@@ -883,8 +879,14 @@ pub fn crystal_splinter_mesh() -> Mesh {
 }
 
 pub fn thruster_plume_mesh() -> Mesh {
-    const SIDES: usize = 8;
-    const RINGS: [(f32, f32); 4] = [(0.42, 0.0), (1.0, 0.14), (0.66, 0.46), (0.28, 0.78)];
+    const SIDES: usize = 16;
+    const RINGS: [(f32, f32); 5] = [
+        (0.46, 0.0),
+        (0.98, 0.12),
+        (0.76, 0.36),
+        (0.42, 0.68),
+        (0.16, 0.88),
+    ];
     let base_center = Vec3::ZERO;
     let tip = Vec3::Y;
 
@@ -898,7 +900,7 @@ pub fn thruster_plume_mesh() -> Mesh {
         }
     }
 
-    let mut builder = FlatMeshBuilder::with_triangle_capacity(SIDES * 8);
+    let mut builder = FlatMeshBuilder::with_triangle_capacity(SIDES * (RINGS.len() * 2));
     for i in 0..SIDES {
         let next = (i + 1) % SIDES;
         let u0 = i as f32 / SIDES as f32;
@@ -1033,9 +1035,6 @@ mod tests {
 
         let dish = parabolic_dish_mesh();
         assert_valid_barycentric_mesh(&dish, 80);
-
-        let pod = crystal_pod_mesh();
-        assert_valid_flat_mesh(&pod, 80);
 
         let nozzle = thruster_nozzle_mesh();
         assert_valid_flat_mesh(&nozzle, 80);

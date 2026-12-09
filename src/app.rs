@@ -33,6 +33,12 @@ const CONTROLS: &[&str] = &[
     "P: screenshot to tmp/screenshot.png",
     "?: show/hide this panel",
 ];
+pub(crate) const EXTRA_BRAINS_CONTROLS: &[&str] = &[
+    "Wheel: zoom",
+    "Drag: orbit",
+    "F: follow top 3",
+    "Z: reset view",
+];
 /// Physical digit keys (top row, numpad), so typing a generation works on any layout.
 const DIGIT_KEYS: [(KeyCode, KeyCode); 10] = [
     (KeyCode::Digit0, KeyCode::Numpad0),
@@ -58,9 +64,12 @@ struct SaveDir(PathBuf);
 /// save that `L` loads next.
 #[derive(Resource)]
 pub struct NoAutosave;
+/// Inserted by a mode that provides its own styled HUD and starts with the controls panel collapsed.
+#[derive(Resource)]
+pub struct CustomHud;
 /// The toggleable on-screen panels.
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
-enum Panel {
+pub(crate) enum Panel {
     Controls,
     Scores,
 }
@@ -117,7 +126,11 @@ fn print_controls() {
 
 /// The HUD, one span per line of `hud_lines`, the controls panel, and the hidden scores panel.
 /// Without an asset server (a test) the text keeps the default font.
-fn spawn_hud<W: World>(mut commands: Commands, asset_server: Option<Res<AssetServer>>) {
+fn spawn_hud<W: World>(
+    mut commands: Commands,
+    asset_server: Option<Res<AssetServer>>,
+    custom_hud: Option<Res<CustomHud>>,
+) {
     let font = TextFont {
         font: asset_server
             .map(|assets| assets.load("FiraSans-Regular.ttf").into())
@@ -125,6 +138,62 @@ fn spawn_hud<W: World>(mut commands: Commands, asset_server: Option<Res<AssetSer
         font_size: FontSize::Px(FONT_SIZE),
         ..default()
     };
+    let mono = TextFont {
+        font_size: FontSize::Px(FONT_SIZE),
+        ..default()
+    };
+
+    if custom_hud.is_some() {
+        let glass_bg = BackgroundColor(Color::srgba(0.03, 0.05, 0.13, 0.88));
+        let glass_border = BorderColor::all(Color::srgba(0.24, 0.82, 1.0, 0.55));
+        let glass_text = TextColor(Color::srgba(0.88, 0.96, 1.0, 0.95));
+        let controls_text = CONTROLS
+            .iter()
+            .chain(EXTRA_BRAINS_CONTROLS.iter())
+            .copied()
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        commands.spawn((
+            Text::new(controls_text),
+            Panel::Controls,
+            Visibility::Hidden,
+            font,
+            glass_text,
+            glass_bg,
+            glass_border,
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: px(10),
+                right: px(12),
+                border: UiRect::all(px(1)),
+                padding: UiRect::axes(px(12), px(10)),
+                border_radius: BorderRadius::all(px(6)),
+                ..default()
+            },
+        ));
+
+        commands.spawn((
+            Text::default(),
+            Panel::Scores,
+            Visibility::Hidden,
+            mono,
+            glass_text,
+            glass_bg,
+            glass_border,
+            Node {
+                position_type: PositionType::Absolute,
+                top: px(10),
+                right: px(12),
+                border: UiRect::all(px(1)),
+                padding: UiRect::axes(px(12), px(10)),
+                border_radius: BorderRadius::all(px(6)),
+                ..default()
+            },
+        ));
+        return;
+    }
+
     let backdrop = BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6));
     commands
         .spawn((
@@ -159,11 +228,6 @@ fn spawn_hud<W: World>(mut commands: Commands, asset_server: Option<Res<AssetSer
         },
     ));
 
-    // Bevy's built-in default font is fixed-width (FiraMono), so table columns line up.
-    let mono = TextFont {
-        font_size: FontSize::Px(FONT_SIZE),
-        ..default()
-    };
     commands.spawn((
         Text::default(),
         Panel::Scores,
@@ -326,6 +390,9 @@ fn hud_lines<W: World>(game: &Game<W>) -> Vec<String> {
 
 /// Each line after the first starts on a new line; an empty one takes no room.
 fn hud<W: World>(game: Res<Game<W>>, mut spans: Query<(&HudLine, &mut TextSpan)>) {
+    if spans.is_empty() {
+        return;
+    }
     let lines = hud_lines(&game);
     for (&HudLine(i), mut span) in &mut spans {
         span.0 = match &lines[i] {

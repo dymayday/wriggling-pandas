@@ -162,29 +162,32 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let vortex_halo = exp(-radial * radial * 11.0) * (0.32 + 0.68 * swirl * (0.60 + 0.40 * spiral_arms));
     let cyan_vortex = vortex_halo * 0.48 * vortex_glow;
 
-    let dust_macro = smoothstep(0.40, 0.72, fbm5(dir * 5.2 + warp * 0.85));
-    let dust_crisp = smoothstep(0.46, 0.74, fbm5(dir * 9.8 - warp * 0.95));
+    let dust_macro = smoothstep(0.38, 0.70, fbm5(dir * 5.2 + warp * 0.85));
+    let dust_crisp = smoothstep(0.44, 0.72, fbm5(dir * 9.8 - warp * 0.95));
     let dust_lane = clamp(
-        (dust_macro * 0.58 + dust_crisp * 0.42) * (0.28 + 0.72 * galactic_band),
+        (dust_macro * 0.58 + dust_crisp * 0.42) * (0.30 + 0.70 * galactic_band),
         0.0,
-        0.84,
+        0.88,
     );
 
-    let sapphire_tint = vec3<f32>(0.012, 0.048, 0.22);
+    let view_focus = clamp(dot(dir, vortex_dir), -1.0, 1.0);
+    let sky_vignette = mix(0.68, 1.12, smoothstep(-0.25, 0.82, view_focus));
+
+    let sapphire_tint = vec3<f32>(0.010, 0.044, 0.21);
     var cloud_rgb = mat.deep_color.rgb;
-    cloud_rgb += mat.nebula_violet.rgb * violet_mask * 1.28;
-    cloud_rgb += sapphire_tint * sapphire_cloud * 1.25;
-    cloud_rgb += mat.nebula_magenta.rgb * magenta_mask * 1.22;
-    cloud_rgb += mat.nebula_cyan.rgb * (ambient_cyan_mask * 0.36 + cyan_vortex);
-    cloud_rgb *= 1.0 - dust_lane;
+    cloud_rgb += mat.nebula_violet.rgb * violet_mask * 1.38;
+    cloud_rgb += sapphire_tint * sapphire_cloud * 1.28;
+    cloud_rgb += mat.nebula_magenta.rgb * magenta_mask * 1.32;
+    cloud_rgb += mat.nebula_cyan.rgb * (ambient_cyan_mask * 0.44 + cyan_vortex * 1.12);
+    cloud_rgb *= (1.0 - dust_lane) * sky_vignette;
 
-    cloud_rgb = min(cloud_rgb, vec3<f32>(0.68));
+    cloud_rgb = min(cloud_rgb, vec3<f32>(0.64));
 
-    let hero_stars = star_layer(dir, 145.0, 0.962, 0.19, 1.45);
-    let mid_stars = star_layer(dir, 300.0, 0.945, 0.17, 1.08);
-    let band_stars = star_layer(dir, 460.0, 0.930, 0.15, 0.80) * (0.28 + 0.72 * galactic_band);
+    let hero_stars = star_layer(dir, 145.0, 0.962, 0.19, 1.52);
+    let mid_stars = star_layer(dir, 300.0, 0.945, 0.17, 1.12);
+    let band_stars = star_layer(dir, 460.0, 0.930, 0.15, 0.82) * (0.28 + 0.72 * galactic_band);
     let stars = (hero_stars + mid_stars + band_stars) * star_intensity;
 
-    let color = cloud_rgb + min(stars, vec3<f32>(1.45));
+    let color = cloud_rgb + min(stars, vec3<f32>(1.52));
     return vec4<f32>(color, 1.0);
 }

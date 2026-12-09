@@ -14,6 +14,7 @@ const CRYSTAL_SHADER: Handle<Shader> = uuid_handle!("4a91e30c-7b52-4d18-a6e4-91c
 const PORTAL_VORTEX_SHADER: Handle<Shader> = uuid_handle!("7e24b8f1-1c93-4e0a-8d72-53a4c6e8f012");
 const BOUNDARY_FIELD_SHADER: Handle<Shader> = uuid_handle!("2d68a5c3-9f14-4b7e-b209-84e1d3c5a7b9");
 const GLASS_DOME_SHADER: Handle<Shader> = uuid_handle!("9b4e2f71-6d38-4a9c-8e15-3c7f1a2d8b4e");
+const THRUSTER_PLUME_SHADER: Handle<Shader> = uuid_handle!("5d8a2c14-3e71-4b9f-9a26-7f4e1c8d3b52");
 
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 pub struct NebulaSkyMaterial {
@@ -32,11 +33,11 @@ pub struct NebulaSkyMaterial {
 impl Default for NebulaSkyMaterial {
     fn default() -> Self {
         Self {
-            deep_color: LinearRgba::rgb(0.0014, 0.0016, 0.0085),
-            nebula_violet: LinearRgba::rgb(0.046, 0.015, 0.165),
-            nebula_cyan: LinearRgba::rgb(0.014, 0.25, 0.36),
-            nebula_magenta: LinearRgba::rgb(0.165, 0.017, 0.155),
-            params: Vec4::new(1.18, 2.05, 0.48, 0.0),
+            deep_color: LinearRgba::rgb(0.0009, 0.0011, 0.0062),
+            nebula_violet: LinearRgba::rgb(0.056, 0.014, 0.195),
+            nebula_cyan: LinearRgba::rgb(0.014, 0.28, 0.42),
+            nebula_magenta: LinearRgba::rgb(0.195, 0.016, 0.178),
+            params: Vec4::new(1.22, 2.28, 0.52, 0.0),
         }
     }
 }
@@ -182,7 +183,7 @@ impl Default for BoundaryFieldMaterial {
         Self {
             cool_color: LinearRgba::rgb(0.10, 0.88, 1.15),
             hot_color: LinearRgba::rgb(1.05, 0.18, 0.96),
-            params: Vec4::new(0.0, 0.0, 22.0, 0.56),
+            params: Vec4::new(0.0, 0.0, 22.0, 0.42),
         }
     }
 }
@@ -233,10 +234,10 @@ pub struct GlassDomeMaterial {
 impl Default for GlassDomeMaterial {
     fn default() -> Self {
         Self {
-            tint_color: LinearRgba::rgb(0.14, 0.48, 1.18),
-            rim_color: LinearRgba::rgb(0.58, 0.98, 1.72),
-            edge_color: LinearRgba::rgb(0.62, 0.94, 1.48),
-            params: Vec4::new(3.2, 0.028, 0.032, 1.28),
+            tint_color: LinearRgba::rgb(0.14, 0.52, 1.24),
+            rim_color: LinearRgba::rgb(0.72, 1.18, 1.95),
+            edge_color: LinearRgba::rgb(0.70, 1.08, 1.62),
+            params: Vec4::new(2.5, 0.017, 0.025, 1.62),
         }
     }
 }
@@ -265,6 +266,60 @@ impl Material for GlassDomeMaterial {
         _key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         descriptor.primitive.cull_mode = Some(Face::Back);
+        if let Some(depth_stencil) = descriptor.depth_stencil.as_mut() {
+            depth_stencil.depth_write_enabled = Some(false);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct ThrusterPlumeMaterial {
+    #[uniform(0)]
+    pub core_color: LinearRgba,
+    #[uniform(0)]
+    pub mid_color: LinearRgba,
+    #[uniform(0)]
+    pub tail_color: LinearRgba,
+    #[uniform(0)]
+    pub params: Vec4,
+}
+
+impl Default for ThrusterPlumeMaterial {
+    fn default() -> Self {
+        Self {
+            core_color: LinearRgba::rgb(4.4, 7.6, 9.6),
+            mid_color: LinearRgba::rgb(0.32, 3.8, 6.8),
+            tail_color: LinearRgba::rgb(0.06, 0.85, 2.8),
+            params: Vec4::new(1.15, 0.75, 0.28, 0.65),
+        }
+    }
+}
+
+impl Material for ThrusterPlumeMaterial {
+    fn fragment_shader() -> ShaderRef {
+        THRUSTER_PLUME_SHADER.into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Add
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn specialize(
+        _pipeline: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        descriptor.primitive.cull_mode = None;
         if let Some(depth_stencil) = descriptor.depth_stencil.as_mut() {
             depth_stencil.depth_write_enabled = Some(false);
         }
@@ -310,6 +365,13 @@ pub fn register_materials(app: &mut App) {
                     "wriggling_pandas/brains/shaders/glass_dome.wgsl",
                 ),
             );
+            let _ = shaders.insert(
+                THRUSTER_PLUME_SHADER.id(),
+                Shader::from_wgsl(
+                    include_str!("shaders/thruster_plume.wgsl"),
+                    "wriggling_pandas/brains/shaders/thruster_plume.wgsl",
+                ),
+            );
         }
         app.add_plugins((
             MaterialPlugin::<NebulaSkyMaterial>::default(),
@@ -317,12 +379,14 @@ pub fn register_materials(app: &mut App) {
             MaterialPlugin::<PortalVortexMaterial>::default(),
             MaterialPlugin::<BoundaryFieldMaterial>::default(),
             MaterialPlugin::<GlassDomeMaterial>::default(),
+            MaterialPlugin::<ThrusterPlumeMaterial>::default(),
         ));
     } else {
         app.init_resource::<Assets<NebulaSkyMaterial>>()
             .init_resource::<Assets<CrystalMaterial>>()
             .init_resource::<Assets<PortalVortexMaterial>>()
             .init_resource::<Assets<BoundaryFieldMaterial>>()
-            .init_resource::<Assets<GlassDomeMaterial>>();
+            .init_resource::<Assets<GlassDomeMaterial>>()
+            .init_resource::<Assets<ThrusterPlumeMaterial>>();
     }
 }

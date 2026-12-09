@@ -45,7 +45,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let key_dir = normalize(vec3<f32>(-0.55, 0.70, 0.45));
     let rim_light_dir = normalize(vec3<f32>(0.70, -0.35, -0.60));
-    let vortex_pos = vec3<f32>(0.0, -185.0, -445.0);
+    let vortex_pos = vec3<f32>(0.0, -148.0, -405.0);
     let to_vortex = vortex_pos - in.world_position.xyz;
     let vortex_dist = length(to_vortex);
     let vortex_dir = to_vortex / max(vortex_dist, 0.001);
@@ -92,9 +92,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     color = min(color, vec3<f32>(1.48));
 
-    let fog_t = clamp((dist - 680.0) / (2350.0 - 680.0), 0.0, 1.0);
-    let fog_color = vec3<f32>(0.0024, 0.0016, 0.0112);
-    let final_rgb = mix(color, fog_color, fog_t * 0.92);
+    let fog_t = clamp((dist - 620.0) / (2100.0 - 620.0), 0.0, 1.0);
+    let fog_color = vec3<f32>(0.0016, 0.0011, 0.0082);
+    let final_rgb = mix(color, fog_color, fog_t * 0.94);
 
     return vec4<f32>(final_rgb, 1.0);
 }
