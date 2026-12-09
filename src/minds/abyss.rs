@@ -160,6 +160,19 @@ impl Abyss {
         }
     }
 
+    fn hunt(&mut self) {
+        let mut taken = vec![false; self.creatures.len()];
+        for angler in &mut self.anglers {
+            angler.act(&self.creatures, &mut taken, self.tick, &mut self.rng);
+        }
+        for creature in (0..taken.len()).filter(|&i| taken[i]) {
+            let c = &mut self.creatures[creature];
+            c.caught += 1;
+            c.last_catch = Some((self.tick, c.pos));
+            self.put_back(creature);
+        }
+    }
+
     fn sink(&mut self) {
         for mote in &mut self.motes {
             mote.pos.y -= MOTE_SINK;
@@ -254,6 +267,7 @@ impl World for Abyss {
             creature.swim(control);
         }
         self.eat();
+        self.hunt();
         self.sink();
     }
 
@@ -556,14 +570,19 @@ mod tests {
     #[test]
     fn a_lure_is_not_a_meal() {
         let mut abyss = scene(&[MIDDLE]);
-        abyss.anglers[0].pos = MIDDLE + Vec3::new(100.0, 0.0, 0.0);
-        abyss.anglers[0].yaw = std::f32::consts::PI;
-        let lure = abyss.anglers[0].lure();
+        let hold = |abyss: &mut Abyss| {
+            park(abyss);
+            abyss.anglers[0].pos = MIDDLE + Vec3::new(100.0, 0.0, 0.0);
+            abyss.anglers[0].yaw = std::f32::consts::PI;
+            abyss.anglers[0].lure()
+        };
+        let lure = hold(&mut abyss);
         abyss.creatures[0].pos = lure - Vec3::X * 30.0;
         let mut closest = f32::INFINITY;
         for _ in 0..30 {
             tick_with(&mut abyss, FULL_THRUST);
-            closest = closest.min(abyss.creatures[0].pos.distance(abyss.anglers[0].lure()));
+            closest = closest.min(abyss.creatures[0].pos.distance(lure));
+            hold(&mut abyss);
         }
         assert!(closest < EAT_REACH, "{closest}");
         assert_eq!(
