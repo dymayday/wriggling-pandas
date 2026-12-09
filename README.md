@@ -74,13 +74,18 @@ bigger board or with more prey, whichever calls for more. A board twice as wide 
 high holds 32 clouds; 200 prey get 40.
 
 Sumo takes options after its word too, in any order: `--bots <count>` sets the bots at the
-start, from 2 to 200 (40 when not set), and `--radius <units>` sets the platform's starting
-radius, from 100 to 1000 (250 when not set; a bot's radius is 10). Bouts keep their length, so
-a bigger platform's rim recedes faster. A loaded save brings its own bots, and keeps the radius
-the game started with.
+start, from 2 to 200 (40 when not set), `--radius <units>` sets the platform's starting radius,
+from 100 to 1000 (250 when not set; a bot's radius is 10), and `--bout <ticks>` sets how many
+ticks the platform takes to crumble from its full size to nothing, which is how long a bout
+lasts at most, from 300 to 4940 (1000 when not set). The fewer the ticks, the faster the ground
+breaks. A bout's length does not depend on the radius, so a bigger platform's rim recedes
+faster. With or without `--bout`, a bout that starts with fewer ticks left in the round is
+shortened to fit them, so its ground breaks faster. A loaded save brings its own bots, and
+keeps the radius and the bout length the game started with.
 
 ```bash
 cargo run --release -- sumo --bots 80 --radius 500
+cargo run --release -- sumo --bout 500    # the ground breaks twice as fast
 ```
 
 ## Keys

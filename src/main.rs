@@ -25,7 +25,9 @@ use crate::bees::garden::Garden;
 use crate::fighter::arena::Arena;
 use crate::game::{Game, default_counts};
 use crate::reef::lagoon::{FISH_PER_SIDE, Lagoon};
-use crate::sumo::platform::{BOTS, PLATFORM_RADIUS, Platform, RADII, board_for};
+use crate::sumo::platform::{
+    BOTS, BOUT_TICKS, BOUT_TICKS_RANGE, PLATFORM_RADIUS, Platform, RADII, board_for,
+};
 use crate::world::{ROUND_TICKS, WORLD_SIZE, World};
 
 /// Ticks between two shots of a burst.
@@ -114,14 +116,15 @@ fn main() -> AppExit {
             if !options.iter().any(|option| option == "--size") {
                 print!("{}", board_suggestions());
             }
-            run::<Lagoon>(reef::draw::plugin, View::Flat, counts, size)
+            run::<Lagoon>(reef::draw::plugin, View::Flat, counts, size, |_| {})
         }),
-        Ok(Mode::Sumo) => sumo_options(options).map(|(counts, board)| {
+        Ok(Mode::Sumo) => sumo_options(options).map(|(counts, board, bout_ticks)| {
             run::<Platform>(
                 sumo::draw::plugin,
                 View::Own(sumo::draw::camera),
                 counts,
                 board,
+                |platform| platform.set_bout_ticks(bout_ticks),
             )
         }),
         Ok(_) if !options.is_empty() => Err(format!(
@@ -133,12 +136,14 @@ fn main() -> AppExit {
             View::Flat,
             default_counts::<Arena>(),
             WORLD_SIZE,
+            |_| {},
         )),
         Ok(Mode::Bees) => Ok(run::<Garden>(
             bees::draw::plugin,
             View::Flat,
             default_counts::<Garden>(),
             WORLD_SIZE,
+            |_| {},
         )),
         Err(e) => Err(e),
     };
@@ -230,51 +235,75 @@ fn reef_options(options: &[String]) -> Result<(Vec<usize>, Vec2), String> {
     Ok((counts, size))
 }
 
-fn sumo_options(options: &[String]) -> Result<(Vec<usize>, Vec2), String> {
+fn sumo_options(options: &[String]) -> Result<(Vec<usize>, Vec2, u32), String> {
     let mut counts = default_counts::<Platform>();
     let mut radius = PLATFORM_RADIUS;
+    let mut bout_ticks = BOUT_TICKS;
     let mut options = options.iter();
     while let Some(option) = options.next() {
-        if !matches!(option.as_str(), "--bots" | "--radius") {
+        if !matches!(option.as_str(), "--bots" | "--radius" | "--bout") {
             return Err(format!(
-                "Unknown option '{option}'. Sumo takes --bots <count> and --radius <units>."
+                "Unknown option '{option}'. Sumo takes --bots <count>, --radius <units> and \
+                 --bout <ticks>."
             ));
         }
         let value = options
             .next()
             .ok_or_else(|| format!("'{option}' needs a value."))?;
-        if option == "--bots" {
-            counts[0] = value
-                .parse()
-                .ok()
-                .filter(|count| BOTS.contains(count))
-                .ok_or_else(|| {
-                    format!(
-                        "'{option} {value}': a count must be between {} and {}.",
-                        BOTS.start(),
-                        BOTS.end()
-                    )
-                })?;
-        } else {
-            radius = value
-                .parse()
-                .ok()
-                .filter(|radius: &f32| RADII.contains(radius))
-                .ok_or_else(|| {
-                    format!(
-                        "'{option} {value}': a radius must be between {} and {}.",
-                        RADII.start(),
-                        RADII.end()
-                    )
-                })?;
+        match option.as_str() {
+            "--bots" => {
+                counts[0] = value
+                    .parse()
+                    .ok()
+                    .filter(|count| BOTS.contains(count))
+                    .ok_or_else(|| {
+                        format!(
+                            "'{option} {value}': a count must be between {} and {}.",
+                            BOTS.start(),
+                            BOTS.end()
+                        )
+                    })?;
+            }
+            "--radius" => {
+                radius = value
+                    .parse()
+                    .ok()
+                    .filter(|radius: &f32| RADII.contains(radius))
+                    .ok_or_else(|| {
+                        format!(
+                            "'{option} {value}': a radius must be between {} and {}.",
+                            RADII.start(),
+                            RADII.end()
+                        )
+                    })?;
+            }
+            _ => {
+                bout_ticks = value
+                    .parse()
+                    .ok()
+                    .filter(|ticks| BOUT_TICKS_RANGE.contains(ticks))
+                    .ok_or_else(|| {
+                        format!(
+                            "'--bout {value}': a bout must last between {} and {} ticks.",
+                            BOUT_TICKS_RANGE.start(),
+                            BOUT_TICKS_RANGE.end()
+                        )
+                    })?;
+            }
         }
     }
-    Ok((counts, board_for(radius)))
+    Ok((counts, board_for(radius), bout_ticks))
 }
 
 /// The whole app for one mode, with `counts` and `size` as `Game::start` takes them. The
 /// window title is `wriggling-pandas: <W::NAME>`.
-fn run<W: World>(drawing: fn(&mut App), view: View, counts: Vec<usize>, size: Vec2) -> AppExit {
+fn run<W: World>(
+    drawing: fn(&mut App),
+    view: View,
+    counts: Vec<usize>,
+    size: Vec2,
+    setup: impl FnOnce(&mut W),
+) -> AppExit {
     let shot_path = std::env::var_os("WRIGGLING_PANDAS_SHOT").filter(|p| !p.is_empty());
     let mut app = App::new();
     app.add_plugins((
@@ -302,6 +331,7 @@ fn run<W: World>(drawing: fn(&mut App), view: View, counts: Vec<usize>, size: Ve
     ))
     .insert_resource(view)
     .add_systems(Startup, spawn_camera::<W>);
+    setup(&mut app.world_mut().resource_mut::<Game<W>>().world);
     if let View::Flat = view {
         app.add_plugins(rings::plugin::<W>);
     }
@@ -587,8 +617,12 @@ mod tests {
         reef_options(&words(text))
     }
 
-    fn sumo(text: &str) -> Result<(Vec<usize>, Vec2), String> {
+    fn sumo(text: &str) -> Result<(Vec<usize>, Vec2, u32), String> {
         sumo_options(&words(text))
+    }
+
+    fn bout(text: &str) -> Result<u32, String> {
+        sumo(text).map(|(_, _, bout_ticks)| bout_ticks)
     }
 
     #[test]
@@ -648,6 +682,35 @@ mod tests {
     }
 
     #[test]
+    fn the_sumo_takes_a_bout_length() {
+        let (shortest, longest) = (*BOUT_TICKS_RANGE.start(), *BOUT_TICKS_RANGE.end());
+        assert_eq!(bout(""), Ok(BOUT_TICKS));
+        assert_eq!(bout("--bout 2000"), Ok(2000));
+        assert_eq!(bout(&format!("--bout {shortest}")), Ok(shortest));
+        assert_eq!(bout(&format!("--bout 900 --bout {longest}")), Ok(longest));
+        for words in [
+            "--bout".to_string(),
+            format!("--bout {}", shortest - 1),
+            format!("--bout {}", longest + 1),
+            "--bout -500".into(),
+            "--bout fast".into(),
+            "--bout 1.5".into(),
+            "--prey 3".into(),
+            "bout 500".into(),
+        ] {
+            assert!(bout(&words).is_err(), "{words}");
+        }
+        assert_eq!(
+            bout("--bout 100").unwrap_err(),
+            format!("'--bout 100': a bout must last between {shortest} and {longest} ticks.")
+        );
+        assert_eq!(
+            bout("--prey 3").unwrap_err(),
+            "Unknown option '--prey'. Sumo takes --bots <count>, --radius <units> and --bout <ticks>."
+        );
+    }
+
+    #[test]
     fn bad_options_are_refused() {
         let (fewest, most) = (*FISH_PER_SIDE.start(), *FISH_PER_SIDE.end());
         for words in [
@@ -676,20 +739,27 @@ mod tests {
 
     #[test]
     fn sumo_options_set_the_bots_and_the_radius() {
-        assert_eq!(sumo(""), Ok((vec![40], WORLD_SIZE)));
+        assert_eq!(sumo(""), Ok((vec![40], WORLD_SIZE, BOUT_TICKS)));
         assert_eq!(
             sumo("--radius 500 --bots 80"),
-            Ok((vec![80], board_for(500.0)))
+            Ok((vec![80], board_for(500.0), BOUT_TICKS))
         );
-        assert_eq!(sumo("--bots 80"), Ok((vec![80], WORLD_SIZE)));
-        assert_eq!(sumo("--radius 500"), Ok((vec![40], board_for(500.0))));
+        assert_eq!(sumo("--bots 80"), Ok((vec![80], WORLD_SIZE, BOUT_TICKS)));
+        assert_eq!(
+            sumo("--radius 500"),
+            Ok((vec![40], board_for(500.0), BOUT_TICKS))
+        );
         assert_eq!(
             sumo("--bots 2 --radius 100"),
-            Ok((vec![2], board_for(100.0)))
+            Ok((vec![2], board_for(100.0), BOUT_TICKS))
         );
         assert_eq!(
             sumo("--bots 200 --radius 1000"),
-            Ok((vec![200], board_for(1000.0)))
+            Ok((vec![200], board_for(1000.0), BOUT_TICKS))
+        );
+        assert_eq!(
+            sumo("--bout 2000 --radius 500 --bots 80"),
+            Ok((vec![80], board_for(500.0), 2000))
         );
     }
 
@@ -722,7 +792,7 @@ mod tests {
         );
         assert_eq!(
             sumo("--size 1920x1080").unwrap_err(),
-            "Unknown option '--size'. Sumo takes --bots <count> and --radius <units>."
+            "Unknown option '--size'. Sumo takes --bots <count>, --radius <units> and --bout <ticks>."
         );
     }
 }

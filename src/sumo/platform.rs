@@ -13,6 +13,7 @@ pub const BOUT_TICKS: u32 = 1000;
 pub const BREAK_TICKS: u32 = 60;
 /// A bout is planned only if it and its break fit in the ticks left.
 pub const MIN_BOUT_TICKS: u32 = 300;
+pub const BOUT_TICKS_RANGE: RangeInclusive<u32> = MIN_BOUT_TICKS..=ROUND_TICKS - BREAK_TICKS;
 pub const START_SHARE: f32 = 0.85;
 pub const START_TRIES: u32 = 100;
 /// Radians per tick at full turn.
@@ -85,10 +86,19 @@ pub struct Platform {
     /// The board's centre, where the platform stands.
     pub centre: Vec2,
     size: Vec2,
+    bout_ticks: u32,
     rng: StdRng,
 }
 
 impl Platform {
+    pub fn set_bout_ticks(&mut self, ticks: u32) {
+        assert!(BOUT_TICKS_RANGE.contains(&ticks), "{ticks}");
+        if ticks != self.bout_ticks {
+            self.bout_ticks = ticks;
+            self.reset(&[self.bots.len()]);
+        }
+    }
+
     fn start_bout(&mut self, length: u32) {
         self.radius = self.full_radius;
         self.phase = Phase::Bout { played: 0, length };
@@ -268,6 +278,7 @@ impl World for Platform {
             full_radius,
             centre: size / 2.0,
             size,
+            bout_ticks: BOUT_TICKS,
             rng: StdRng::seed_from_u64(seed),
         };
         platform.reset(counts);
@@ -293,7 +304,7 @@ impl World for Platform {
         };
         self.bots = vec![fresh; counts[0]];
         (self.tick, self.bouts) = (0, 0);
-        self.start_bout(BOUT_TICKS);
+        self.start_bout(self.bout_ticks);
     }
 
     fn senses(&self, actor: usize) -> [f32; SENSE_COUNT] {
@@ -358,7 +369,7 @@ impl World for Platform {
                 self.phase = Phase::Break { played: played + 1 };
                 let left = ROUND_TICKS.saturating_sub(self.tick);
                 if played + 1 >= BREAK_TICKS && left >= MIN_BOUT_TICKS + BREAK_TICKS {
-                    self.start_bout(BOUT_TICKS.min(left - BREAK_TICKS));
+                    self.start_bout(self.bout_ticks.min(left - BREAK_TICKS));
                 }
             }
         }
@@ -823,6 +834,55 @@ mod tests {
     }
 
     #[test]
+    fn the_default_bout_length_leaves_a_fresh_platform_alone() {
+        let n = Platform::SIDES[0].actors;
+        let mut p = Platform::new(&[n], WORLD_SIZE, 9);
+        let before = p.bots.clone();
+        p.set_bout_ticks(BOUT_TICKS);
+        assert_eq!(p.bots, before);
+        tick(&mut p);
+        let mut fresh = Platform::new(&[n], WORLD_SIZE, 9);
+        tick(&mut fresh);
+        assert_eq!(p.bots, fresh.bots);
+    }
+
+    #[test]
+    fn a_set_bout_length_paces_the_rim_all_round() {
+        let n = Platform::SIDES[0].actors;
+        for ticks in [*BOUT_TICKS_RANGE.start(), 1700, *BOUT_TICKS_RANGE.end()] {
+            let mut p = Platform::new(&[n], WORLD_SIZE, 1);
+            p.set_bout_ticks(ticks);
+            let fresh = Phase::Bout {
+                played: 0,
+                length: ticks,
+            };
+            assert_eq!((p.phase, p.tick, p.bouts), (fresh, 0, 0));
+            assert!(started_on_the_platform(&p));
+            let mut bouts = 1;
+            for t in 0..ROUND_TICKS {
+                let was_break = matches!(p.phase, Phase::Break { .. });
+                p.advance(&busy(t, n));
+                if let Phase::Bout { played, length } = p.phase {
+                    if was_break {
+                        let left = ROUND_TICKS - p.tick;
+                        assert_eq!(length, ticks.min(left - BREAK_TICKS), "{ticks}");
+                        bouts += 1;
+                    }
+                    let radius = PLATFORM_RADIUS * (1.0 - played as f32 / length as f32);
+                    assert_eq!(p.radius, radius, "{ticks}");
+                }
+            }
+            assert!(
+                matches!(p.phase, Phase::Break { played } if played >= BREAK_TICKS),
+                "{ticks}"
+            );
+            assert_eq!(p.bouts, bouts, "{ticks}");
+            p.reset(&[n]);
+            assert_eq!(p.phase, fresh);
+        }
+    }
+
+    #[test]
     fn the_score_is_the_mean_per_bout() {
         let mut p = Platform::new(&[2], WORLD_SIZE, 1);
         (p.bots[0].survival, p.bots[0].knockouts, p.bots[0].wins) = (1.5, 3, 1);
@@ -1188,6 +1248,29 @@ mod tests {
                 "{bots} bots, radius {radius}"
             );
         }
+    }
+
+    #[test]
+    fn a_set_bout_length_keeps_the_radius() {
+        let mut p = Platform::new(&[40], board_for(500.0), 1);
+        p.set_bout_ticks(2000);
+        assert_eq!(
+            (p.phase, p.radius, p.full_radius),
+            (
+                Phase::Bout {
+                    played: 0,
+                    length: 2000
+                },
+                500.0,
+                500.0
+            )
+        );
+        assert!(started_on_the_platform(&p));
+        assert!(
+            p.bots
+                .iter()
+                .any(|b| b.pos.distance(p.centre) > PLATFORM_RADIUS)
+        );
     }
 
     #[test]
