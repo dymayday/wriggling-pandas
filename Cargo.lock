@@ -6563,7 +6563,7 @@ dependencies = [
 
 [[package]]
 name = "wriggling-pandas"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "bevy",
  "fluffy-penguin",
