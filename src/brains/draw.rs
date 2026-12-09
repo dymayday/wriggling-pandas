@@ -39,12 +39,12 @@ use crate::game::Game;
 use crate::rings::RING_COLORS;
 use crate::world::World;
 
-pub const EYE: Vec3 = Vec3::new(0.0, 170.0, 538.0);
+pub const EYE: Vec3 = Vec3::new(0.0, 142.0, 545.0);
 pub const AIM: Vec3 = Vec3::new(0.0, -4.0, 0.0);
 pub const FIELD_OF_VIEW: f32 = 54.0_f32.to_radians();
 pub const FAR: f32 = 6000.0;
 
-const SHIP_VISUAL_SCALE: f32 = 1.50;
+const SHIP_VISUAL_SCALE: f32 = 1.65;
 const MIN_ZOOM: f32 = 0.35;
 const MAX_ZOOM: f32 = 1.65;
 const ZOOM_PER_LINE: f32 = 1.12;
@@ -59,6 +59,10 @@ const HERO_OFFSET_UP: f32 = 19.0;
 const IMPACT_DISTANCE_HORIZ: f32 = 90.0;
 const IMPACT_HEIGHT: f32 = 36.0;
 const IMPACT_SHIP_CLEARANCE: f32 = 42.0;
+const IMPACT_BEAM_FRAME_MAX_SPAN: f32 = 170.0;
+const IMPACT_LIGHT_LIFETIME: u32 = 6;
+const IMPACT_LIGHT_PEAK_INTENSITY: f32 = 1_200_000_000.0;
+const IMPACT_LIGHT_RANGE: f32 = 260.0;
 
 const SHARD_LIFETIME: u32 = 28;
 const DESTROY_LIFETIME: u32 = 42;
@@ -77,7 +81,7 @@ const DUST_MOTE_COUNT: usize = 80;
 const PORTAL_PYLONS: usize = 16;
 const MAX_VFX_BURSTS: usize = 48;
 const SHARDS_PER_BURST: usize = 14;
-const SPARKS_PER_BURST: usize = 16;
+const SPARKS_PER_BURST: usize = 20;
 const SMOKE_PUFFS_PER_BURST: usize = 12;
 const MAX_LIGHTNING_EVENTS: usize = 16;
 const LIGHTNING_ARCS_PER_EVENT: usize = 5;
@@ -85,7 +89,7 @@ const LIGHTNING_SEGMENTS_PER_ARC: usize = 6;
 const DAMAGE_SMOKE_COUNT: usize = 8;
 const DAMAGE_SPARK_COUNT: usize = 8;
 const TRAIL_POINTS: usize = 32;
-const TRAIL_SEGMENTS: usize = TRAIL_POINTS - 1;
+const TRAIL_SEGMENTS: usize = TRAIL_POINTS * 2;
 const TRAIL_TELEPORT_DIST_SQ: f32 = 40.0 * 40.0;
 const FADE_TIERS: usize = 4;
 
@@ -109,6 +113,7 @@ pub fn plugin(app: &mut App) {
         .init_resource::<CameraRig>()
         .init_resource::<Art>()
         .init_resource::<ShipTrails>()
+        .init_resource::<CrystalObstacles>()
         .add_message::<MouseWheel>()
         .add_message::<CursorMoved>()
         .add_message::<KeyboardInput>()
@@ -143,6 +148,7 @@ pub fn plugin(app: &mut App) {
                     sync_vfx_smoke,
                     sync_vfx_beams,
                     sync_vfx_lightning,
+                    sync_impact_light,
                     sync_trails,
                 ),
                 sync_rings,
@@ -442,6 +448,14 @@ struct TrailSegment {
 #[derive(Component)]
 struct TopRing(usize);
 
+#[derive(Component)]
+struct ImpactLight;
+
+#[derive(Resource, Default)]
+struct CrystalObstacles {
+    clusters: Vec<(Vec3, f32)>,
+}
+
 #[derive(Default, Clone)]
 struct ShipTrail {
     revision: u64,
@@ -485,7 +499,7 @@ impl ShipTrails {
                 trail.points.clear();
                 continue;
             }
-            let emit_pos = ship.pos - ship.basis().forward * (11.5 * SHIP_VISUAL_SCALE);
+            let emit_pos = ship.pos - ship.basis().forward * (12.2 * SHIP_VISUAL_SCALE);
             if trail.revision != ship.hull_revision {
                 trail.points.clear();
                 trail.revision = ship.hull_revision;
@@ -780,7 +794,12 @@ fn spawn_crystal_cluster(
     }
 }
 
-fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
+fn setup(
+    mut commands: Commands,
+    mut art: ResMut<Art>,
+    mut crystal_obstacles: ResMut<CrystalObstacles>,
+    assets: SceneAssets,
+) {
     let SceneAssets {
         mut meshes,
         mut materials,
@@ -862,29 +881,29 @@ fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
         params: Vec4::new(0.15, 1.40, 1.28, 0.64),
     });
     art.orb_cyan = orb_materials.add(NeuralOrbMaterial {
-        core_color: LinearRgba::rgb(2.2, 6.2, 8.2),
-        rim_color: LinearRgba::rgb(0.0, 2.2, 5.2),
-        params: Vec4::new(0.82, 1.25, 2.3, 0.0),
+        core_color: LinearRgba::rgb(0.12, 5.2, 8.8),
+        rim_color: LinearRgba::rgb(0.0, 2.8, 7.2),
+        params: Vec4::new(0.95, 1.85, 2.0, 0.0),
     });
     art.orb_magenta = orb_materials.add(NeuralOrbMaterial {
-        core_color: LinearRgba::rgb(7.5, 1.8, 6.8),
-        rim_color: LinearRgba::rgb(5.2, 0.04, 4.0),
-        params: Vec4::new(0.82, 1.25, 2.3, 0.0),
+        core_color: LinearRgba::rgb(8.8, 0.12, 7.8),
+        rim_color: LinearRgba::rgb(7.2, 0.0, 6.2),
+        params: Vec4::new(0.98, 1.85, 2.0, 0.0),
     });
     art.orb_gold = orb_materials.add(NeuralOrbMaterial {
-        core_color: LinearRgba::rgb(8.2, 5.4, 1.6),
-        rim_color: LinearRgba::rgb(5.0, 2.2, 0.04),
-        params: Vec4::new(0.82, 1.25, 2.3, 0.0),
+        core_color: LinearRgba::rgb(9.0, 4.6, 0.10),
+        rim_color: LinearRgba::rgb(6.6, 2.2, 0.0),
+        params: Vec4::new(0.95, 1.85, 2.0, 0.0),
     });
     art.orb_shocked = orb_materials.add(NeuralOrbMaterial {
-        core_color: LinearRgba::rgb(10.5, 7.2, 2.4),
-        rim_color: LinearRgba::rgb(6.8, 3.0, 0.08),
-        params: Vec4::new(0.88, 1.32, 2.1, 0.0),
+        core_color: LinearRgba::rgb(10.5, 6.2, 0.45),
+        rim_color: LinearRgba::rgb(7.6, 2.8, 0.02),
+        params: Vec4::new(1.0, 1.9, 1.9, 0.0),
     });
     art.orb_damaged = orb_materials.add(NeuralOrbMaterial {
-        core_color: LinearRgba::rgb(10.8, 2.4, 0.35),
-        rim_color: LinearRgba::rgb(7.0, 0.50, 0.02),
-        params: Vec4::new(0.88, 1.32, 2.1, 0.0),
+        core_color: LinearRgba::rgb(11.2, 1.6, 0.12),
+        rim_color: LinearRgba::rgb(8.2, 0.35, 0.0),
+        params: Vec4::new(1.0, 1.9, 1.9, 0.0),
     });
     art.muzzle_glow = hdr_emissive_mat(
         &mut materials,
@@ -953,34 +972,34 @@ fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
         params: Vec4::new(1.62, 0.72, 0.32, 0.72),
     });
     art.glass_starter = glass_materials.add(GlassDomeMaterial {
-        tint_color: LinearRgba::rgb(0.10, 0.54, 1.18),
-        rim_color: LinearRgba::rgb(0.45, 0.98, 1.85),
-        edge_color: LinearRgba::rgb(0.50, 0.96, 1.55),
-        params: Vec4::new(2.5, 0.016, 0.025, 1.48),
+        tint_color: LinearRgba::rgb(0.04, 0.22, 0.84),
+        rim_color: LinearRgba::rgb(0.18, 0.96, 1.88),
+        edge_color: LinearRgba::rgb(0.14, 1.28, 2.05),
+        params: Vec4::new(3.2, 0.022, 0.012, 1.32),
     });
     art.glass_evolved = glass_materials.add(GlassDomeMaterial {
-        tint_color: LinearRgba::rgb(0.14, 0.52, 1.24),
-        rim_color: LinearRgba::rgb(0.72, 1.18, 1.95),
-        edge_color: LinearRgba::rgb(0.70, 1.08, 1.62),
-        params: Vec4::new(2.5, 0.017, 0.025, 1.62),
+        tint_color: LinearRgba::rgb(0.04, 0.24, 0.88),
+        rim_color: LinearRgba::rgb(0.22, 1.08, 1.98),
+        edge_color: LinearRgba::rgb(0.18, 1.42, 2.20),
+        params: Vec4::new(3.2, 0.024, 0.014, 1.42),
     });
     art.glass_elite = glass_materials.add(GlassDomeMaterial {
-        tint_color: LinearRgba::rgb(0.16, 0.55, 1.26),
-        rim_color: LinearRgba::rgb(1.05, 1.16, 1.68),
-        edge_color: LinearRgba::rgb(1.35, 1.08, 0.56),
-        params: Vec4::new(2.5, 0.018, 0.025, 1.68),
+        tint_color: LinearRgba::rgb(0.05, 0.24, 0.88),
+        rim_color: LinearRgba::rgb(0.45, 1.08, 1.86),
+        edge_color: LinearRgba::rgb(1.85, 1.25, 0.22),
+        params: Vec4::new(3.2, 0.025, 0.014, 1.46),
     });
     art.dish_crystal = glass_materials.add(GlassDomeMaterial {
-        tint_color: LinearRgba::rgb(0.14, 0.68, 1.24),
-        rim_color: LinearRgba::rgb(0.56, 1.16, 1.72),
-        edge_color: LinearRgba::rgb(0.68, 1.12, 1.52),
-        params: Vec4::new(2.2, 0.032, 0.045, 1.32),
+        tint_color: LinearRgba::rgb(0.06, 0.36, 1.02),
+        rim_color: LinearRgba::rgb(0.24, 1.02, 1.82),
+        edge_color: LinearRgba::rgb(0.22, 1.28, 2.02),
+        params: Vec4::new(2.8, 0.034, 0.024, 1.22),
     });
     art.dish_crystal_excited = glass_materials.add(GlassDomeMaterial {
-        tint_color: LinearRgba::rgb(0.32, 0.98, 1.48),
-        rim_color: LinearRgba::rgb(0.98, 1.65, 2.05),
-        edge_color: LinearRgba::rgb(1.18, 1.72, 1.98),
-        params: Vec4::new(2.0, 0.036, 0.085, 1.58),
+        tint_color: LinearRgba::rgb(0.16, 0.72, 1.38),
+        rim_color: LinearRgba::rgb(0.54, 1.52, 2.18),
+        edge_color: LinearRgba::rgb(0.62, 1.72, 2.35),
+        params: Vec4::new(2.5, 0.038, 0.048, 1.48),
     });
     art.bolt_core_mat = hdr_emissive_mat(
         &mut materials,
@@ -1076,7 +1095,7 @@ fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
     art.spark_ember = hdr_add_mat(
         &mut materials,
         Color::srgba_u8(255, 162, 36, 250),
-        LinearRgba::rgb(20.0, 5.8, 0.35),
+        LinearRgba::rgb(22.0, 6.2, 0.35),
     );
     art.lightning_magenta = hdr_add_mat(
         &mut materials,
@@ -1084,49 +1103,49 @@ fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
         LinearRgba::rgb(18.0, 4.5, 16.0),
     );
     art.burst_smoke_mat = smoke_materials.add(SmokePuffMaterial {
-        smoke_color: LinearRgba::rgb(0.025, 0.012, 0.045),
-        ember_tint: LinearRgba::rgb(0.85, 0.20, 0.32),
-        params: Vec4::new(0.92, 0.18, 1.65, 0.72),
+        smoke_color: LinearRgba::rgb(0.014, 0.010, 0.028),
+        ember_tint: LinearRgba::rgb(0.10, 0.04, 0.22),
+        params: Vec4::new(0.82, 0.20, 2.1, 0.02),
     });
     art.damage_smoke_mat = smoke_materials.add(SmokePuffMaterial {
-        smoke_color: LinearRgba::rgb(0.025, 0.012, 0.045),
-        ember_tint: LinearRgba::rgb(0.95, 0.24, 0.16),
-        params: Vec4::new(0.94, 0.22, 1.60, 0.80),
+        smoke_color: LinearRgba::rgb(0.014, 0.010, 0.028),
+        ember_tint: LinearRgba::rgb(0.10, 0.04, 0.22),
+        params: Vec4::new(0.82, 0.24, 2.1, 0.02),
     });
     art.damage_spark_mat = hdr_add_mat(
         &mut materials,
         Color::srgba(0.0, 0.0, 0.0, 1.0),
-        LinearRgba::rgb(20.0, 5.8, 0.35),
+        LinearRgba::rgb(22.0, 6.2, 0.35),
     );
-    let trail_gains = [1.0, 0.78, 0.54, 0.28];
+    let trail_gains = [1.0, 0.80, 0.52, 0.24];
     art.trail_starter = hdr_fade_tier_mats(
         &mut materials,
         Color::srgba(0.0, 0.0, 0.0, 1.0),
-        LinearRgba::rgb(0.28, 2.35, 4.8),
+        LinearRgba::rgb(0.22, 3.2, 6.2),
         trail_gains,
     );
     art.trail_standard = hdr_fade_tier_mats(
         &mut materials,
         Color::srgba(0.0, 0.0, 0.0, 1.0),
-        LinearRgba::rgb(0.45, 3.6, 6.8),
+        LinearRgba::rgb(0.25, 4.4, 8.2),
         trail_gains,
     );
     art.trail_gold = hdr_fade_tier_mats(
         &mut materials,
         Color::srgba(0.0, 0.0, 0.0, 1.0),
-        LinearRgba::rgb(7.8, 4.4, 0.24),
+        LinearRgba::rgb(8.5, 4.8, 0.28),
         trail_gains,
     );
     art.trail_silver = hdr_fade_tier_mats(
         &mut materials,
         Color::srgba(0.0, 0.0, 0.0, 1.0),
-        LinearRgba::rgb(6.8, 4.8, 1.5),
+        LinearRgba::rgb(8.0, 5.1, 0.65),
         trail_gains,
     );
     art.trail_bronze = hdr_fade_tier_mats(
         &mut materials,
         Color::srgba(0.0, 0.0, 0.0, 1.0),
-        LinearRgba::rgb(7.4, 3.5, 0.28),
+        LinearRgba::rgb(8.2, 4.2, 0.24),
         trail_gains,
     );
 
@@ -1177,6 +1196,17 @@ fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
             ..default()
         },
         Transform::from_xyz(-320.0, 140.0, 180.0),
+    ));
+    commands.spawn((
+        ImpactLight,
+        PointLight {
+            color: Color::srgb_u8(255, 138, 246),
+            intensity: 0.0,
+            range: IMPACT_LIGHT_RANGE,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::IDENTITY,
     ));
 
     let mut rng = StdRng::seed_from_u64(11);
@@ -1244,9 +1274,9 @@ fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
         });
         (mats, rock)
     };
-    let (fg_crystal_mats, fg_rock_mat) = make_crystal_layer(0.0, 1.18);
-    let (mid_crystal_mats, mid_rock_mat) = make_crystal_layer(0.28, 1.04);
-    let (far_crystal_mats, far_rock_mat) = make_crystal_layer(1.0, 0.42);
+    let (fg_crystal_mats, fg_rock_mat) = make_crystal_layer(0.0, 1.32);
+    let (mid_crystal_mats, mid_rock_mat) = make_crystal_layer(0.28, 1.18);
+    let (far_crystal_mats, far_rock_mat) = make_crystal_layer(1.0, 0.38);
 
     let fg_palette = CrystalPalette {
         shard_mesh: &crystal_shard,
@@ -1273,58 +1303,61 @@ fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
     let cam_point =
         |cx: f32, cy: f32, depth: f32| EYE + cam_right * cx + cam_up * cy + cam_fwd * depth;
 
+    crystal_obstacles.clusters.clear();
     let foreground_clusters = [
         CrystalClusterSpec {
-            origin: cam_point(-318.0, -214.0, 295.0),
+            origin: cam_point(-362.0, -230.0, 305.0),
             up_dir: cam_right * 0.38 + cam_up * 0.91 - cam_fwd * 0.10,
-            scale: 112.0,
+            scale: 102.0,
             shard_count: 6,
             primary_mat: 0,
         },
         CrystalClusterSpec {
-            origin: cam_point(-236.0, -234.0, 325.0),
+            origin: cam_point(-286.0, -254.0, 335.0),
             up_dir: cam_right * 0.20 + cam_up * 0.97 - cam_fwd * 0.08,
-            scale: 88.0,
+            scale: 80.0,
             shard_count: 5,
             primary_mat: 1,
         },
         CrystalClusterSpec {
-            origin: cam_point(322.0, -216.0, 296.0),
+            origin: cam_point(366.0, -232.0, 306.0),
             up_dir: -cam_right * 0.40 + cam_up * 0.90 - cam_fwd * 0.10,
-            scale: 108.0,
+            scale: 100.0,
             shard_count: 6,
             primary_mat: 1,
         },
         CrystalClusterSpec {
-            origin: cam_point(348.0, 248.0, 312.0),
+            origin: cam_point(374.0, 258.0, 318.0),
             up_dir: -cam_right * 0.44 - cam_up * 0.88 - cam_fwd * 0.10,
-            scale: 92.0,
+            scale: 86.0,
             shard_count: 5,
             primary_mat: 0,
         },
         CrystalClusterSpec {
-            origin: cam_point(278.0, 268.0, 336.0),
+            origin: cam_point(308.0, 282.0, 342.0),
             up_dir: -cam_right * 0.24 - cam_up * 0.96 - cam_fwd * 0.08,
-            scale: 74.0,
+            scale: 68.0,
             shard_count: 4,
             primary_mat: 2,
         },
         CrystalClusterSpec {
-            origin: cam_point(-418.0, -162.0, 400.0),
+            origin: cam_point(-464.0, -172.0, 412.0),
             up_dir: cam_right * 0.24 + cam_up * 0.96 - cam_fwd * 0.06,
-            scale: 130.0,
+            scale: 122.0,
             shard_count: 6,
             primary_mat: 1,
         },
         CrystalClusterSpec {
-            origin: cam_point(422.0, -158.0, 404.0),
+            origin: cam_point(468.0, -168.0, 416.0),
             up_dir: -cam_right * 0.24 + cam_up * 0.96 - cam_fwd * 0.06,
-            scale: 128.0,
+            scale: 120.0,
             shard_count: 6,
             primary_mat: 0,
         },
     ];
     for spec in foreground_clusters {
+        let center = spec.origin + spec.up_dir.normalize_or_zero() * (spec.scale * 0.55);
+        crystal_obstacles.clusters.push((center, spec.scale * 0.85));
         spawn_crystal_cluster(&mut commands, &fg_palette, spec, &mut rng);
     }
 
@@ -1343,6 +1376,8 @@ fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
             let up_dir = (Vec3::Y + inward * rng.random_range(0.08..0.22)).normalize();
             let scale = rng.random_range(165.0..235.0);
             let shard_count = rng.random_range(4..=6);
+            let center = origin + up_dir * (scale * 0.55);
+            crystal_obstacles.clusters.push((center, scale * 0.85));
             spawn_crystal_cluster(
                 &mut commands,
                 &mid_palette,
@@ -1515,8 +1550,8 @@ fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
     );
     let boundary_mat = hdr_add_mat(
         &mut materials,
-        Color::srgba(0.18, 0.88, 1.0, 0.14),
-        LinearRgba::rgb(0.05, 0.28, 0.42),
+        Color::srgba(0.18, 0.88, 1.0, 0.08),
+        LinearRgba::rgb(0.02, 0.12, 0.18),
     );
     commands.spawn((
         BoundaryRing,
@@ -3089,20 +3124,42 @@ fn sync_vfx_smoke(
     }
 }
 
+fn ship_muzzle_world(ship: &Ship) -> Vec3 {
+    let is_evolved = !ship.hull.hidden_pods.is_empty()
+        || !ship.hull.gyros.is_empty()
+        || !ship.hull.forward_links.is_empty();
+    let barrel_y = if is_evolved { -1.6 } else { -0.5 };
+    ship.basis().local_to_world(
+        ship.pos,
+        Vec3::new(0.0, barrel_y, MUZZLE_LOCAL.z) * SHIP_VISUAL_SCALE,
+    )
+}
+
+fn impact_event_attacker_muzzle(nebula: &Nebula, ev: &CombatEvent) -> Option<(usize, Vec3)> {
+    let (attacker_slot, _) = nebula
+        .ships
+        .get(ev.victim_slot)
+        .and_then(|ship| ship.last_attacker)?;
+    let attacker = nebula.ships.get(attacker_slot)?;
+    if !attacker.is_alive() {
+        return None;
+    }
+    let muzzle = ship_muzzle_world(attacker);
+    let dist = muzzle.distance(ev.pos);
+    if (6.0..=IMPACT_BEAM_FRAME_MAX_SPAN).contains(&dist) {
+        Some((attacker_slot, muzzle))
+    } else {
+        None
+    }
+}
+
 fn impact_beam_endpoints(nebula: &Nebula, ev: &CombatEvent) -> Option<(Vec3, Vec3)> {
     let (attacker_slot, _) = nebula
         .ships
         .get(ev.victim_slot)
         .and_then(|ship| ship.last_attacker)?;
     let attacker = nebula.ships.get(attacker_slot)?;
-    let is_evolved = !attacker.hull.hidden_pods.is_empty()
-        || !attacker.hull.gyros.is_empty()
-        || !attacker.hull.forward_links.is_empty();
-    let barrel_y = if is_evolved { -1.6 } else { -0.5 };
-    let muzzle = attacker.basis().local_to_world(
-        attacker.pos,
-        Vec3::new(0.0, barrel_y, MUZZLE_LOCAL.z) * SHIP_VISUAL_SCALE,
-    );
+    let muzzle = ship_muzzle_world(attacker);
     let diff = muzzle - ev.pos;
     let dist = vec_len(diff);
     if dist < 6.0 {
@@ -3293,6 +3350,60 @@ fn sync_vfx_lightning(
     }
 }
 
+fn sync_impact_light(
+    game: Res<Game<Nebula>>,
+    mut lights: Query<(&mut PointLight, &mut Transform), With<ImpactLight>>,
+) {
+    let nebula = &game.world;
+    let freshest = nebula
+        .events
+        .iter()
+        .filter(|ev| {
+            matches!(
+                ev.kind,
+                EventKind::Vital | EventKind::Core | EventKind::Destroy
+            ) && nebula.tick.saturating_sub(ev.tick) <= IMPACT_LIGHT_LIFETIME
+        })
+        .max_by_key(|ev| (ev.tick, event_priority(ev.kind), ev.id));
+
+    for (mut light, mut tf) in &mut lights {
+        if let Some(ev) = freshest {
+            let age = nebula.tick.saturating_sub(ev.tick);
+            let fade = (1.0 - age as f32 / (IMPACT_LIGHT_LIFETIME + 1) as f32).powf(1.35);
+            light.intensity = IMPACT_LIGHT_PEAK_INTENSITY * fade;
+            light.color = match ev.kind {
+                EventKind::Destroy | EventKind::Core => Color::srgb_u8(255, 165, 250),
+                _ => Color::srgb_u8(255, 128, 245),
+            };
+            tf.translation = ev.pos;
+        } else if light.intensity != 0.0 {
+            light.intensity = 0.0;
+        }
+    }
+}
+
+fn chaikin_smooth(points: &[Vec3]) -> Vec<Vec3> {
+    if points.len() < 3 {
+        return points.to_vec();
+    }
+    let mut smoothed = Vec::with_capacity((points.len() - 1) * 2);
+    smoothed.push(points[0]);
+    for (idx, pair) in points.windows(2).enumerate() {
+        let a = pair[0];
+        let b = pair[1];
+        if idx > 0 {
+            smoothed.push(a.lerp(b, 0.25));
+        }
+        if idx + 2 < points.len() {
+            smoothed.push(a.lerp(b, 0.75));
+        }
+    }
+    if let Some(&last) = points.last() {
+        smoothed.push(last);
+    }
+    smoothed
+}
+
 fn record_trails(game: Res<Game<Nebula>>, mut trails: ResMut<ShipTrails>) {
     trails.record(&game.world);
 }
@@ -3322,8 +3433,45 @@ fn sync_trails(
         }
     }
 
+    let smoothed_trails: Vec<Vec<Vec3>> = nebula
+        .ships
+        .iter()
+        .enumerate()
+        .map(|(slot, ship)| {
+            if !ship.is_alive() {
+                return Vec::new();
+            }
+            let Some(trail) = trails.trails.get(slot) else {
+                return Vec::new();
+            };
+            if trail.points.is_empty() {
+                return Vec::new();
+            }
+            let live_head = ship.pos - ship.basis().forward * (12.2 * SHIP_VISUAL_SCALE);
+            let mut raw = Vec::with_capacity(trail.points.len() + 1);
+            if let Some(&newest) = trail.points.back()
+                && live_head.distance_squared(newest) <= TRAIL_TELEPORT_DIST_SQ
+            {
+                raw.push(live_head);
+            }
+            for &pt in trail.points.iter().rev() {
+                if let Some(&prev) = raw.last() {
+                    let d2 = prev.distance_squared(pt);
+                    if d2 > TRAIL_TELEPORT_DIST_SQ {
+                        break;
+                    }
+                    if d2 < 1e-3 {
+                        continue;
+                    }
+                }
+                raw.push(pt);
+            }
+            chaikin_smooth(&raw)
+        })
+        .collect();
+
     for (seg, mut tf, mut vis, mut mat) in &mut segments {
-        let Some(trail) = trails.trails.get(seg.slot) else {
+        let Some(poly) = smoothed_trails.get(seg.slot) else {
             vis.set_if_neq(Visibility::Hidden);
             continue;
         };
@@ -3331,49 +3479,35 @@ fn sync_trails(
             vis.set_if_neq(Visibility::Hidden);
             continue;
         };
-        if !ship.is_alive() {
+        let seg_count = poly.len().saturating_sub(1);
+        if seg.seg >= seg_count {
             vis.set_if_neq(Visibility::Hidden);
             continue;
         }
-        let point_count = trail.points.len();
-        let (p_head, p_tail) = if seg.seg == 0 && point_count >= 1 {
-            let live_head = ship.pos - ship.basis().forward * (11.5 * SHIP_VISUAL_SCALE);
-            let prev = trail.points[point_count - 1];
-            if live_head.distance_squared(prev) > TRAIL_TELEPORT_DIST_SQ {
-                vis.set_if_neq(Visibility::Hidden);
-                continue;
-            }
-            (live_head, prev)
-        } else if seg.seg > 0 && seg.seg < point_count {
-            let idx_head = point_count - seg.seg;
-            let idx_tail = idx_head - 1;
-            (trail.points[idx_head], trail.points[idx_tail])
-        } else {
-            vis.set_if_neq(Visibility::Hidden);
-            continue;
-        };
+        let p_head = poly[seg.seg];
+        let p_tail = poly[seg.seg + 1];
         if p_head.distance_squared(p_tail) < 1e-3 {
             vis.set_if_neq(Visibility::Hidden);
             continue;
         }
 
-        let frac_from_head = seg.seg as f32 / TRAIL_SEGMENTS as f32;
+        let frac_from_head = seg.seg as f32 / seg_count.max(1) as f32;
         let is_leader = leader_slots.contains(&Some(seg.slot));
         let is_evolved = !ship.hull.hidden_pods.is_empty()
             || !ship.hull.gyros.is_empty()
             || !ship.hull.forward_links.is_empty();
-        let (base_width, min_width) = if is_leader {
-            (1.25, 0.15)
+        let base_width = if is_leader {
+            1.65
         } else if is_evolved {
-            (0.85, 0.12)
+            1.10
         } else {
-            (0.48, 0.08)
+            0.68
         };
-        let head_taper = if seg.seg == 0 { 0.72 } else { 1.0 };
-        let width = (base_width * head_taper * (1.0 - frac_from_head).powf(0.85)).max(min_width);
+        let head_taper = if seg.seg == 0 { 0.62 } else { 1.0 };
+        let width = (base_width * head_taper * (1.0 - frac_from_head).powf(0.88)).max(0.08);
         let mut segment_tf = cylinder_between(p_tail, p_head, width);
-        segment_tf.scale.y *= 1.08;
-        segment_tf.scale.z *= 0.76;
+        segment_tf.scale.y *= 1.01;
+        segment_tf.scale.z *= 0.95;
         tf.set_if_neq(segment_tf);
 
         let tier = ((frac_from_head * FADE_TIERS as f32) as usize).min(FADE_TIERS - 1);
@@ -3597,7 +3731,7 @@ fn hero_isolation_score(slot: usize, ship: &Ship, ships: &[Ship]) -> (u8, i32) {
     (tier, clearance_bonus)
 }
 
-fn hero_target_ship(game: &Game<Nebula>) -> Option<&Ship> {
+fn hero_target_ship(game: &Game<Nebula>) -> Option<(usize, &Ship)> {
     let nebula = &game.world;
     let active_lightning: Vec<Vec3> = nebula
         .events
@@ -3631,7 +3765,6 @@ fn hero_target_ship(game: &Game<Nebula>) -> Option<&Ship> {
                 nebula.score(slot) + iso_bonus + (hull_complexity(&ship.hull) as i32) * 8,
             )
         })
-        .map(|(_, ship)| ship)
         .or_else(|| {
             nebula
                 .ships
@@ -3645,35 +3778,247 @@ fn hero_target_ship(game: &Game<Nebula>) -> Option<&Ship> {
                         nebula.score(slot) + iso_bonus + (hull_complexity(&ship.hull) as i32) * 8,
                     )
                 })
-                .map(|(_, ship)| ship)
         })
         .or_else(|| {
             game.top(0, RING_COLORS.len())
                 .into_iter()
-                .filter_map(|specimen| nebula.ships.get(game.actor(0, specimen)))
-                .find(|ship| ship.is_alive())
+                .filter_map(|specimen| {
+                    let slot = game.actor(0, specimen);
+                    nebula.ships.get(slot).map(|ship| (slot, ship))
+                })
+                .find(|(_, ship)| ship.is_alive())
         })
-        .or_else(|| nebula.ships.iter().find(|ship| ship.is_alive()))
+        .or_else(|| {
+            nebula
+                .ships
+                .iter()
+                .enumerate()
+                .find(|(_, ship)| ship.is_alive())
+        })
 }
 
-fn project_ndc(point: Vec3, eye: Vec3, aim: Vec3) -> Option<Vec2> {
+fn project_ndc_with_up(point: Vec3, eye: Vec3, aim: Vec3, up: Vec3) -> Option<(Vec2, f32)> {
     let proj = PerspectiveProjection {
         fov: FIELD_OF_VIEW,
         aspect_ratio: 16.0 / 9.0,
         far: FAR,
         ..default()
     };
-    let cam_tf = Transform::from_translation(eye).looking_at(aim, Vec3::Y);
+    let cam_tf = Transform::from_translation(eye).looking_at(aim, up);
     let view = cam_tf.to_matrix().inverse();
-    let clip = proj.get_clip_from_view() * view * point.extend(1.0);
+    let view_pos = view * point.extend(1.0);
+    let depth = -view_pos.z;
+    if depth <= 1e-4 {
+        return None;
+    }
+    let clip = proj.get_clip_from_view() * view_pos;
     if clip.w <= 1e-4 {
         return None;
     }
-    Some(Vec2::new(clip.x / clip.w, clip.y / clip.w))
+    Some((Vec2::new(clip.x / clip.w, clip.y / clip.w), depth))
+}
+
+fn project_ndc(point: Vec3, eye: Vec3, aim: Vec3) -> Option<Vec2> {
+    project_ndc_with_up(point, eye, aim, Vec3::Y).map(|(ndc, _)| ndc)
 }
 
 fn in_top_left_hud_zone(ndc: Vec2) -> bool {
     ndc.x < -0.18 && ndc.y > 0.34
+}
+
+fn hero_camera_pose(
+    slot: usize,
+    ship: &Ship,
+    ships: &[Ship],
+    trails: &ShipTrails,
+    obstacles: &CrystalObstacles,
+) -> (Vec3, Vec3) {
+    let basis = ship.basis();
+    let up = if basis.up.length_squared() > 0.5 {
+        basis.up
+    } else {
+        Vec3::Y
+    };
+    let default_offset = basis.right * HERO_OFFSET_RIGHT
+        + basis.up * HERO_OFFSET_UP
+        + basis.forward * HERO_OFFSET_FORWARD;
+    let candidates = [
+        default_offset,
+        -basis.right * HERO_OFFSET_RIGHT
+            + basis.up * HERO_OFFSET_UP
+            + basis.forward * HERO_OFFSET_FORWARD,
+        basis.right * HERO_OFFSET_RIGHT - basis.up * HERO_OFFSET_UP
+            + basis.forward * HERO_OFFSET_FORWARD,
+        -basis.right * HERO_OFFSET_RIGHT - basis.up * HERO_OFFSET_UP
+            + basis.forward * HERO_OFFSET_FORWARD,
+        basis.right * HERO_OFFSET_RIGHT + basis.up * HERO_OFFSET_UP
+            - basis.forward * HERO_OFFSET_FORWARD,
+        -basis.right * HERO_OFFSET_RIGHT + basis.up * HERO_OFFSET_UP
+            - basis.forward * HERO_OFFSET_FORWARD,
+        Quat::from_axis_angle(up, 0.45) * default_offset,
+        Quat::from_axis_angle(up, -0.45) * default_offset,
+        Quat::from_axis_angle(up, PI + 0.45) * default_offset,
+        Quat::from_axis_angle(up, PI - 0.45) * default_offset,
+    ];
+    let inv_tan_half_fov = 1.0 / (FIELD_OF_VIEW * 0.5).tan();
+    let mut best_eye = ship.pos + default_offset;
+    let mut best_penalty = f32::INFINITY;
+
+    for (idx, offset) in candidates.into_iter().enumerate() {
+        let eye = ship.pos + offset;
+        let mut penalty = 0.0_f32;
+        for &(center, radius) in &obstacles.clusters {
+            if let Some((ndc, depth)) = project_ndc_with_up(center, eye, ship.pos, up)
+                && depth < 540.0
+            {
+                let ndc_r_y = (radius / depth) * inv_tan_half_fov;
+                let ndc_r_x = ndc_r_y / (16.0 / 9.0);
+                if ndc.x.abs() - ndc_r_x < 1.04 && ndc.y.abs() - ndc_r_y < 1.04 {
+                    let proximity = (540.0 - depth).max(40.0);
+                    penalty += proximity * 8.0;
+                }
+            }
+        }
+        for (other_slot, other) in ships.iter().enumerate() {
+            if other_slot == slot || !other.is_alive() {
+                continue;
+            }
+            if let Some((ndc, depth)) = project_ndc_with_up(other.pos, eye, ship.pos, up)
+                && depth < 380.0
+                && ndc.x.abs() < 1.06
+                && ndc.y.abs() < 1.06
+            {
+                penalty += (420.0 - depth).max(50.0) * 12.0;
+            }
+        }
+        for (other_slot, trail) in trails.trails.iter().enumerate() {
+            if other_slot == slot {
+                continue;
+            }
+            for &pt in trail.points.iter().step_by(3) {
+                if let Some((ndc, depth)) = project_ndc_with_up(pt, eye, ship.pos, up)
+                    && depth < 340.0
+                    && ndc.x.abs() < 1.0
+                    && ndc.y.abs() < 1.0
+                {
+                    penalty += 120.0;
+                }
+            }
+        }
+        if idx == 0 && penalty == 0.0 {
+            return (eye, up);
+        }
+        let total = penalty + idx as f32 * 0.5;
+        if total < best_penalty {
+            best_penalty = total;
+            best_eye = eye;
+        }
+    }
+    (best_eye, up)
+}
+
+fn impact_beam_camera_pose(
+    attacker_slot: usize,
+    attacker_muzzle: Vec3,
+    victim_slot: usize,
+    target_pos: Vec3,
+    ships: &[Ship],
+    obstacles: &CrystalObstacles,
+) -> (Vec3, Vec3) {
+    let mid = (attacker_muzzle + target_pos) * 0.5;
+    let span = attacker_muzzle.distance(target_pos);
+    let dist = (span * 0.92 + 68.0).clamp(84.0, 152.0);
+    let beam_dir = unit_or_zero(target_pos - attacker_muzzle);
+    let horiz_beam = Vec3::new(beam_dir.x, 0.0, beam_dir.z);
+    let side_base = if horiz_beam.length_squared() > 1e-4 {
+        Vec3::new(-horiz_beam.z, 0.0, horiz_beam.x).normalize()
+    } else {
+        Vec3::X
+    };
+    let attacker_pos = ships
+        .get(attacker_slot)
+        .map_or(attacker_muzzle, |ship| ship.pos);
+    let clearance_sq = IMPACT_SHIP_CLEARANCE * IMPACT_SHIP_CLEARANCE;
+    let ray_clearance_sq = 26.0 * 26.0;
+    let mut best_eye = mid + side_base * dist + Vec3::Y * 34.0;
+    let mut best_score = f32::NEG_INFINITY;
+
+    for side in [1.0_f32, -1.0] {
+        for yaw in [0.0_f32, 0.24, -0.24, 0.48, -0.48] {
+            for elev in [34.0_f32, 28.0, 42.0] {
+                let horiz_r = (dist * dist - elev * elev).max(36.0 * 36.0).sqrt();
+                let radial = Quat::from_rotation_y(yaw) * (side_base * side);
+                let candidate = mid + radial * horiz_r + Vec3::Y * elev;
+                let seg = mid - candidate;
+                let seg_len_sq = seg.length_squared().max(1.0);
+
+                let Some(atk_ndc) = project_ndc(attacker_pos, candidate, mid) else {
+                    continue;
+                };
+                let Some(muz_ndc) = project_ndc(attacker_muzzle, candidate, mid) else {
+                    continue;
+                };
+                let Some(tgt_ndc) = project_ndc(target_pos, candidate, mid) else {
+                    continue;
+                };
+
+                let mut score = (atk_ndc.x - tgt_ndc.x).abs() * 2000.0
+                    + (atk_ndc.y - tgt_ndc.y).abs() * 500.0
+                    - yaw.abs() * 350.0
+                    - (elev - 34.0).abs() * 8.0;
+
+                for ndc in [atk_ndc, muz_ndc, tgt_ndc] {
+                    if ndc.x.abs() > 0.72 || ndc.y.abs() > 0.68 {
+                        score -= 40_000.0;
+                    }
+                    if in_top_left_hud_zone(ndc) {
+                        score -= 50_000.0;
+                    }
+                }
+
+                for (slot, ship) in ships.iter().enumerate() {
+                    if !ship.is_alive() || slot == attacker_slot || slot == victim_slot {
+                        continue;
+                    }
+                    let to_ship = ship.pos - candidate;
+                    let eye_d2 = to_ship.length_squared();
+                    if eye_d2 < clearance_sq {
+                        score -= 30_000.0 + (clearance_sq - eye_d2);
+                    }
+                    let t = to_ship.dot(seg) / seg_len_sq;
+                    if (0.0..0.75).contains(&t) {
+                        let closest = candidate + seg * t;
+                        let ray_d2 = ship.pos.distance_squared(closest);
+                        if ray_d2 < ray_clearance_sq {
+                            score -= 22_000.0 + (ray_clearance_sq - ray_d2);
+                        }
+                    }
+                    if let Some(ndc) = project_ndc(ship.pos, candidate, mid)
+                        && in_top_left_hud_zone(ndc)
+                    {
+                        score -= 4_000.0;
+                    }
+                }
+
+                for &(center, radius) in &obstacles.clusters {
+                    let to_c = center - candidate;
+                    let t = to_c.dot(seg) / seg_len_sq;
+                    if (0.0..1.05).contains(&t) {
+                        let closest = candidate + seg * t;
+                        if center.distance(closest) < radius {
+                            score -= 35_000.0;
+                        }
+                    }
+                }
+
+                if score > best_score {
+                    best_score = score;
+                    best_eye = candidate;
+                }
+            }
+        }
+    }
+    (best_eye, mid)
 }
 
 fn impact_camera_pose(focus: Vec3, beam_origin: Option<Vec3>, ships: &[Ship]) -> (Vec3, Vec3) {
@@ -3754,6 +4099,8 @@ fn impact_camera_pose(focus: Vec3, beam_origin: Option<Vec3>, ships: &[Ship]) ->
 fn sync_bench_camera(
     game: Res<Game<Nebula>>,
     view: Res<BenchView>,
+    trails: Res<ShipTrails>,
+    obstacles: Res<CrystalObstacles>,
     mut cameras: Query<&mut Transform, With<Camera3d>>,
 ) {
     if *view == BenchView::Wide {
@@ -3766,17 +4113,8 @@ fn sync_bench_camera(
     match *view {
         BenchView::Wide => {}
         BenchView::Hero => {
-            if let Some(ship) = hero_target_ship(&game) {
-                let basis = ship.basis();
-                let eye = ship.pos
-                    + basis.right * HERO_OFFSET_RIGHT
-                    + basis.up * HERO_OFFSET_UP
-                    + basis.forward * HERO_OFFSET_FORWARD;
-                let up = if basis.up.length_squared() > 0.5 {
-                    basis.up
-                } else {
-                    Vec3::Y
-                };
+            if let Some((slot, ship)) = hero_target_ship(&game) {
+                let (eye, up) = hero_camera_pose(slot, ship, &nebula.ships, &trails, &obstacles);
                 let target = Transform::from_translation(eye).looking_at(ship.pos, up);
                 cam_tf.set_if_neq(target);
             }
@@ -3785,16 +4123,43 @@ fn sync_bench_camera(
             let best_ev = nebula
                 .events
                 .iter()
-                .filter(|ev| nebula.tick.saturating_sub(ev.tick) <= BEAM_LIFETIME)
-                .max_by_key(|ev| (event_priority(ev.kind), ev.tick, ev.id));
-            let focus_and_beam = best_ev
-                .map(|ev| {
-                    let origin = impact_beam_endpoints(nebula, ev).map(|(o, _)| o);
-                    (ev.pos, origin)
+                .filter(|ev| {
+                    matches!(
+                        ev.kind,
+                        EventKind::Vital | EventKind::Core | EventKind::Destroy
+                    ) && nebula.tick.saturating_sub(ev.tick) <= BEAM_LIFETIME
                 })
-                .or_else(|| closest_alive_pair_centroid(&nebula.ships).map(|pos| (pos, None)));
-            if let Some((pos, beam_origin)) = focus_and_beam {
-                let (eye, aim) = impact_camera_pose(pos, beam_origin, &nebula.ships);
+                .max_by_key(|ev| {
+                    let has_close_attacker = impact_event_attacker_muzzle(nebula, ev).is_some();
+                    (has_close_attacker, event_priority(ev.kind), ev.tick, ev.id)
+                })
+                .or_else(|| {
+                    nebula
+                        .events
+                        .iter()
+                        .filter(|ev| nebula.tick.saturating_sub(ev.tick) <= BEAM_LIFETIME)
+                        .max_by_key(|ev| (event_priority(ev.kind), ev.tick, ev.id))
+                });
+            if let Some(ev) = best_ev {
+                let (eye, aim) = if let Some((attacker_slot, muzzle)) =
+                    impact_event_attacker_muzzle(nebula, ev)
+                {
+                    impact_beam_camera_pose(
+                        attacker_slot,
+                        muzzle,
+                        ev.victim_slot,
+                        ev.pos,
+                        &nebula.ships,
+                        &obstacles,
+                    )
+                } else {
+                    let origin = impact_beam_endpoints(nebula, ev).map(|(o, _)| o);
+                    impact_camera_pose(ev.pos, origin, &nebula.ships)
+                };
+                let target = Transform::from_translation(eye).looking_at(aim, Vec3::Y);
+                cam_tf.set_if_neq(target);
+            } else if let Some(pos) = closest_alive_pair_centroid(&nebula.ships) {
+                let (eye, aim) = impact_camera_pose(pos, None, &nebula.ships);
                 let target = Transform::from_translation(eye).looking_at(aim, Vec3::Y);
                 cam_tf.set_if_neq(target);
             }
@@ -4082,13 +4447,12 @@ mod tests {
         app.update();
 
         let ship0_pos = app.world().resource::<Game<Nebula>>().world.ships[0].pos;
-        let ship0_basis = app.world().resource::<Game<Nebula>>().world.ships[0].basis();
-        let expected_hero_eye = ship0_pos
-            + ship0_basis.right * HERO_OFFSET_RIGHT
-            + ship0_basis.up * HERO_OFFSET_UP
-            + ship0_basis.forward * HERO_OFFSET_FORWARD;
+        let expected_hero_dist =
+            Vec3::new(HERO_OFFSET_RIGHT, HERO_OFFSET_UP, HERO_OFFSET_FORWARD).length();
         let cam_tf = *app.world().entity(cam_entity).get::<Transform>().unwrap();
-        assert!((cam_tf.translation - expected_hero_eye).length() < 1e-3);
+        assert!((cam_tf.translation.distance(ship0_pos) - expected_hero_dist).abs() < 1e-2);
+        let cam_look = cam_tf.forward().as_vec3();
+        assert!(cam_look.dot((ship0_pos - cam_tf.translation).normalize()) > 0.999);
 
         let gold_tf = *app
             .world_mut()
@@ -4111,13 +4475,15 @@ mod tests {
         }
         app.update();
         let ship3_pos = app.world().resource::<Game<Nebula>>().world.ships[3].pos;
-        let ship3_basis = app.world().resource::<Game<Nebula>>().world.ships[3].basis();
-        let expected_evolved_eye = ship3_pos
-            + ship3_basis.right * HERO_OFFSET_RIGHT
-            + ship3_basis.up * HERO_OFFSET_UP
-            + ship3_basis.forward * HERO_OFFSET_FORWARD;
         let evolved_cam_tf = *app.world().entity(cam_entity).get::<Transform>().unwrap();
-        assert!((evolved_cam_tf.translation - expected_evolved_eye).length() < 1e-3);
+        assert!((evolved_cam_tf.translation.distance(ship3_pos) - expected_hero_dist).abs() < 1e-2);
+        assert!(
+            evolved_cam_tf
+                .forward()
+                .as_vec3()
+                .dot((ship3_pos - evolved_cam_tf.translation).normalize())
+                > 0.999
+        );
 
         app.insert_resource(BenchView::Impact);
         {
@@ -4148,6 +4514,15 @@ mod tests {
         let expected_impact_eye = impact_pos + Vec3::new(0.0, IMPACT_HEIGHT, IMPACT_DISTANCE_HORIZ);
         assert!((impact_tf.translation - expected_impact_eye).length() < 1e-3);
 
+        let (light_intensity, light_pos) = app
+            .world_mut()
+            .query_filtered::<(&PointLight, &Transform), With<ImpactLight>>()
+            .single(app.world())
+            .map(|(l, tf)| (l.intensity, tf.translation))
+            .unwrap();
+        assert!(light_intensity > 0.0);
+        assert!((light_pos - Vec3::new(10.0, 20.0, 30.0)).length() < 1e-3);
+
         {
             let mut game = app.world_mut().resource_mut::<Game<Nebula>>();
             game.world.ships[0].pos = expected_impact_eye;
@@ -4158,6 +4533,41 @@ mod tests {
             nudged_tf.translation.distance(expected_impact_eye) > IMPACT_SHIP_CLEARANCE,
             "impact camera failed to dodge stray foreground ship"
         );
+
+        {
+            let mut game = app.world_mut().resource_mut::<Game<Nebula>>();
+            game.world.ships[4].pos = Vec3::new(-85.0, 18.0, 25.0);
+            game.world.ships[2].last_attacker = Some((4, 95));
+        }
+        app.update();
+        let beam_tf = *app.world().entity(cam_entity).get::<Transform>().unwrap();
+        let attacker_muzzle =
+            ship_muzzle_world(&app.world().resource::<Game<Nebula>>().world.ships[4]);
+        let beam_mid = (attacker_muzzle + impact_pos) * 0.5;
+        let to_mid = (beam_mid - beam_tf.translation).normalize();
+        assert!(beam_tf.forward().as_vec3().dot(to_mid) > 0.999);
+        assert!(
+            project_ndc(attacker_muzzle, beam_tf.translation, beam_mid).is_some_and(|ndc| {
+                ndc.x.abs() <= 0.85 && ndc.y.abs() <= 0.85 && !in_top_left_hud_zone(ndc)
+            })
+        );
+        assert!(
+            project_ndc(impact_pos, beam_tf.translation, beam_mid).is_some_and(|ndc| {
+                ndc.x.abs() <= 0.85 && ndc.y.abs() <= 0.85 && !in_top_left_hud_zone(ndc)
+            })
+        );
+
+        let corner = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(10.0, 0.0, 0.0),
+            Vec3::new(10.0, 10.0, 0.0),
+        ];
+        let smoothed = chaikin_smooth(&corner);
+        assert_eq!(smoothed.first().copied(), Some(corner[0]));
+        assert_eq!(smoothed.last().copied(), Some(corner[2]));
+        assert_eq!(smoothed.len(), 4);
+        assert!((smoothed[1] - Vec3::new(7.5, 0.0, 0.0)).length() < 1e-4);
+        assert!((smoothed[2] - Vec3::new(10.0, 2.5, 0.0)).length() < 1e-4);
     }
 
     #[test]

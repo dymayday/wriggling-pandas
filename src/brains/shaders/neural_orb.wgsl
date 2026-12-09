@@ -40,17 +40,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let ndotv = clamp(abs(dot(n, v)), 0.0, 1.0);
     let fresnel = pow(1.0 - ndotv, fresnel_pow);
 
-    let inner_heart = pow(ndotv, 3.8) * mat.core_color.rgb * core_boost;
-    let mid_glow = pow(ndotv, 1.6) * mat.rim_color.rgb * 0.42;
-    let outer_shell = mix(mat.rim_color.rgb * 0.22, mat.rim_color.rgb * rim_boost, fresnel);
+    let inner_heart = pow(ndotv, 1.8) * mat.core_color.rgb * core_boost;
+    let mid_glow = pow(ndotv, 1.4) * mat.rim_color.rgb * 0.32;
+    let outer_shell = mix(mat.rim_color.rgb * 0.65, mat.rim_color.rgb * rim_boost, fresnel);
 
     let key_dir = normalize(vec3<f32>(-0.48, 0.76, 0.44));
     let key_half = normalize(key_dir + v);
-    let jewel_spec = pow(max(dot(n, key_half), 0.0), 180.0) * 5.2;
+    let jewel_spec = pow(max(dot(n, key_half), 0.0), 210.0) * 4.0;
 
     let fill_dir = normalize(vec3<f32>(0.60, -0.32, 0.72));
     let fill_half = normalize(fill_dir + v);
-    let fill_spec = pow(max(dot(n, fill_half), 0.0), 96.0) * 1.4;
+    let fill_spec = pow(max(dot(n, fill_half), 0.0), 110.0) * 1.4;
 
     let rim_norm = mat.rim_color.rgb / max(length(mat.rim_color.rgb), 0.001);
     let color = outer_shell

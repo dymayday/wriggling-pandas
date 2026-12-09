@@ -62,8 +62,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let key_half = normalize(key_dir + v);
     let rim_half = normalize(rim_light_dir + v);
-    let key_spec = pow(max(dot(n, key_half), 0.0), mix(64.0, 148.0, gem_mask)) * spec_strength * 1.42;
-    let rim_spec = pow(max(dot(n, rim_half), 0.0), mix(44.0, 82.0, gem_mask)) * spec_strength * 0.92;
+    let key_spec = pow(max(dot(n, key_half), 0.0), mix(64.0, 120.0, gem_mask)) * spec_strength * 1.45;
+    let rim_spec = pow(max(dot(n, rim_half), 0.0), mix(44.0, 72.0, gem_mask)) * spec_strength * 0.95;
+    let key_clearcoat = pow(max(dot(n, key_half), 0.0), 120.0) * 3.0 * gem_mask;
+    let rim_clearcoat = pow(max(dot(n, rim_half), 0.0), 72.0) * 1.8 * gem_mask;
 
     let face_u = fract(in.uv.x * 6.0);
     let edge_dist = min(face_u, 1.0 - face_u);
@@ -75,41 +77,43 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let ndotv = clamp(abs(dot(n, v)), 0.0, 1.0);
     let fresnel = pow(1.0 - ndotv, rim_power);
-    let tip_factor = pow(smoothstep(0.62, 1.0, h), 1.95);
-    let apex_core = pow(smoothstep(0.76, 1.0, h), 1.55);
+    let tip_factor = pow(smoothstep(0.58, 1.0, h), 1.85);
+    let apex_core = pow(smoothstep(0.74, 1.0, h), 1.45);
     let inner_core = pow(ndotv, 2.2) * smoothstep(0.32, 0.96, h) * gem_mask;
 
     let ambient = mix(vec3<f32>(0.008, 0.006, 0.026), vec3<f32>(0.010, 0.007, 0.036), gem_mask);
-    let key_tint = vec3<f32>(0.82, 0.94, 1.0);
+    let key_tint = vec3<f32>(0.84, 0.96, 1.0);
     let rim_tint = vec3<f32>(0.98, 0.28, 1.0);
     let vortex_tint = vec3<f32>(0.06, 0.88, 1.0);
     let core_tint = mix(mat.tip_color.rgb, mat.rim_color.rgb, 0.45);
 
-    let glow_gate = mix(0.18, 1.0, near_weight);
+    let glow_gate = mix(0.12, 1.0, near_weight);
+    let clearcoat_gate = smoothstep(0.15, 0.95, near_weight);
 
     var color = albedo * (ambient + key_tint * (0.06 * key_wrap + 0.44 * key_ndotl));
     color += albedo * rim_tint * rim_ndotl * 0.36;
     color += albedo * vortex_tint * vortex_ndotl * mix(0.45, 0.92, gem_mask);
-    color += core_tint * inner_core * 0.24 * glow_gate;
-    color += mat.rim_color.rgb * facet_ridge * (0.72 + 1.35 * grad) * glow_gate;
-    color += mat.rim_color.rgb * (striation * 0.22 + prism_sheen * 0.32 * (0.30 + 0.70 * grad)) * glow_gate;
-    color += (key_tint * key_spec + rim_tint * rim_spec) * (0.35 + 0.65 * grad) * mix(0.30, 1.0, near_weight);
-    color += mat.rim_color.rgb * fresnel * rim_strength * mix(0.65, 2.05, gem_mask) * (0.38 + 0.88 * grad) * glow_gate;
-    color += mat.tip_color.rgb * tip_factor * tip_glow * 2.45 * glow_gate;
-    color += mat.rim_color.rgb * apex_core * tip_glow * 1.45 * glow_gate;
+    color += core_tint * inner_core * 0.28 * glow_gate;
+    color += mat.rim_color.rgb * facet_ridge * (1.25 + 2.20 * grad) * glow_gate;
+    color += mat.rim_color.rgb * (striation * 0.28 + prism_sheen * 0.45 * (0.30 + 0.70 * grad)) * glow_gate;
+    color += (key_tint * key_spec + rim_tint * rim_spec) * (0.35 + 0.65 * grad) * mix(0.24, 1.0, near_weight);
+    color += (key_tint * key_clearcoat + rim_tint * rim_clearcoat) * (0.45 + 0.55 * grad) * clearcoat_gate;
+    color += mat.rim_color.rgb * fresnel * rim_strength * mix(0.65, 2.85, gem_mask) * (0.45 + 0.95 * grad) * glow_gate;
+    color += mat.tip_color.rgb * tip_factor * tip_glow * 3.85 * glow_gate;
+    color += mat.rim_color.rgb * apex_core * tip_glow * 2.55 * glow_gate;
 
-    let layer_attenuate = 1.0 - 0.56 * depth_layer;
+    let layer_attenuate = 1.0 - 0.58 * depth_layer;
     color *= layer_attenuate;
 
     let lum = dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
-    color = mix(color, vec3<f32>(lum), depth_layer * 0.42);
+    color = mix(color, vec3<f32>(lum), depth_layer * 0.44);
 
-    let max_hdr = mix(3.10, 0.88, depth_layer);
+    let max_hdr = mix(5.20, 0.80, depth_layer);
     color = min(color, vec3<f32>(max_hdr));
 
     let dist_mid = smoothstep(460.0, 860.0, dist);
     let dist_far = smoothstep(860.0, 1460.0, dist);
-    let fog_t = clamp(depth_layer * 0.74 + dist_mid * 0.06 + dist_far * 0.14, 0.0, 0.82);
+    let fog_t = clamp(depth_layer * 0.76 + dist_mid * 0.06 + dist_far * 0.14, 0.0, 0.84);
     let fog_color = vec3<f32>(0.042, 0.015, 0.145);
     let final_rgb = mix(color, fog_color, fog_t);
 

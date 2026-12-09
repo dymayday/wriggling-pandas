@@ -84,14 +84,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let radial = pow(ndotv, edge_power);
 
     let billow = fbm_smoke(in.world_position.xyz * noise_scale);
-    let noise_mod = mix(0.55, 1.25, billow);
-    let wisp = smoothstep(0.05, 0.34, radial * noise_mod);
-    let alpha = clamp(radial * noise_mod * wisp * opacity, 0.0, 0.92);
+    let noise_mod = mix(0.45, 1.32, billow);
+    let wisp = smoothstep(0.06, 0.36, radial * noise_mod);
+    let alpha = clamp(radial * noise_mod * wisp * opacity, 0.0, 0.88);
 
     let under_lit = pow(clamp(-n.y * 0.58 + 0.42, 0.0, 1.0), 1.45);
     let core_heat = pow(ndotv, 1.35) * (0.35 + 0.65 * billow);
-    let soot = mat.smoke_color.rgb * (0.55 + 0.55 * (1.0 - billow));
-    let ember = mat.ember_tint.rgb * (under_lit * 0.68 + core_heat * 0.32) * ember_glow;
+    let soot = mat.smoke_color.rgb * (0.62 + 0.52 * (1.0 - billow));
+    let ember = mat.ember_tint.rgb * (under_lit * 0.55 + core_heat * 0.45) * ember_glow;
 
     let rgb = soot + ember;
     return vec4<f32>(rgb, alpha);

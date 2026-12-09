@@ -64,19 +64,19 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let ndotv = clamp(abs(dot(n, v)), 0.0, 1.0);
     let grazing = 1.0 - ndotv;
-    let fresnel = pow(grazing, 5.4);
-    let edge_sharp = pow(grazing, 9.6);
-    let rim_mask = smoothstep(0.16, 0.54, grazing);
+    let fresnel = pow(grazing, 5.8);
+    let edge_sharp = pow(grazing, 11.0);
+    let rim_mask = smoothstep(0.58, 0.88, grazing);
 
     let unit_pos = normalize(in.world_position.xyz);
     let hex_line = triplanar_hex_lines(unit_pos, hex_scale * 0.55);
 
     let scan = pow(0.5 + 0.5 * sin(unit_pos.y * 18.0 - time * 1.4), 8.0);
-    let equator = exp(-unit_pos.y * unit_pos.y * 64.0) * 0.14;
+    let equator = exp(-unit_pos.y * unit_pos.y * 64.0) * 0.04;
 
     let field_color = mix(mat.cool_color.rgb, mat.hot_color.rgb, shrink_progress);
-    let lattice = fresnel * rim_mask * (0.94 * hex_line + 0.16 * scan + equator);
-    let silhouette = edge_sharp * 0.92;
+    let lattice = fresnel * rim_mask * (0.82 * hex_line + 0.10 * scan + equator);
+    let silhouette = edge_sharp * 0.68;
 
     let rgb = field_color * (lattice + silhouette) * rim_opacity;
     return vec4<f32>(rgb, 0.0);

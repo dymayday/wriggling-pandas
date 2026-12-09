@@ -186,7 +186,7 @@ impl Default for BoundaryFieldMaterial {
         Self {
             cool_color: LinearRgba::rgb(0.10, 0.88, 1.15),
             hot_color: LinearRgba::rgb(1.05, 0.18, 0.96),
-            params: Vec4::new(0.0, 0.0, 22.0, 0.42),
+            params: Vec4::new(0.0, 0.0, 22.0, 0.34),
         }
     }
 }
@@ -237,10 +237,10 @@ pub struct GlassDomeMaterial {
 impl Default for GlassDomeMaterial {
     fn default() -> Self {
         Self {
-            tint_color: LinearRgba::rgb(0.14, 0.52, 1.24),
-            rim_color: LinearRgba::rgb(0.72, 1.18, 1.95),
-            edge_color: LinearRgba::rgb(0.70, 1.08, 1.62),
-            params: Vec4::new(2.5, 0.017, 0.025, 1.62),
+            tint_color: LinearRgba::rgb(0.04, 0.24, 0.88),
+            rim_color: LinearRgba::rgb(0.22, 1.08, 1.98),
+            edge_color: LinearRgba::rgb(0.18, 1.42, 2.20),
+            params: Vec4::new(3.2, 0.024, 0.014, 1.42),
         }
     }
 }
@@ -251,7 +251,7 @@ impl Material for GlassDomeMaterial {
     }
 
     fn alpha_mode(&self) -> AlphaMode {
-        AlphaMode::Premultiplied
+        AlphaMode::Add
     }
 
     fn enable_shadows() -> bool {
@@ -384,9 +384,9 @@ pub struct NeuralOrbMaterial {
 impl Default for NeuralOrbMaterial {
     fn default() -> Self {
         Self {
-            core_color: LinearRgba::rgb(2.2, 6.2, 8.2),
-            rim_color: LinearRgba::rgb(0.0, 2.4, 5.2),
-            params: Vec4::new(0.68, 1.15, 2.2, 0.0),
+            core_color: LinearRgba::rgb(0.12, 5.2, 8.8),
+            rim_color: LinearRgba::rgb(0.0, 2.8, 7.2),
+            params: Vec4::new(0.95, 1.85, 2.0, 0.0),
         }
     }
 }
@@ -422,9 +422,9 @@ pub struct SmokePuffMaterial {
 impl Default for SmokePuffMaterial {
     fn default() -> Self {
         Self {
-            smoke_color: LinearRgba::rgb(0.025, 0.012, 0.045),
-            ember_tint: LinearRgba::rgb(0.65, 0.14, 0.22),
-            params: Vec4::new(0.62, 0.22, 2.25, 0.42),
+            smoke_color: LinearRgba::rgb(0.014, 0.010, 0.028),
+            ember_tint: LinearRgba::rgb(0.10, 0.04, 0.22),
+            params: Vec4::new(0.82, 0.22, 2.1, 0.02),
         }
     }
 }
