@@ -1,7 +1,11 @@
 use std::f32::consts::{FRAC_PI_2, TAU};
 
+use bevy::camera::Hdr;
+use bevy::camera::visibility::NoFrustumCulling;
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::light::NotShadowCaster;
+use bevy::pbr::{DistanceFog, FogFalloff};
+use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
@@ -11,6 +15,7 @@ use crate::brains::arena::{
     ARENA_START_RADIUS, BOLT_RADIUS, BOLT_TTL, BREAK_TICKS, CombatEvent, EventKind, FIRE_COOLDOWN,
     Nebula, Ship,
 };
+use crate::brains::materials::{NebulaSkyMaterial, register_materials};
 use crate::brains::topology::{
     CONTROL_COUNT, CORE_RADIUS, DISH_COUNT, DISH_POSITIONS, Endpoint, HIDDEN_RADIUS,
     OUTPUT_POSITIONS, OUTPUT_RADIUS, SourcePod, unit_or_zero, vec_len,
@@ -30,20 +35,23 @@ const _: () = assert!(SHARD_LIFETIME < BREAK_TICKS);
 const _: () = assert!(DESTROY_LIFETIME < BREAK_TICKS);
 
 const GOLDEN_ANGLE_DEG: f32 = 137.508;
-const STAR_COUNT: usize = 240;
+const DUST_MOTE_COUNT: usize = 80;
 const SPIRE_CLUSTERS: usize = 20;
 const MAX_VFX_BURSTS: usize = 48;
 const SHARDS_PER_BURST: usize = 6;
 
-const SKY: Color = Color::srgb_u8(9, 12, 34);
-const AMBIENT_BRIGHTNESS: f32 = 450.0;
-const KEY_LIGHT: f32 = 5200.0;
-const RIM_LIGHT: f32 = 2600.0;
+const SKY: Color = Color::srgb_u8(5, 6, 18);
+const AMBIENT_BRIGHTNESS: f32 = 140.0;
+const KEY_LIGHT: f32 = 6500.0;
+const RIM_LIGHT: f32 = 4200.0;
+const CYAN_VORTEX_LIGHT_INTENSITY: f32 = 2_400_000_000.0;
+const VIOLET_ACCENT_LIGHT_INTENSITY: f32 = 900_000_000.0;
 
 pub fn plugin(app: &mut App) {
+    register_materials(app);
     app.insert_resource(ClearColor(SKY))
         .insert_resource(GlobalAmbientLight {
-            color: Color::srgb_u8(120, 145, 225),
+            color: Color::srgb_u8(85, 100, 185),
             brightness: AMBIENT_BRIGHTNESS,
             ..default()
         })
@@ -83,8 +91,26 @@ pub fn camera(camera: &mut EntityCommands) {
             ..default()
         }),
         Transform::from_translation(EYE).looking_at(AIM, Vec3::Y),
-        Tonemapping::None,
-        DebandDither::Disabled,
+        Hdr,
+        Tonemapping::TonyMcMapface,
+        DebandDither::Enabled,
+        Bloom {
+            intensity: 0.22,
+            low_frequency_boost: 0.65,
+            low_frequency_boost_curvature: 0.90,
+            high_pass_frequency: 1.0,
+            prefilter: BloomPrefilter {
+                threshold: 1.15,
+                threshold_softness: 0.35,
+            },
+            composite_mode: BloomCompositeMode::Additive,
+            ..default()
+        },
+        DistanceFog {
+            color: Color::srgba(0.035, 0.028, 0.12, 1.0),
+            falloff: FogFalloff::ExponentialSquared { density: 0.00048 },
+            ..default()
+        },
     ));
 }
 
@@ -230,34 +256,33 @@ impl Art {
     }
 }
 
-fn unlit_mat(materials: &mut Assets<StandardMaterial>, color: Color) -> Handle<StandardMaterial> {
-    materials.add(StandardMaterial {
-        base_color: color,
-        unlit: true,
-        ..default()
-    })
-}
-
-fn add_mat(materials: &mut Assets<StandardMaterial>, color: Color) -> Handle<StandardMaterial> {
-    materials.add(StandardMaterial {
-        base_color: color,
-        unlit: true,
-        alpha_mode: AlphaMode::Add,
-        ..default()
-    })
-}
-
-fn lit_glow_mat(
+fn hdr_emissive_mat(
     materials: &mut Assets<StandardMaterial>,
     base: Color,
-    emissive: Color,
+    emissive: LinearRgba,
+    metallic: f32,
     roughness: f32,
 ) -> Handle<StandardMaterial> {
     materials.add(StandardMaterial {
         base_color: base,
-        emissive: LinearRgba::from(emissive),
+        emissive,
         perceptual_roughness: roughness,
-        metallic: 0.25,
+        metallic,
+        ..default()
+    })
+}
+
+fn hdr_add_mat(
+    materials: &mut Assets<StandardMaterial>,
+    base: Color,
+    emissive: LinearRgba,
+) -> Handle<StandardMaterial> {
+    materials.add(StandardMaterial {
+        base_color: base,
+        emissive,
+        perceptual_roughness: 0.15,
+        metallic: 0.0,
+        alpha_mode: AlphaMode::Add,
         ..default()
     })
 }
@@ -267,65 +292,178 @@ fn setup(
     mut art: ResMut<Art>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut sky_materials: ResMut<Assets<NebulaSkyMaterial>>,
 ) {
-    art.sphere = meshes.add(Sphere::new(1.0).mesh().ico(1).unwrap());
+    art.sphere = meshes.add(Sphere::new(1.0).mesh().uv(24, 16));
     art.cone = meshes.add(Cone::new(1.0, 2.0));
     art.cylinder = meshes.add(Cylinder::new(1.0, 1.0));
-    art.gyro_torus = meshes.add(Torus::new(0.82, 1.0));
+    art.gyro_torus = meshes.add(
+        Torus::new(0.88, 1.0)
+            .mesh()
+            .minor_resolution(18)
+            .major_resolution(48),
+    );
     art.bolt_capsule = meshes.add(Capsule3d::new(BOLT_RADIUS * 0.9, 9.0));
-    art.ring_torus = meshes.add(Torus::new(0.90, 1.0));
+    art.ring_torus = meshes.add(
+        Torus::new(0.955, 1.0)
+            .mesh()
+            .minor_resolution(20)
+            .major_resolution(64),
+    );
     art.shard_mesh = meshes.add(Sphere::new(1.0).mesh().ico(0).unwrap());
 
     art.chassis_metal = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(52, 60, 92),
-        metallic: 0.75,
-        perceptual_roughness: 0.32,
+        base_color: Color::srgb_u8(46, 54, 86),
+        metallic: 0.88,
+        perceptual_roughness: 0.24,
         ..default()
     });
-    art.core_intact = lit_glow_mat(
+    art.core_intact = hdr_emissive_mat(
         &mut materials,
-        Color::srgb_u8(90, 235, 255),
-        Color::srgb_u8(40, 175, 225),
-        0.18,
+        Color::srgb_u8(105, 240, 255),
+        LinearRgba::rgb(0.5, 3.6, 5.2),
+        0.2,
+        0.16,
     );
-    art.core_damaged = lit_glow_mat(
+    art.core_damaged = hdr_emissive_mat(
         &mut materials,
-        Color::srgb_u8(255, 110, 48),
-        Color::srgb_u8(240, 68, 28),
-        0.22,
-    );
-    art.dish_idle = lit_glow_mat(
-        &mut materials,
-        Color::srgb_u8(130, 200, 248),
-        Color::srgb_u8(35, 85, 130),
+        Color::srgb_u8(255, 128, 60),
+        LinearRgba::rgb(6.5, 1.3, 0.18),
+        0.2,
         0.2,
     );
-    art.dish_excited = unlit_mat(&mut materials, Color::srgb_u8(170, 248, 255));
-    art.pod_idle = lit_glow_mat(
+    art.dish_idle = hdr_emissive_mat(
         &mut materials,
-        Color::srgb_u8(105, 190, 255),
-        Color::srgb_u8(35, 95, 165),
+        Color::srgb_u8(88, 152, 215),
+        LinearRgba::rgb(0.06, 0.20, 0.36),
+        0.35,
+        0.2,
+    );
+    art.dish_excited = hdr_emissive_mat(
+        &mut materials,
+        Color::srgb_u8(165, 248, 255),
+        LinearRgba::rgb(0.55, 3.2, 4.6),
+        0.2,
+        0.14,
+    );
+    art.pod_idle = hdr_emissive_mat(
+        &mut materials,
+        Color::srgb_u8(42, 82, 145),
+        LinearRgba::rgb(0.08, 0.25, 0.55),
+        0.25,
         0.18,
     );
-    art.pod_cyan = unlit_mat(&mut materials, Color::srgb_u8(110, 245, 255));
-    art.pod_magenta = unlit_mat(&mut materials, Color::srgb_u8(255, 95, 220));
-    art.pod_shocked = unlit_mat(&mut materials, Color::srgb_u8(255, 198, 64));
-    art.strut_pos = unlit_mat(&mut materials, Color::srgb_u8(78, 225, 255));
-    art.strut_neg = unlit_mat(&mut materials, Color::srgb_u8(245, 86, 210));
-    art.strut_forward = unlit_mat(&mut materials, Color::srgb_u8(255, 215, 84));
-    art.gyro_gold = unlit_mat(&mut materials, Color::srgb_u8(255, 208, 66));
-    art.thruster_glow = add_mat(&mut materials, Color::srgba_u8(70, 225, 255, 210));
-    art.bolt_mat = unlit_mat(&mut materials, Color::srgb_u8(255, 78, 218));
-    art.flash_absorb = add_mat(&mut materials, Color::srgba_u8(86, 238, 255, 220));
-    art.flash_vital = add_mat(&mut materials, Color::srgba_u8(255, 72, 215, 235));
-    art.flash_core = add_mat(&mut materials, Color::srgba_u8(255, 200, 72, 245));
-    art.shard_absorb = unlit_mat(&mut materials, Color::srgb_u8(110, 245, 255));
-    art.shard_vital = unlit_mat(&mut materials, Color::srgb_u8(255, 90, 225));
-    art.shard_core = unlit_mat(&mut materials, Color::srgb_u8(255, 210, 88));
+    art.pod_cyan = hdr_emissive_mat(
+        &mut materials,
+        Color::srgb_u8(120, 245, 255),
+        LinearRgba::rgb(0.6, 4.2, 6.0),
+        0.2,
+        0.14,
+    );
+    art.pod_magenta = hdr_emissive_mat(
+        &mut materials,
+        Color::srgb_u8(248, 118, 255),
+        LinearRgba::rgb(4.4, 0.65, 4.8),
+        0.2,
+        0.14,
+    );
+    art.pod_shocked = hdr_emissive_mat(
+        &mut materials,
+        Color::srgb_u8(255, 224, 108),
+        LinearRgba::rgb(6.5, 4.2, 0.5),
+        0.2,
+        0.14,
+    );
+    art.strut_pos = hdr_emissive_mat(
+        &mut materials,
+        Color::srgb_u8(86, 232, 255),
+        LinearRgba::rgb(0.35, 2.8, 4.0),
+        0.25,
+        0.18,
+    );
+    art.strut_neg = hdr_emissive_mat(
+        &mut materials,
+        Color::srgb_u8(176, 98, 255),
+        LinearRgba::rgb(1.9, 0.45, 4.4),
+        0.25,
+        0.18,
+    );
+    art.strut_forward = hdr_emissive_mat(
+        &mut materials,
+        Color::srgb_u8(255, 218, 92),
+        LinearRgba::rgb(4.8, 3.0, 0.4),
+        0.3,
+        0.16,
+    );
+    art.gyro_gold = hdr_emissive_mat(
+        &mut materials,
+        Color::srgb_u8(255, 214, 88),
+        LinearRgba::rgb(4.2, 2.6, 0.35),
+        0.85,
+        0.18,
+    );
+    art.thruster_glow = hdr_add_mat(
+        &mut materials,
+        Color::srgba_u8(120, 240, 255, 225),
+        LinearRgba::rgb(1.2, 6.2, 9.5),
+    );
+    art.bolt_mat = hdr_emissive_mat(
+        &mut materials,
+        Color::srgb(1.0, 0.72, 0.96),
+        LinearRgba::rgb(12.0, 1.4, 8.5),
+        0.0,
+        0.12,
+    );
+    art.flash_absorb = hdr_add_mat(
+        &mut materials,
+        Color::srgba_u8(110, 242, 255, 235),
+        LinearRgba::rgb(1.0, 5.5, 8.0),
+    );
+    art.flash_vital = hdr_add_mat(
+        &mut materials,
+        Color::srgba_u8(255, 110, 225, 240),
+        LinearRgba::rgb(8.5, 1.0, 5.5),
+    );
+    art.flash_core = hdr_add_mat(
+        &mut materials,
+        Color::srgba_u8(255, 220, 110, 245),
+        LinearRgba::rgb(9.5, 5.2, 0.8),
+    );
+    art.shard_absorb = hdr_emissive_mat(
+        &mut materials,
+        Color::srgb_u8(115, 245, 255),
+        LinearRgba::rgb(0.5, 3.6, 5.2),
+        0.2,
+        0.18,
+    );
+    art.shard_vital = hdr_emissive_mat(
+        &mut materials,
+        Color::srgb_u8(255, 108, 230),
+        LinearRgba::rgb(5.5, 0.8, 4.2),
+        0.2,
+        0.18,
+    );
+    art.shard_core = hdr_emissive_mat(
+        &mut materials,
+        Color::srgb_u8(255, 218, 96),
+        LinearRgba::rgb(6.5, 3.6, 0.5),
+        0.2,
+        0.18,
+    );
+
+    let sky_mesh = meshes.add(Sphere::new(2600.0).mesh().uv(48, 32));
+    let sky_mat = sky_materials.add(NebulaSkyMaterial::default());
+    commands.spawn((
+        Mesh3d(sky_mesh),
+        MeshMaterial3d(sky_mat),
+        Transform::IDENTITY,
+        NotShadowCaster,
+        NoFrustumCulling,
+    ));
 
     commands.spawn((
         DirectionalLight {
-            color: Color::srgb_u8(215, 240, 255),
+            color: Color::srgb_u8(205, 235, 255),
             illuminance: KEY_LIGHT,
             shadow_maps_enabled: false,
             ..default()
@@ -334,54 +472,83 @@ fn setup(
     ));
     commands.spawn((
         DirectionalLight {
-            color: Color::srgb_u8(230, 110, 255),
+            color: Color::srgb_u8(245, 95, 255),
             illuminance: RIM_LIGHT,
             shadow_maps_enabled: false,
             ..default()
         },
         Transform::default().looking_to(Vec3::new(-0.7, 0.35, 0.6), Vec3::Y),
     ));
+    commands.spawn((
+        PointLight {
+            color: Color::srgb_u8(45, 225, 255),
+            intensity: CYAN_VORTEX_LIGHT_INTENSITY,
+            range: 1400.0,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(0.0, -210.0, -480.0),
+    ));
+    commands.spawn((
+        PointLight {
+            color: Color::srgb_u8(165, 75, 255),
+            intensity: VIOLET_ACCENT_LIGHT_INTENSITY,
+            range: 1000.0,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(-320.0, 140.0, 180.0),
+    ));
 
     let mut rng = StdRng::seed_from_u64(11);
-    let star_mats = [
-        unlit_mat(&mut materials, Color::srgb_u8(225, 240, 255)),
-        unlit_mat(&mut materials, Color::srgb_u8(140, 225, 255)),
-        unlit_mat(&mut materials, Color::srgb_u8(235, 170, 255)),
-        unlit_mat(&mut materials, Color::srgb_u8(255, 230, 165)),
+    let dust_mats = [
+        hdr_add_mat(
+            &mut materials,
+            Color::srgba_u8(110, 225, 255, 110),
+            LinearRgba::rgb(0.18, 0.55, 0.78),
+        ),
+        hdr_add_mat(
+            &mut materials,
+            Color::srgba_u8(185, 125, 255, 105),
+            LinearRgba::rgb(0.42, 0.22, 0.72),
+        ),
     ];
-    for _ in 0..STAR_COUNT {
-        let r = rng.random_range(1300.0..2100.0);
-        let z_u: f32 = rng.random_range(-1.0..1.0);
+    for i in 0..DUST_MOTE_COUNT {
+        let r = rng.random_range(340.0..820.0);
+        let z_u: f32 = rng.random_range(-0.85..0.85);
         let sin_t = (1.0 - z_u * z_u).max(0.0).sqrt();
         let phi = rng.random_range(0.0..TAU);
         let pos = Vec3::new(r * sin_t * phi.cos(), r * z_u, r * sin_t * phi.sin());
-        let size = rng.random_range(1.6..4.0);
+        let size = rng.random_range(0.45..1.05);
         commands.spawn((
             Mesh3d(art.shard_mesh.clone()),
-            MeshMaterial3d(star_mats[rng.random_range(0..star_mats.len())].clone()),
+            MeshMaterial3d(dust_mats[i % dust_mats.len()].clone()),
             Transform::from_translation(pos).with_scale(Vec3::splat(size)),
             NotShadowCaster,
         ));
     }
 
     let spire_mats = [
-        lit_glow_mat(
+        hdr_emissive_mat(
             &mut materials,
-            Color::srgb_u8(52, 42, 118),
-            Color::srgb_u8(24, 34, 88),
-            0.25,
-        ),
-        lit_glow_mat(
-            &mut materials,
-            Color::srgb_u8(62, 118, 178),
-            Color::srgb_u8(20, 74, 128),
+            Color::srgb_u8(28, 22, 72),
+            LinearRgba::rgb(0.08, 0.09, 0.30),
+            0.55,
             0.22,
         ),
-        lit_glow_mat(
+        hdr_emissive_mat(
             &mut materials,
-            Color::srgb_u8(112, 46, 152),
-            Color::srgb_u8(54, 18, 86),
-            0.24,
+            Color::srgb_u8(24, 54, 98),
+            LinearRgba::rgb(0.05, 0.22, 0.38),
+            0.52,
+            0.20,
+        ),
+        hdr_emissive_mat(
+            &mut materials,
+            Color::srgb_u8(58, 24, 96),
+            LinearRgba::rgb(0.22, 0.06, 0.36),
+            0.55,
+            0.22,
         ),
     ];
     for i in 0..SPIRE_CLUSTERS {
@@ -416,8 +583,17 @@ fn setup(
         }
     }
 
-    let portal_mesh = meshes.add(Torus::new(0.96, 1.0));
-    let portal_mat = add_mat(&mut materials, Color::srgba_u8(48, 165, 225, 48));
+    let portal_mesh = meshes.add(
+        Torus::new(0.96, 1.0)
+            .mesh()
+            .minor_resolution(18)
+            .major_resolution(64),
+    );
+    let portal_mat = hdr_add_mat(
+        &mut materials,
+        Color::srgba_u8(48, 195, 240, 72),
+        LinearRgba::rgb(0.14, 0.72, 1.05),
+    );
     commands.spawn((
         Mesh3d(portal_mesh),
         MeshMaterial3d(portal_mat),
@@ -427,8 +603,20 @@ fn setup(
         NotShadowCaster,
     ));
 
-    let boundary_mesh = meshes.add(Torus::new(0.992, 1.0));
-    let boundary_mat = add_mat(&mut materials, Color::srgba_u8(64, 215, 255, 90));
+    let boundary_mesh = meshes.add(
+        Torus::new(0.992, 1.0)
+            .mesh()
+            .minor_resolution(14)
+            .major_resolution(96),
+    );
+    let boundary_mat = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.18, 0.78, 0.96, 0.28),
+        emissive: LinearRgba::rgb(0.10, 0.42, 0.56),
+        perceptual_roughness: 0.2,
+        metallic: 0.1,
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    });
     let diag = std::f32::consts::FRAC_PI_4;
     for rot in [
         Quat::IDENTITY,
@@ -444,11 +632,26 @@ fn setup(
         ));
     }
 
+    let halo_emissives = [
+        LinearRgba::rgb(5.2, 3.3, 0.45),
+        LinearRgba::rgb(2.6, 3.4, 4.6),
+        LinearRgba::rgb(3.4, 1.25, 0.32),
+    ];
     for (rank, (r, g, b)) in RING_COLORS.into_iter().enumerate() {
+        let emissive = halo_emissives
+            .get(rank)
+            .copied()
+            .unwrap_or_else(|| LinearRgba::from(Color::srgb_u8(r, g, b)));
         commands.spawn((
             TopRing(rank),
             Mesh3d(art.ring_torus.clone()),
-            MeshMaterial3d(unlit_mat(&mut materials, Color::srgb_u8(r, g, b))),
+            MeshMaterial3d(hdr_emissive_mat(
+                &mut materials,
+                Color::srgb_u8(r, g, b),
+                emissive,
+                0.85,
+                0.16,
+            )),
             Transform::IDENTITY,
             Visibility::Hidden,
             NotShadowCaster,
@@ -1033,10 +1236,10 @@ fn sync_vfx(
         }
         let frac = 1.0 - age as f32 / flash_cap as f32;
         let max_r = match ev.kind {
-            EventKind::Absorb => 9.5,
-            EventKind::Vital => 12.5,
-            EventKind::Core => 14.0,
-            EventKind::Destroy => 24.0,
+            EventKind::Absorb => 5.2,
+            EventKind::Vital => 6.8,
+            EventKind::Core => 8.0,
+            EventKind::Destroy => 13.5,
         };
         let radius = max_r * (0.35 + 0.65 * (1.0 - frac * frac));
         tf.set_if_neq(Transform::from_translation(ev.pos).with_scale(Vec3::splat(radius * frac)));

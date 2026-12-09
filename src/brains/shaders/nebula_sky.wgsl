@@ -1,0 +1,171 @@
+struct VertexOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) world_position: vec4<f32>,
+    @location(1) world_normal: vec3<f32>,
+};
+
+struct NebulaSkyUniform {
+    deep_color: vec4<f32>,
+    nebula_violet: vec4<f32>,
+    nebula_cyan: vec4<f32>,
+    nebula_magenta: vec4<f32>,
+    params: vec4<f32>,
+};
+
+@group(3) @binding(0) var<uniform> mat: NebulaSkyUniform;
+
+fn hash31(p_in: vec3<f32>) -> f32 {
+    var p = fract(p_in * 0.1031);
+    p += vec3<f32>(dot(p, p.zyx + vec3<f32>(31.32)));
+    return fract((p.x + p.y) * p.z);
+}
+
+fn hash33(p_in: vec3<f32>) -> vec3<f32> {
+    var p = fract(p_in * vec3<f32>(0.1031, 0.1030, 0.0973));
+    p += vec3<f32>(dot(p, p.yxz + vec3<f32>(33.33)));
+    return fract((p.xxy + p.yxx) * p.zyx);
+}
+
+fn value_noise3(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (vec3<f32>(3.0) - 2.0 * f);
+
+    let n000 = hash31(i + vec3<f32>(0.0, 0.0, 0.0));
+    let n100 = hash31(i + vec3<f32>(1.0, 0.0, 0.0));
+    let n010 = hash31(i + vec3<f32>(0.0, 1.0, 0.0));
+    let n110 = hash31(i + vec3<f32>(1.0, 1.0, 0.0));
+    let n001 = hash31(i + vec3<f32>(0.0, 0.0, 1.0));
+    let n101 = hash31(i + vec3<f32>(1.0, 0.0, 1.0));
+    let n011 = hash31(i + vec3<f32>(0.0, 1.0, 1.0));
+    let n111 = hash31(i + vec3<f32>(1.0, 1.0, 1.0));
+
+    let nx00 = mix(n000, n100, u.x);
+    let nx10 = mix(n010, n110, u.x);
+    let nx01 = mix(n001, n101, u.x);
+    let nx11 = mix(n011, n111, u.x);
+
+    let nxy0 = mix(nx00, nx10, u.y);
+    let nxy1 = mix(nx01, nx11, u.y);
+
+    return mix(nxy0, nxy1, u.z);
+}
+
+fn fbm4(p_in: vec3<f32>) -> f32 {
+    var p = p_in;
+    var sum = 0.0;
+    var amp = 0.5;
+    for (var i = 0; i < 4; i = i + 1) {
+        sum += amp * value_noise3(p);
+        p = p * 2.03 + vec3<f32>(13.7, 7.3, 19.1);
+        amp *= 0.5;
+    }
+    return sum;
+}
+
+fn fbm5(p_in: vec3<f32>) -> f32 {
+    var p = p_in;
+    var sum = 0.0;
+    var amp = 0.5;
+    for (var i = 0; i < 5; i = i + 1) {
+        sum += amp * value_noise3(p);
+        p = p * 2.04 + vec3<f32>(9.2, 17.4, 5.8);
+        amp *= 0.5;
+    }
+    return sum;
+}
+
+fn star_tint(selector: f32) -> vec3<f32> {
+    if selector < 0.35 {
+        return vec3<f32>(0.92, 0.96, 1.0);
+    }
+    if selector < 0.65 {
+        return vec3<f32>(0.58, 0.88, 1.0);
+    }
+    if selector < 0.85 {
+        return vec3<f32>(1.0, 0.90, 0.68);
+    }
+    return vec3<f32>(0.84, 0.66, 1.0);
+}
+
+fn star_layer(dir: vec3<f32>, scale: f32, threshold: f32, radius: f32, peak: f32) -> vec3<f32> {
+    let p = dir * scale;
+    let cell = floor(p);
+    let f = fract(p);
+
+    let rnd = hash31(cell + vec3<f32>(17.3, 41.7, 9.1));
+    if rnd <= threshold {
+        return vec3<f32>(0.0);
+    }
+
+    let h = hash33(cell);
+    let center = vec3<f32>(0.22) + h * 0.56;
+    let dist = length(f - center);
+    let falloff = smoothstep(radius, 0.0, dist);
+    let pinpoint = falloff * falloff * falloff;
+    let rank = (rnd - threshold) / (1.0 - threshold);
+    let brightness = mix(0.32, peak, rank * rank);
+    return star_tint(h.z) * pinpoint * brightness;
+}
+
+@fragment
+fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    let dir = normalize(in.world_position.xyz);
+    let star_intensity = mat.params.x;
+    let nebula_contrast = mat.params.y;
+    let vortex_glow = mat.params.z;
+    let phase = mat.params.w;
+
+    let warp_a = fbm4(dir * 2.1 + vec3<f32>(phase * 0.05, 0.0, 0.0));
+    let warp_b = fbm4(dir * 2.1 + vec3<f32>(5.2, 1.3, 2.8));
+    let warp_c = fbm4(dir * 2.1 + vec3<f32>(1.7, 9.2, 4.1));
+    let warp = vec3<f32>(warp_a, warp_b, warp_c);
+
+    let cloud_base = fbm5(dir * 2.5 + warp * 1.18);
+    let cloud_detail = fbm4(dir * 5.1 - warp * 0.85);
+    let ridge = pow(max(0.0, 1.0 - abs(cloud_detail * 2.0 - 1.0)), 3.2);
+
+    let band_normal = normalize(vec3<f32>(0.34, 0.86, 0.38));
+    let band_offset = abs(dot(dir, band_normal) + (warp.x - 0.5) * 0.28);
+    let galactic_band = exp(-band_offset * band_offset * 8.5);
+
+    let violet_mask = pow(smoothstep(0.36, 0.88, cloud_base), nebula_contrast) * (0.30 + 0.70 * galactic_band);
+    let magenta_mask = ridge * smoothstep(0.46, 0.86, cloud_base) * (0.22 + 0.78 * galactic_band);
+    let ambient_cyan_mask = ridge * smoothstep(0.58, 0.90, fbm4(dir * 3.8 + vec3<f32>(3.1, -2.4, 1.9))) * (0.16 + 0.54 * galactic_band);
+
+    let vortex_dir = normalize(vec3<f32>(0.0, -0.40, -0.916));
+    let vortex_up = vec3<f32>(0.0, 1.0, 0.0);
+    let vx = normalize(cross(vortex_up, vortex_dir));
+    let vy = cross(vortex_dir, vx);
+    let angle = atan2(dot(dir, vy), dot(dir, vx));
+    let radial = acos(clamp(dot(dir, vortex_dir), -1.0, 1.0));
+    let spiral_phase = angle * 2.0 + radial * 14.0;
+    let spiral_arms = 0.5 + 0.5 * sin(spiral_phase + (warp.x - 0.5) * 3.0);
+    let swirl_coord = vec3<f32>(
+        cos(angle + radial * 6.5) * 2.2,
+        sin(angle + radial * 6.5) * 2.2,
+        radial * 4.5,
+    );
+    let swirl = fbm4(swirl_coord + warp * 0.4);
+    let vortex_halo = exp(-radial * radial * 15.0) * (0.30 + 0.70 * swirl * (0.55 + 0.45 * spiral_arms));
+    let vortex_core = exp(-radial * radial * 58.0) * (0.45 + 0.55 * swirl);
+    let cyan_vortex = (vortex_halo * 0.65 + vortex_core * 1.05) * vortex_glow;
+
+    let dust_lane = smoothstep(0.42, 0.76, fbm4(dir * 4.4 + warp * 0.65)) * galactic_band * 0.58;
+
+    var cloud_rgb = mat.deep_color.rgb;
+    cloud_rgb += mat.nebula_violet.rgb * violet_mask;
+    cloud_rgb += mat.nebula_magenta.rgb * magenta_mask;
+    cloud_rgb += mat.nebula_cyan.rgb * (ambient_cyan_mask * 0.42 + cyan_vortex);
+    cloud_rgb *= 1.0 - dust_lane;
+
+    cloud_rgb = min(cloud_rgb, vec3<f32>(0.72));
+
+    let hero_stars = star_layer(dir, 145.0, 0.962, 0.19, 1.42);
+    let mid_stars = star_layer(dir, 300.0, 0.945, 0.17, 1.05);
+    let band_stars = star_layer(dir, 460.0, 0.930, 0.15, 0.78) * (0.28 + 0.72 * galactic_band);
+    let stars = (hero_stars + mid_stars + band_stars) * star_intensity;
+
+    let color = cloud_rgb + min(stars, vec3<f32>(1.45));
+    return vec4<f32>(color, 1.0);
+}
