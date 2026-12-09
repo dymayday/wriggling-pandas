@@ -23,7 +23,7 @@ pub const WATER_SPEED_SCALE: f32 = 0.55;
 pub const BLESSED_SPEED_MULT: f32 = 1.25;
 pub const DASH_SPEED_MULT: f32 = 2.25;
 pub const MORTAL_TURN_RATE: f32 = 0.11;
-pub const CURSOR_SPEED: f32 = 4.2;
+pub const CURSOR_SPEED: f32 = 8.5;
 
 pub const MAX_MANA: f32 = 100.0;
 pub const START_MANA: f32 = 60.0;
@@ -53,7 +53,7 @@ pub const WILD_SACRIFICE_POINTS: i32 = 10;
 pub const LOYAL_DELIVERY_POINTS: i32 = 55;
 pub const BLESSED_SACRIFICE_POINTS: i32 = 100;
 pub const SCAM_DELIVERY_POINTS: i32 = 75;
-pub const RIVAL_SCAM_SACRIFICE_POINTS: i32 = 40;
+pub const RIVAL_SCAM_SACRIFICE_POINTS: i32 = 15;
 pub const SCAMMED_PENALTY: i32 = 25;
 pub const SMITE_MORTAL_PENALTY: i32 = 40;
 pub const HERETIC_SMITE_POINTS: i32 = 45;
@@ -81,6 +81,8 @@ const SMITE_EYE_RANGE: f32 = 160.0;
 const WILD_EYE_WEIGHT: f32 = 0.75;
 const DEITY_OFFSET_SCALE: f32 = 180.0;
 const DEITY_PROXIMITY_FAR: f32 = 140.0;
+const SMITE_AIM_NEAR: f32 = 10.0;
+const SMITE_AIM_FAR: f32 = 60.0;
 const BRIDGE_ARCH_HEIGHT: f32 = 2.5;
 const CANAL_SURFACE_Y: f32 = -1.5;
 
@@ -239,7 +241,13 @@ fn clamp_in_circle(pos: Vec2, max_radius: f32) -> Vec2 {
 }
 
 fn sanitize_controls(controls: &[f32; CONTROL_COUNT]) -> [f32; CONTROL_COUNT] {
-    controls.map(|v| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 })
+    controls.map(|v| {
+        if v.is_finite() {
+            v.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        }
+    })
 }
 
 fn mortal_axes(heading: f32) -> (Vec2, Vec2) {
@@ -310,18 +318,15 @@ impl Archipelago {
             .collect();
 
         self.deities = (0..deity_count)
-            .map(|d| {
-                let (_, radial, _) = totem_axes(d, deity_count);
-                Deity {
-                    cursor: CENTRE + radial * (PLAZA_RADIUS - 12.0),
-                    mana: START_MANA,
-                    bless_cd: 0,
-                    smite_cd: 0,
-                    score: 0,
-                    sacrifices: 0,
-                    blessed_sacrifices: 0,
-                    smites_landed: 0,
-                }
+            .map(|_| Deity {
+                cursor: CENTRE,
+                mana: START_MANA,
+                bless_cd: 0,
+                smite_cd: 0,
+                score: 0,
+                sacrifices: 0,
+                blessed_sacrifices: 0,
+                smites_landed: 0,
             })
             .collect();
 
@@ -555,7 +560,7 @@ impl Archipelago {
                 (
                     (d.dot(radial) / DEITY_OFFSET_SCALE).clamp(-1.0, 1.0),
                     (d.dot(tangent) / DEITY_OFFSET_SCALE).clamp(-1.0, 1.0),
-                    proximity_score(d.length(), SMITE_RADIUS, DEITY_PROXIMITY_FAR),
+                    proximity_score(d.length(), SMITE_AIM_NEAR, SMITE_AIM_FAR),
                 )
             }
             None => (0.0, 0.0, 0.0),
@@ -614,8 +619,8 @@ impl Archipelago {
                     1.0
                 };
                 let (forward, _) = mortal_axes(m.heading);
-                m.vel =
-                    forward * (thrust.max(0.0) * MORTAL_SPEED * terrain_scale * bless_scale * dash_scale);
+                m.vel = forward
+                    * (thrust.max(0.0) * MORTAL_SPEED * terrain_scale * bless_scale * dash_scale);
                 m.pos += m.vel;
             }
             m.pos = clamp_in_circle(m.pos, ARENA_RADIUS - MORTAL_RADIUS);
@@ -657,7 +662,9 @@ impl Archipelago {
                     .map(|(idx, _)| idx)
                     .collect();
                 if owned.len() >= MAX_BLESSED_PER_DEITY
-                    && let Some(&oldest) = owned.iter().min_by_key(|&&idx| (self.fruits[idx].spawned_at, idx))
+                    && let Some(&oldest) = owned
+                        .iter()
+                        .min_by_key(|&&idx| (self.fruits[idx].spawned_at, idx))
                 {
                     self.fruits.remove(oldest);
                 }
@@ -1065,7 +1072,7 @@ mod tests {
         let mut w2 = bare_world(1, 2);
         w2.deities[0].mana = MAX_MANA;
         w2.deities[0].cursor = Vec2::new(300.0, 205.0);
-        w2.mortals[0].pos = Vec2::new(376.539_062_5, 232.639_13);
+        w2.mortals[0].pos = Vec2::new(48_197.0 / 128.0, 232.639_13);
         let mut c2 = idle_controls(&w2);
         c2[1] = [0.0, 0.0, 1.0];
         w2.advance_tick(&c2);
@@ -1250,8 +1257,8 @@ mod tests {
     #[test]
     fn canonical_deity_frame_is_rotationally_symmetric() {
         let mut w = bare_world(2, 8);
-        for d in 0..8 {
-            w.deities[d].mana = START_MANA;
+        for deity in &mut w.deities {
+            deity.mana = START_MANA;
         }
         w.mortals[0].pos = CENTRE;
         w.mortals[1].pos = CENTRE;
@@ -1259,7 +1266,12 @@ mod tests {
         for d in 1..8 {
             let sd = w.deity_senses(d);
             for k in 0..DEITY_SENSES {
-                assert!((s0[k] - sd[k]).abs() < 1e-4, "deity {d} sense {k}: {} vs {}", s0[k], sd[k]);
+                assert!(
+                    (s0[k] - sd[k]).abs() < 1e-4,
+                    "deity {d} sense {k}: {} vs {}",
+                    s0[k],
+                    sd[k]
+                );
             }
         }
 
@@ -1269,8 +1281,8 @@ mod tests {
         }
         w.advance_tick(&c);
         let d0 = (w.deities[0].cursor - CENTRE).length();
-        for d in 1..8 {
-            let dd = (w.deities[d].cursor - CENTRE).length();
+        for (d, deity) in w.deities.iter().enumerate().skip(1) {
+            let dd = (deity.cursor - CENTRE).length();
             assert!((d0 - dd).abs() < 1e-4, "deity {d}: {d0} vs {dd}");
         }
     }
@@ -1293,7 +1305,12 @@ mod tests {
 
         for actor in 0..(a.mortals.len() + a.deities.len()) {
             let senses = a.senses(actor);
-            assert!(senses.as_ref().iter().all(|v| v.is_finite() && (-1.0..=1.0).contains(v)));
+            assert!(
+                senses
+                    .as_ref()
+                    .iter()
+                    .all(|v| v.is_finite() && (-1.0..=1.0).contains(v))
+            );
         }
 
         let mut game = Game::<Archipelago>::new(9);
