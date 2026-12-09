@@ -32,7 +32,7 @@ pub const RESPAWN_CLEARANCE: f32 = 250.0;
 /// How many spots are drawn for a creature before the last one is kept.
 pub const START_TRIES: u32 = 100;
 /// How far the glow sense reaches: the gap to a mote or a lure.
-pub const GLOW_RANGE: f32 = 220.0;
+pub const GLOW_RANGE: f32 = 120.0;
 /// How far the angler senses reach: the gap to an angler's body.
 pub const ANGLER_RANGE: f32 = 300.0;
 /// How far ahead the wall sense reaches.

@@ -28,10 +28,10 @@ pub const WANDER_REACH: f32 = 50.0;
 pub const STRIKE_REACH: f32 = 80.0;
 /// The cosine of the cone's half angle, 40 degrees.
 pub const STRIKE_COS: f32 = 0.766_044_4;
-pub const LUNGE_SPEED: f32 = 6.0;
-pub const LUNGE_TICKS: u32 = 14;
+pub const LUNGE_SPEED: f32 = 10.0;
+pub const LUNGE_TICKS: u32 = 9;
 /// How near the mouth a lunge catches a creature.
-pub const CATCH_REACH: f32 = 30.0;
+pub const CATCH_REACH: f32 = 20.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnglerState {
@@ -476,7 +476,7 @@ mod tests {
         step(&mut abyss);
         let a = &abyss.anglers[0];
         assert!(
-            (a.pos - Vec3::new(930.0, 273.0, 270.0)).length() < 1e-4,
+            (a.pos - Vec3::new(930.0, 270.0 + LUNGE_SPEED / 2.0, 270.0)).length() < 1e-4,
             "{}",
             a.pos
         );
@@ -654,7 +654,7 @@ mod tests {
         let mut abyss = staged(
             &[
                 MIDDLE + Vec3::new(70.0, 0.0, 0.0),
-                MIDDLE + Vec3::new(65.0, 0.0, 5.0),
+                MIDDLE + Vec3::new(55.0, 0.0, 4.0),
             ],
             MIDDLE,
             0.0,
