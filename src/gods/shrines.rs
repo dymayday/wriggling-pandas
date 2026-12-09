@@ -121,12 +121,17 @@ pub(crate) fn spawn_totem_shrine(
                     body.spawn((
                         Mesh3d(sm.plinth_lower.clone()),
                         MeshMaterial3d(art.temple_stone.clone()),
-                        Transform::from_xyz(0.0, 1.2, 0.0),
+                        Transform::from_xyz(0.0, 1.15, 0.0),
+                    ));
+                    body.spawn((
+                        Mesh3d(sm.plinth_lower.clone()),
+                        MeshMaterial3d(palette.shrine_inlay.clone()),
+                        Transform::from_xyz(0.0, 2.25, 0.0).with_scale(Vec3::new(1.04, 0.34, 1.04)),
                     ));
                     body.spawn((
                         Mesh3d(sm.plinth_lower.clone()),
                         MeshMaterial3d(art.gold_metal.clone()),
-                        Transform::from_xyz(0.0, 2.45, 0.0).with_scale(Vec3::new(1.03, 0.18, 1.03)),
+                        Transform::from_xyz(0.0, 2.65, 0.0).with_scale(Vec3::new(1.05, 0.14, 1.05)),
                     ));
                     body.spawn((
                         Mesh3d(sm.plinth_upper.clone()),
@@ -135,8 +140,8 @@ pub(crate) fn spawn_totem_shrine(
                     ));
                     body.spawn((
                         Mesh3d(sm.plinth_upper.clone()),
-                        MeshMaterial3d(palette.trim.clone()),
-                        Transform::from_xyz(0.0, 5.25, 0.0).with_scale(Vec3::new(1.05, 0.25, 1.05)),
+                        MeshMaterial3d(palette.shrine_inlay.clone()),
+                        Transform::from_xyz(0.0, 5.20, 0.0).with_scale(Vec3::new(1.08, 0.42, 1.08)),
                     ));
 
                     for step in 0..3 {
@@ -215,8 +220,13 @@ pub(crate) fn spawn_totem_shrine(
                     }
                     body.spawn((
                         Mesh3d(art.block.clone()),
+                        MeshMaterial3d(palette.shrine_inlay.clone()),
+                        Transform::from_xyz(0.0, 17.6, 0.0).with_scale(Vec3::new(8.2, 2.3, 8.2)),
+                    ));
+                    body.spawn((
+                        Mesh3d(art.block.clone()),
                         MeshMaterial3d(art.gold_metal.clone()),
-                        Transform::from_xyz(0.0, 19.3, 0.0).with_scale(Vec3::new(9.2, 1.35, 9.2)),
+                        Transform::from_xyz(0.0, 19.3, 0.0).with_scale(Vec3::new(9.4, 1.35, 9.4)),
                     ));
 
                     for face in 0..4 {
@@ -224,19 +234,26 @@ pub(crate) fn spawn_totem_shrine(
                         let (s, c) = ops::sin_cos(ang);
                         body.spawn((
                             Mesh3d(art.block.clone()),
-                            MeshMaterial3d(palette.glow_unlit.clone()),
-                            Transform::from_xyz(3.82 * s, 12.4, 3.82 * c)
+                            MeshMaterial3d(palette.shrine_inlay.clone()),
+                            Transform::from_xyz(3.74 * s, 12.0, 3.74 * c)
                                 .with_rotation(Quat::from_rotation_y(ang))
-                                .with_scale(Vec3::new(1.65, 10.6, 0.36)),
+                                .with_scale(Vec3::new(4.35, 11.4, 0.34)),
+                        ));
+                        body.spawn((
+                            Mesh3d(art.block.clone()),
+                            MeshMaterial3d(palette.crown_glow.clone()),
+                            Transform::from_xyz(3.86 * s, 12.0, 3.86 * c)
+                                .with_rotation(Quat::from_rotation_y(ang))
+                                .with_scale(Vec3::new(1.85, 10.2, 0.36)),
                             NotShadowCaster,
                         ));
-                        for bar_y in [9.4_f32, 12.4, 15.4] {
+                        for bar_y in [9.2_f32, 12.0, 14.8] {
                             body.spawn((
                                 Mesh3d(art.block.clone()),
-                                MeshMaterial3d(art.temple_stone.clone()),
-                                Transform::from_xyz(3.92 * s, bar_y, 3.92 * c)
+                                MeshMaterial3d(art.gold_metal.clone()),
+                                Transform::from_xyz(3.96 * s, bar_y, 3.96 * c)
                                     .with_rotation(Quat::from_rotation_y(ang))
-                                    .with_scale(Vec3::new(2.1, 0.55, 0.32)),
+                                    .with_scale(Vec3::new(2.3, 0.50, 0.32)),
                             ));
                         }
                     }
@@ -245,21 +262,22 @@ pub(crate) fn spawn_totem_shrine(
                         body.spawn((
                             Mesh3d(art.block.clone()),
                             MeshMaterial3d(art.temple_stone.clone()),
-                            Transform::from_xyz(side * 5.8, 9.6, 0.0)
-                                .with_scale(Vec3::new(3.8, 8.4, 5.2)),
+                            Transform::from_xyz(side * 5.8, 9.4, 0.0)
+                                .with_scale(Vec3::new(3.8, 8.2, 5.2)),
                         ));
                         body.spawn((
                             Mesh3d(art.block.clone()),
-                            MeshMaterial3d(palette.primary.clone()),
-                            Transform::from_xyz(side * 5.6, 14.4, 0.0)
-                                .with_rotation(Quat::from_rotation_z(-side * 0.22))
-                                .with_scale(Vec3::new(3.6, 2.2, 4.8)),
+                            MeshMaterial3d(palette.shrine_inlay.clone()),
+                            Transform::from_xyz(side * 5.7, 14.3, 0.0)
+                                .with_rotation(Quat::from_rotation_z(-side * 0.24))
+                                .with_scale(Vec3::new(4.4, 2.7, 5.6)),
                         ));
                         body.spawn((
                             Mesh3d(art.octahedron.clone()),
-                            MeshMaterial3d(art.gold_metal.clone()),
-                            Transform::from_xyz(side * 6.4, 16.0, 0.0)
-                                .with_scale(Vec3::new(1.15, 1.75, 1.15)),
+                            MeshMaterial3d(palette.crown_glow.clone()),
+                            Transform::from_xyz(side * 6.8, 16.3, 0.0)
+                                .with_scale(Vec3::new(1.25, 1.95, 1.25)),
+                            NotShadowCaster,
                         ));
                     }
 
@@ -279,15 +297,15 @@ pub(crate) fn spawn_totem_shrine(
                     body.spawn((
                         TotemCore(deity),
                         Mesh3d(art.octahedron.clone()),
-                        MeshMaterial3d(palette.glow_unlit.clone()),
-                        Transform::from_xyz(0.0, 24.4, 0.0).with_scale(Vec3::new(3.15, 4.35, 3.15)),
+                        MeshMaterial3d(palette.crown_glow.clone()),
+                        Transform::from_xyz(0.0, 24.4, 0.0).with_scale(Vec3::new(3.35, 4.65, 3.35)),
                         NotShadowCaster,
                     ))
                     .with_children(|core| {
                         core.spawn((
                             Mesh3d(art.octahedron.clone()),
                             MeshMaterial3d(art.bless_spark_mat.clone()),
-                            Transform::from_scale(Vec3::splat(0.54)),
+                            Transform::from_scale(Vec3::splat(0.58)),
                             NotShadowCaster,
                         ));
                     });
@@ -303,53 +321,52 @@ pub(crate) fn spawn_totem_shrine(
                     if deity_count <= 16 {
                         let pmat = art.pantheon_mats.as_ref().expect("pantheon materials");
                         for side in [-1.0_f32, 1.0] {
-                            let px = side * 13.4;
-                            let pz = 3.4;
+                            let px = side * 13.8;
+                            let pz = 3.6;
                             body.spawn((
                                 Mesh3d(art.cylinder.clone()),
                                 MeshMaterial3d(art.cedar_wood.clone()),
-                                Transform::from_xyz(px, 8.2, pz)
-                                    .with_scale(Vec3::new(0.54, 16.4, 0.54)),
+                                Transform::from_xyz(px, 8.8, pz)
+                                    .with_scale(Vec3::new(0.60, 17.6, 0.60)),
                             ));
                             body.spawn((
                                 Mesh3d(art.octahedron.clone()),
                                 MeshMaterial3d(art.gold_metal.clone()),
-                                Transform::from_xyz(px, 17.0, pz)
-                                    .with_scale(Vec3::new(0.98, 1.56, 0.98)),
+                                Transform::from_xyz(px, 18.2, pz)
+                                    .with_scale(Vec3::new(1.15, 1.75, 1.15)),
                             ));
                             body.spawn((
                                 Mesh3d(art.cylinder.clone()),
                                 MeshMaterial3d(art.gold_metal.clone()),
-                                Transform::from_xyz(px, 15.2, pz + 0.42)
+                                Transform::from_xyz(px, 16.4, pz + 0.45)
                                     .with_rotation(Quat::from_rotation_z(FRAC_PI_2))
-                                    .with_scale(Vec3::new(0.38, 6.4, 0.38)),
+                                    .with_scale(Vec3::new(0.44, 8.6, 0.44)),
                             ));
                             body.spawn((
                                 Mesh3d(pm.banner_frame.clone()),
                                 MeshMaterial3d(art.gold_metal.clone()),
-                                Transform::from_xyz(px, 15.1, pz + 0.42)
-                                    .with_scale(Vec3::new(0.31, 0.44, 0.38)),
+                                Transform::from_xyz(px, 16.2, pz + 0.45)
+                                    .with_scale(Vec3::new(0.43, 0.55, 0.46)),
                             ));
                             let field_mat = match deity % 8 {
                                 0 => pmat.amber_cloth.clone(),
                                 5 => pmat.blindfold_silk.clone(),
-                                7 => pmat.golem_crystal_dark.clone(),
-                                _ => palette.primary.clone(),
+                                _ => palette.shrine_inlay.clone(),
                             };
                             body.spawn((
                                 Mesh3d(pm.banner_cloth.clone()),
                                 MeshMaterial3d(field_mat),
-                                Transform::from_xyz(px, 14.8, pz + 0.42)
-                                    .with_scale(Vec3::new(0.30, 0.43, 0.52)),
+                                Transform::from_xyz(px, 15.85, pz + 0.45)
+                                    .with_scale(Vec3::new(0.42, 0.54, 0.60)),
                             ));
-                            for (z_off, yaw) in [(0.50_f32, 0.0_f32), (-0.50_f32, PI)] {
+                            for (z_off, yaw) in [(0.58_f32, 0.0_f32), (-0.58_f32, PI)] {
                                 body.spawn((
-                                    Transform::from_xyz(px, 11.4, pz + 0.42 + z_off)
+                                    Transform::from_xyz(px, 11.6, pz + 0.45 + z_off)
                                         .with_rotation(Quat::from_rotation_y(yaw)),
                                     Visibility::default(),
                                 ))
                                 .with_children(|sig| {
-                                    spawn_domain_sigil(sig, art, deity, 0.42);
+                                    spawn_domain_sigil(sig, art, deity, 0.56);
                                 });
                             }
                         }
@@ -384,25 +401,27 @@ fn spawn_tier3_emblem_crown_inner(
         0 => {
             body.spawn((
                 Mesh3d(sm.sun_wheel_ring.clone()),
-                MeshMaterial3d(art.gold_metal.clone()),
+                MeshMaterial3d(palette.crown_glow.clone()),
                 Transform::from_xyz(0.0, 23.8, 0.0).with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
+                NotShadowCaster,
             ));
             for ray in 0..8 {
                 let ang = ray as f32 * FRAC_PI_4;
                 let (s, c) = ops::sin_cos(ang);
                 let is_cardinal = ray % 2 == 0;
-                let r = 7.3;
-                let len = if is_cardinal { 4.2 } else { 3.0 };
+                let r = 7.4;
+                let len = if is_cardinal { 4.5 } else { 3.3 };
                 body.spawn((
                     Mesh3d(art.cone.clone()),
                     MeshMaterial3d(if is_cardinal {
-                        art.gold_metal.clone()
+                        palette.crown_glow.clone()
                     } else {
-                        palette.primary.clone()
+                        palette.shrine_inlay.clone()
                     }),
                     Transform::from_xyz(r * s, 23.8 + r * c, 0.0)
                         .with_rotation(Quat::from_rotation_z(-ang))
-                        .with_scale(Vec3::new(1.35, len, 1.35)),
+                        .with_scale(Vec3::new(1.45, len, 1.45)),
+                    NotShadowCaster,
                 ));
             }
         }
@@ -410,23 +429,24 @@ fn spawn_tier3_emblem_crown_inner(
             for side in [-1.0_f32, 1.0] {
                 body.spawn((
                     Mesh3d(art.cone.clone()),
-                    MeshMaterial3d(art.jade_leaf.clone()),
+                    MeshMaterial3d(palette.shrine_inlay.clone()),
                     Transform::from_xyz(side * 5.6, 23.0, 0.0)
                         .with_rotation(Quat::from_rotation_z(side * 0.38))
-                        .with_scale(Vec3::new(1.9, 8.6, 1.8)),
+                        .with_scale(Vec3::new(2.05, 8.8, 1.9)),
                 ));
                 body.spawn((
                     Mesh3d(art.octahedron.clone()),
-                    MeshMaterial3d(art.jade_leaf.clone()),
+                    MeshMaterial3d(palette.crown_glow.clone()),
                     Transform::from_xyz(side * 3.8, 27.6, 0.0)
                         .with_rotation(Quat::from_rotation_z(-side * 0.72))
-                        .with_scale(Vec3::new(2.0, 4.2, 1.6)),
+                        .with_scale(Vec3::new(2.15, 4.4, 1.7)),
+                    NotShadowCaster,
                 ));
             }
             body.spawn((
                 Mesh3d(art.octahedron.clone()),
-                MeshMaterial3d(palette.glow_unlit.clone()),
-                Transform::from_xyz(0.0, 29.4, 0.0).with_scale(Vec3::new(1.8, 2.8, 1.8)),
+                MeshMaterial3d(palette.crown_glow.clone()),
+                Transform::from_xyz(0.0, 29.4, 0.0).with_scale(Vec3::new(2.0, 3.0, 2.0)),
                 NotShadowCaster,
             ));
         }
@@ -434,68 +454,73 @@ fn spawn_tier3_emblem_crown_inner(
             for side in [-1.0_f32, 1.0] {
                 body.spawn((
                     Mesh3d(art.block.clone()),
-                    MeshMaterial3d(palette.primary.clone()),
+                    MeshMaterial3d(palette.shrine_inlay.clone()),
                     Transform::from_xyz(side * 4.4, 21.8, 0.0)
                         .with_rotation(Quat::from_rotation_z(-side * 0.42))
-                        .with_scale(Vec3::new(5.6, 1.6, 2.4)),
+                        .with_scale(Vec3::new(5.8, 1.8, 2.5)),
                 ));
                 body.spawn((
                     Mesh3d(art.cone.clone()),
-                    MeshMaterial3d(art.silver_metal.clone()),
+                    MeshMaterial3d(palette.crown_glow.clone()),
                     Transform::from_xyz(side * 5.8, 26.2, 0.0)
                         .with_rotation(Quat::from_rotation_z(-side * 0.10))
-                        .with_scale(Vec3::new(1.25, 6.8, 1.25)),
+                        .with_scale(Vec3::new(1.35, 7.0, 1.35)),
+                    NotShadowCaster,
                 ));
             }
             body.spawn((
                 Mesh3d(art.cone.clone()),
-                MeshMaterial3d(palette.primary.clone()),
-                Transform::from_xyz(0.0, 28.0, 0.0).with_scale(Vec3::new(1.5, 5.2, 1.5)),
+                MeshMaterial3d(palette.crown_glow.clone()),
+                Transform::from_xyz(0.0, 28.0, 0.0).with_scale(Vec3::new(1.65, 5.5, 1.65)),
+                NotShadowCaster,
             ));
         }
         3 => {
             body.spawn((
                 Mesh3d(pm.demon_horn_left.clone()),
                 MeshMaterial3d(art.dark_obsidian.clone()),
-                Transform::from_xyz(-3.8, 20.0, 0.0).with_scale(Vec3::splat(0.56)),
+                Transform::from_xyz(-3.8, 20.0, 0.0).with_scale(Vec3::splat(0.58)),
             ));
             body.spawn((
                 Mesh3d(pm.demon_horn_right.clone()),
                 MeshMaterial3d(art.dark_obsidian.clone()),
-                Transform::from_xyz(3.8, 20.0, 0.0).with_scale(Vec3::splat(0.56)),
+                Transform::from_xyz(3.8, 20.0, 0.0).with_scale(Vec3::splat(0.58)),
             ));
             for prong in [-1_i32, 0, 1] {
-                let h = if prong == 0 { 5.8 } else { 4.4 };
+                let h = if prong == 0 { 6.0 } else { 4.6 };
                 body.spawn((
                     Mesh3d(art.cone.clone()),
-                    MeshMaterial3d(palette.primary.clone()),
-                    Transform::from_xyz(prong as f32 * 2.6, 27.2, 0.0)
-                        .with_scale(Vec3::new(1.15, h, 1.15)),
+                    MeshMaterial3d(palette.crown_glow.clone()),
+                    Transform::from_xyz(prong as f32 * 2.7, 27.2, 0.0)
+                        .with_scale(Vec3::new(1.28, h, 1.28)),
+                    NotShadowCaster,
                 ));
             }
         }
         4 => {
             body.spawn((
                 Mesh3d(pm.jester_horn_left.clone()),
-                MeshMaterial3d(palette.primary.clone()),
-                Transform::from_xyz(-2.6, 20.4, 0.0).with_scale(Vec3::splat(0.54)),
+                MeshMaterial3d(palette.shrine_inlay.clone()),
+                Transform::from_xyz(-2.6, 20.4, 0.0).with_scale(Vec3::splat(0.56)),
             ));
             body.spawn((
                 Mesh3d(pm.jester_horn_right.clone()),
-                MeshMaterial3d(palette.trim.clone()),
-                Transform::from_xyz(2.6, 20.4, 0.0).with_scale(Vec3::splat(0.54)),
+                MeshMaterial3d(palette.crown_glow.clone()),
+                Transform::from_xyz(2.6, 20.4, 0.0).with_scale(Vec3::splat(0.56)),
+                NotShadowCaster,
             ));
             for side in [-1.0_f32, 1.0] {
                 body.spawn((
                     Mesh3d(art.ico1.clone()),
-                    MeshMaterial3d(art.gold_metal.clone()),
-                    Transform::from_xyz(side * 9.6, 24.2, 0.9).with_scale(Vec3::splat(1.85)),
+                    MeshMaterial3d(art.bless_spark_mat.clone()),
+                    Transform::from_xyz(side * 9.8, 24.2, 0.9).with_scale(Vec3::splat(1.95)),
+                    NotShadowCaster,
                 ));
             }
             body.spawn((
                 Mesh3d(art.octahedron.clone()),
-                MeshMaterial3d(art.gold_unlit.clone()),
-                Transform::from_xyz(0.0, 28.8, 0.0).with_scale(Vec3::new(1.8, 2.5, 1.5)),
+                MeshMaterial3d(palette.crown_glow.clone()),
+                Transform::from_xyz(0.0, 28.8, 0.0).with_scale(Vec3::new(2.0, 2.8, 1.7)),
                 NotShadowCaster,
             ));
         }
@@ -503,55 +528,60 @@ fn spawn_tier3_emblem_crown_inner(
             for side in [-1.0_f32, 1.0] {
                 body.spawn((
                     Mesh3d(art.block.clone()),
-                    MeshMaterial3d(art.marble_stone.clone()),
-                    Transform::from_xyz(side * 3.2, 21.0, 0.0)
+                    MeshMaterial3d(palette.shrine_inlay.clone()),
+                    Transform::from_xyz(side * 3.3, 21.0, 0.0)
                         .with_rotation(Quat::from_rotation_z(-side * 0.36))
-                        .with_scale(Vec3::new(7.4, 1.35, 3.4)),
+                        .with_scale(Vec3::new(7.6, 1.55, 3.6)),
                 ));
             }
             body.spawn((
                 Mesh3d(art.block.clone()),
                 MeshMaterial3d(art.gold_metal.clone()),
-                Transform::from_xyz(0.0, 26.2, 0.0).with_scale(Vec3::new(1.3, 7.6, 1.3)),
+                Transform::from_xyz(0.0, 26.2, 0.0).with_scale(Vec3::new(1.5, 7.8, 1.5)),
             ));
             body.spawn((
                 Mesh3d(art.block.clone()),
-                MeshMaterial3d(art.gold_metal.clone()),
-                Transform::from_xyz(0.0, 28.4, 0.0).with_scale(Vec3::new(13.2, 1.15, 1.3)),
+                MeshMaterial3d(art.gold_unlit.clone()),
+                Transform::from_xyz(0.0, 28.5, 0.0).with_scale(Vec3::new(15.2, 1.28, 1.4)),
+                NotShadowCaster,
             ));
             for side in [-1.0_f32, 1.0] {
                 body.spawn((
                     Mesh3d(art.cylinder.clone()),
                     MeshMaterial3d(art.gold_metal.clone()),
-                    Transform::from_xyz(side * 5.8, 26.0, 0.0)
-                        .with_scale(Vec3::new(0.24, 4.4, 0.24)),
+                    Transform::from_xyz(side * 6.6, 26.0, 0.0)
+                        .with_scale(Vec3::new(0.38, 4.6, 0.38)),
                 ));
                 body.spawn((
                     Mesh3d(art.cone.clone()),
-                    MeshMaterial3d(art.gold_metal.clone()),
-                    Transform::from_xyz(side * 5.8, 23.4, 0.0)
+                    MeshMaterial3d(art.gold_unlit.clone()),
+                    Transform::from_xyz(side * 6.6, 23.3, 0.0)
                         .with_rotation(Quat::from_rotation_x(PI))
-                        .with_scale(Vec3::new(2.1, 1.6, 2.1)),
+                        .with_scale(Vec3::new(2.85, 1.85, 2.85)),
+                    NotShadowCaster,
                 ));
             }
         }
         6 => {
             body.spawn((
                 Mesh3d(art.crescent.clone()),
-                MeshMaterial3d(palette.primary.clone()),
-                Transform::from_xyz(0.0, 24.8, 0.0).with_scale(Vec3::splat(0.84)),
+                MeshMaterial3d(palette.crown_glow.clone()),
+                Transform::from_xyz(0.0, 24.8, 0.0).with_scale(Vec3::splat(0.88)),
+                NotShadowCaster,
             ));
             for side in [-1.0_f32, 1.0] {
                 body.spawn((
                     Mesh3d(art.octahedron.clone()),
-                    MeshMaterial3d(art.gold_metal.clone()),
-                    Transform::from_xyz(side * 6.8, 21.6, 0.0).with_scale(Vec3::new(1.1, 2.4, 1.1)),
+                    MeshMaterial3d(art.bless_spark_mat.clone()),
+                    Transform::from_xyz(side * 6.8, 21.6, 0.0)
+                        .with_scale(Vec3::new(1.25, 2.6, 1.25)),
+                    NotShadowCaster,
                 ));
             }
             body.spawn((
                 Mesh3d(art.octahedron.clone()),
-                MeshMaterial3d(palette.glow_unlit.clone()),
-                Transform::from_xyz(0.0, 29.0, 0.0).with_scale(Vec3::new(1.5, 2.2, 1.5)),
+                MeshMaterial3d(palette.crown_glow.clone()),
+                Transform::from_xyz(0.0, 29.0, 0.0).with_scale(Vec3::new(1.75, 2.5, 1.75)),
                 NotShadowCaster,
             ));
         }
@@ -559,32 +589,32 @@ fn spawn_tier3_emblem_crown_inner(
             for side in [-1.0_f32, 1.0] {
                 body.spawn((
                     Mesh3d(art.block.clone()),
-                    MeshMaterial3d(palette.primary.clone()),
+                    MeshMaterial3d(palette.shrine_inlay.clone()),
                     Transform::from_xyz(side * 6.8, 23.6, 0.0)
                         .with_rotation(Quat::from_rotation_z(side * 0.16))
-                        .with_scale(Vec3::new(7.4, 3.6, 3.6)),
+                        .with_scale(Vec3::new(7.6, 3.8, 3.8)),
                 ));
                 body.spawn((
                     Mesh3d(art.block.clone()),
-                    MeshMaterial3d(palette.glow_unlit.clone()),
-                    Transform::from_xyz(side * 8.2, 24.2, 0.0).with_scale(Vec3::new(2.0, 2.0, 4.0)),
+                    MeshMaterial3d(palette.crown_glow.clone()),
+                    Transform::from_xyz(side * 8.2, 24.2, 0.0).with_scale(Vec3::new(2.2, 2.2, 4.2)),
                     NotShadowCaster,
                 ));
             }
             for (dx, dy) in [(0.0, 0.0), (-2.1, 0.0), (2.1, 0.0), (0.0, -2.1), (0.0, 2.1)] {
                 body.spawn((
                     Mesh3d(art.block.clone()),
-                    MeshMaterial3d(palette.glow_unlit.clone()),
-                    Transform::from_xyz(dx, 24.0 + dy, 0.0).with_scale(Vec3::new(1.55, 1.55, 4.2)),
+                    MeshMaterial3d(palette.crown_glow.clone()),
+                    Transform::from_xyz(dx, 24.0 + dy, 0.0).with_scale(Vec3::new(1.65, 1.65, 4.3)),
                     NotShadowCaster,
                 ));
             }
             body.spawn((
                 Mesh3d(art.block.clone()),
-                MeshMaterial3d(palette.primary.clone()),
+                MeshMaterial3d(palette.shrine_inlay.clone()),
                 Transform::from_xyz(0.0, 28.8, 0.0)
                     .with_rotation(Quat::from_euler(EulerRot::YXZ, 0.4, 0.35, FRAC_PI_4))
-                    .with_scale(Vec3::splat(2.6)),
+                    .with_scale(Vec3::splat(2.7)),
             ));
         }
     }

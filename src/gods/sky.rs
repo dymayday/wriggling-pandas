@@ -159,17 +159,21 @@ fn cumulus_puff_mesh(sun_dir: Vec3) -> Mesh {
             .iter()
             .map(|&n| {
                 let nv = Vec3::from_array(n).normalize_or_zero();
-                let up_t = ((nv.y + 0.52) / 1.42).clamp(0.0, 1.0);
+                let up_t = ((nv.y + 0.44) / 1.38).clamp(0.0, 1.0);
                 let up_smooth = up_t * up_t * (3.0 - 2.0 * up_t);
                 let sun_kiss = nv.dot(sun).max(0.0);
-                let base_periwinkle = Vec3::new(0.28, 0.52, 0.90);
-                let mid_azure_pearl = Vec3::new(0.78, 0.89, 1.00);
-                let top_warm_ivory = Vec3::new(1.06, 1.02, 0.96);
-                let rim_golden = Vec3::new(1.10, 0.97, 0.80);
-                let body = base_periwinkle
-                    .lerp(mid_azure_pearl, (up_smooth * 1.28).min(1.0))
+                let sun_rim = sun_kiss.powf(1.50);
+                let shadow_lavender = Vec3::new(0.22, 0.31, 0.77);
+                let mid_periwinkle = Vec3::new(0.58, 0.72, 0.98);
+                let top_warm_ivory = Vec3::new(1.04, 1.00, 0.94);
+                let rim_golden = Vec3::new(1.22, 0.93, 0.58);
+                let body = shadow_lavender
+                    .lerp(mid_periwinkle, (up_smooth * 1.16).min(1.0))
                     .lerp(top_warm_ivory, up_smooth.powi(2));
-                let lit = body.lerp(rim_golden, 0.28 * sun_kiss * up_smooth);
+                let lit = body.lerp(
+                    rim_golden,
+                    (0.58 * sun_rim * (0.22 + 0.78 * up_smooth)).min(0.90),
+                );
                 [lit.x, lit.y, lit.z, 1.0]
             })
             .collect(),
@@ -202,27 +206,31 @@ pub(crate) fn spawn_sky_clouds_and_citadel(
     let puff_mesh = meshes.add(cumulus_puff_mesh(-light_way));
     let near_cloud_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.98, 0.99, 1.0),
-        perceptual_roughness: 0.88,
+        emissive: LinearRgba::rgb(0.06, 0.09, 0.22),
+        perceptual_roughness: 0.86,
         reflectance: 0.16,
         ..default()
     });
     let mid_cloud_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.84, 0.91, 1.0),
-        perceptual_roughness: 0.92,
+        base_color: Color::srgb(0.80, 0.87, 1.0),
+        emissive: LinearRgba::rgb(0.07, 0.11, 0.26),
+        perceptual_roughness: 0.90,
         reflectance: 0.12,
         ..default()
     });
-    let far_cloud_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.62, 0.80, 0.99),
-        perceptual_roughness: 0.94,
+    let far_lavender_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.60, 0.70, 0.98),
+        emissive: LinearRgba::rgb(0.09, 0.13, 0.31),
+        perceptual_roughness: 0.93,
         reflectance: 0.08,
         ..default()
     });
-    let wispy_high_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.97, 0.99, 1.0, 0.88),
+    let horizon_fog_mat = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.45, 0.59, 0.95, 0.88),
+        emissive: LinearRgba::rgb(0.11, 0.16, 0.35),
         alpha_mode: AlphaMode::Blend,
-        perceptual_roughness: 0.88,
-        reflectance: 0.12,
+        perceptual_roughness: 0.95,
+        reflectance: 0.06,
         ..default()
     });
 
@@ -234,8 +242,8 @@ pub(crate) fn spawn_sky_clouds_and_citadel(
         CloudMaterials {
             near: &near_cloud_mat,
             mid: &mid_cloud_mat,
-            far: &far_cloud_mat,
-            wispy: &wispy_high_mat,
+            far: &far_lavender_mat,
+            horizon_fog: &horizon_fog_mat,
         },
     );
     spawn_celestial_citadel(commands, &puff_mesh, &mid_cloud_mat, meshes, materials);
@@ -276,92 +284,91 @@ fn build_cumulus_cluster(
     tallness: f32,
 ) -> Vec<(Vec3, Quat, Vec3)> {
     let mut puffs = Vec::with_capacity(9);
-    let base_yaw = rng.random_range(-0.35..0.35);
+    let base_yaw = rng.random_range(-0.68..0.68);
+    let base_roll = rng.random_range(-0.14..0.14);
+    let stretch_x = rng.random_range(0.86..1.34);
+    let turret_bias = rng.random_range(-0.34..0.28);
     puffs.push((
-        heart + Vec3::new(0.0, 0.22 * size * tallness, 0.0),
-        Quat::from_rotation_y(base_yaw),
-        Vec3::new(size * 0.96, size * 0.86 * tallness, size * 0.90),
+        heart + Vec3::new(turret_bias * size * 0.35, 0.24 * size * tallness, 0.0),
+        Quat::from_euler(
+            EulerRot::YXZ,
+            base_yaw,
+            rng.random_range(-0.08..0.08),
+            base_roll,
+        ),
+        Vec3::new(size * 0.98 * stretch_x, size * 0.90 * tallness, size * 0.88),
     ));
     for side in [-1.0_f32, 1.0] {
-        let shoulder = size * rng.random_range(0.72..0.94);
+        let shoulder = size * rng.random_range(0.64..0.98);
         puffs.push((
             heart
                 + Vec3::new(
-                    side * size * rng.random_range(0.62..0.90),
-                    0.02 * size * tallness,
-                    rng.random_range(-0.26..0.26) * size,
+                    side * size * rng.random_range(0.58..0.98) * stretch_x,
+                    rng.random_range(-0.06..0.10) * size * tallness,
+                    rng.random_range(-0.32..0.32) * size,
                 ),
-            Quat::from_euler(EulerRot::YXZ, base_yaw + side * 0.2, 0.0, -side * 0.08),
-            Vec3::new(shoulder * 0.98, shoulder * 0.78 * tallness, shoulder * 0.88),
+            Quat::from_euler(
+                EulerRot::YXZ,
+                base_yaw + side * rng.random_range(0.15..0.42),
+                rng.random_range(-0.10..0.10),
+                -side * rng.random_range(0.04..0.16),
+            ),
+            Vec3::new(
+                shoulder * rng.random_range(0.92..1.22),
+                shoulder * rng.random_range(0.68..0.88) * tallness,
+                shoulder * rng.random_range(0.80..0.96),
+            ),
         ));
-        let flank = size * rng.random_range(0.52..0.72);
+        let flank = size * rng.random_range(0.44..0.76);
         puffs.push((
             heart
                 + Vec3::new(
-                    side * size * rng.random_range(1.16..1.52),
-                    -0.16 * size * tallness,
-                    rng.random_range(-0.30..0.30) * size,
+                    side * size * rng.random_range(1.18..1.68) * stretch_x,
+                    rng.random_range(-0.26..-0.10) * size * tallness,
+                    rng.random_range(-0.36..0.36) * size,
                 ),
-            Quat::from_rotation_y(base_yaw - side * 0.18),
-            Vec3::new(flank * 1.02, flank * 0.66 * tallness, flank * 0.86),
+            Quat::from_euler(
+                EulerRot::YXZ,
+                base_yaw - side * rng.random_range(0.12..0.38),
+                0.0,
+                side * 0.08,
+            ),
+            Vec3::new(
+                flank * rng.random_range(1.06..1.36),
+                flank * rng.random_range(0.50..0.68) * tallness,
+                flank * 0.84,
+            ),
         ));
     }
     for k in 0..4 {
-        let ang = k as f32 * 1.57 + rng.random_range(-0.4..0.4);
+        let ang = k as f32 * 1.57 + rng.random_range(-0.52..0.52);
         let (s, c) = ops::sin_cos(ang);
-        let turret = size * rng.random_range(0.50..0.76);
-        let lift = if k < 2 {
-            rng.random_range(0.34..0.58)
+        let turret = size * rng.random_range(0.44..0.82);
+        let lift = if k == 0 {
+            rng.random_range(0.42..0.70)
+        } else if k == 1 {
+            rng.random_range(0.24..0.50)
         } else {
-            rng.random_range(-0.12..0.22)
+            rng.random_range(-0.18..0.18)
         };
         puffs.push((
             heart
                 + Vec3::new(
-                    c * size * rng.random_range(0.30..0.78),
+                    c * size * rng.random_range(0.28..0.86),
                     lift * size * tallness,
-                    s * size * rng.random_range(0.22..0.56),
+                    s * size * rng.random_range(0.20..0.62),
                 ),
-            Quat::from_rotation_y(ang * 0.35),
-            Vec3::new(turret * 0.95, turret * 0.88 * tallness, turret * 0.90),
-        ));
-    }
-    puffs
-}
-
-fn build_wispy_high_cluster(rng: &mut StdRng, heart: Vec3, width: f32) -> Vec<(Vec3, Quat, Vec3)> {
-    let mut puffs = Vec::with_capacity(9);
-    let yaw = rng.random_range(-0.18..0.18);
-    puffs.push((
-        heart,
-        Quat::from_rotation_y(yaw),
-        Vec3::new(width * 1.32, width * 0.46, width * 0.68),
-    ));
-    puffs.push((
-        heart + Vec3::new(-width * 0.18, width * 0.24, width * 0.06),
-        Quat::from_rotation_y(yaw + 0.08),
-        Vec3::new(width * 0.78, width * 0.44, width * 0.56),
-    ));
-    puffs.push((
-        heart + Vec3::new(width * 0.34, width * 0.20, -width * 0.04),
-        Quat::from_rotation_y(yaw - 0.12),
-        Vec3::new(width * 0.66, width * 0.38, width * 0.52),
-    ));
-    for side in [-1.0_f32, 1.0] {
-        puffs.push((
-            heart + Vec3::new(side * width * 0.92, -width * 0.05, side * width * 0.12),
-            Quat::from_rotation_y(yaw + side * 0.12),
-            Vec3::new(width * 1.04, width * 0.36, width * 0.56),
-        ));
-        puffs.push((
-            heart + Vec3::new(side * width * 1.68, -width * 0.13, -side * width * 0.10),
-            Quat::from_rotation_y(yaw - side * 0.10),
-            Vec3::new(width * 0.76, width * 0.25, width * 0.44),
-        ));
-        puffs.push((
-            heart + Vec3::new(side * width * 0.52, width * 0.15, 0.0),
-            Quat::from_rotation_y(yaw),
-            Vec3::new(width * 0.68, width * 0.34, width * 0.50),
+            Quat::from_euler(
+                EulerRot::YXZ,
+                ang * 0.45,
+                rng.random_range(-0.12..0.12),
+                rng.random_range(-0.14..0.14),
+            ),
+            Vec3::new(
+                turret * rng.random_range(0.86..1.12),
+                turret * rng.random_range(0.76..1.04) * tallness,
+                turret * 0.90,
+            ),
         ));
     }
     puffs
@@ -371,7 +378,7 @@ struct CloudMaterials<'a> {
     near: &'a Handle<StandardMaterial>,
     mid: &'a Handle<StandardMaterial>,
     far: &'a Handle<StandardMaterial>,
-    wispy: &'a Handle<StandardMaterial>,
+    horizon_fog: &'a Handle<StandardMaterial>,
 }
 
 fn spawn_cumulus_cloud_sea(
@@ -449,24 +456,29 @@ fn spawn_cumulus_cloud_sea(
                 rng.random_range(-295.0..-128.0),
                 z,
             );
-            let size = rng.random_range(104.0..158.0);
-            let puffs = build_cumulus_cluster(&mut rng, heart, size, 0.80);
-            if try_spawn_cluster(commands, eye, far, puff_mesh, mats.far, &puffs) {
+            let size = rng.random_range(96.0..168.0);
+            let tall = rng.random_range(0.68..0.92);
+            let puffs = build_cumulus_cluster(&mut rng, heart, size, tall);
+            let mat = if z < -2450.0 {
+                mats.horizon_fog
+            } else {
+                mats.far
+            };
+            if try_spawn_cluster(commands, eye, far, puff_mesh, mat, &puffs) {
                 flank += 1;
             }
         }
     }
 
-    for &(heart, width) in &[
-        (Vec3::new(610.0, 66.0, -1360.0), 34.0),
-        (Vec3::new(435.0, 106.0, -1430.0), 26.0),
-        (Vec3::new(265.0, 96.0, -1560.0), 24.0),
-        (Vec3::new(-275.0, 92.0, -1550.0), 24.0),
-        (Vec3::new(-535.0, 14.0, -1420.0), 28.0),
-        (Vec3::new(-685.0, -34.0, -1360.0), 30.0),
-    ] {
-        let puffs = build_wispy_high_cluster(&mut rng, heart, width);
-        try_spawn_cluster(commands, eye, far, puff_mesh, mats.wispy, &puffs);
+    for shelf in 0..16 {
+        let u = (shelf as f32 / 15.0) * 2.0 - 1.0;
+        let center_dip = (1.0 - (u.abs() / 0.76).min(1.0)) * 270.0;
+        let z = -2480.0 - (1.0 - u * u * 0.45) * 640.0 - (shelf % 3) as f32 * 165.0;
+        let x = u * (-z) * 0.72;
+        let y = -395.0 - center_dip + u.abs() * 52.0 - (shelf % 2) as f32 * 28.0;
+        let size = rng.random_range(128.0..186.0);
+        let puffs = build_cumulus_cluster(&mut rng, Vec3::new(x, y, z), size, 0.64);
+        try_spawn_cluster(commands, eye, far, puff_mesh, mats.horizon_fog, &puffs);
     }
 }
 
@@ -503,15 +515,21 @@ fn spawn_celestial_citadel(
         ..default()
     });
     let halo_glow = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(255, 236, 132),
-        emissive: LinearRgba::rgb(4.8, 3.5, 0.95),
-        perceptual_roughness: 0.20,
+        base_color: Color::srgb_u8(255, 224, 92),
+        emissive: LinearRgba::rgb(13.5, 9.4, 1.8),
+        perceptual_roughness: 0.16,
+        ..default()
+    });
+    let spire_beacon = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        emissive: LinearRgba::rgb(24.0, 19.0, 5.8),
+        perceptual_roughness: 0.12,
         ..default()
     });
     let golden_window = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(255, 240, 156),
-        emissive: LinearRgba::rgb(5.4, 3.9, 1.15),
-        perceptual_roughness: 0.18,
+        base_color: Color::srgb_u8(255, 232, 118),
+        emissive: LinearRgba::rgb(12.5, 8.8, 1.9),
+        perceptual_roughness: 0.16,
         ..default()
     });
 
@@ -624,10 +642,10 @@ fn spawn_celestial_citadel(
             ));
             cit.spawn((
                 Mesh3d(block.clone()),
-                MeshMaterial3d(halo_glow.clone()),
+                MeshMaterial3d(spire_beacon),
                 Transform::from_xyz(0.0, 136.0, 0.0)
                     .with_rotation(Quat::from_euler(EulerRot::YXZ, 0.4, 0.78, 0.78))
-                    .with_scale(Vec3::splat(9.5)),
+                    .with_scale(Vec3::splat(10.5)),
                 NotShadowCaster,
             ));
 

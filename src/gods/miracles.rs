@@ -19,19 +19,22 @@ use crate::gods::water::WaterSurfaceMaterial;
 
 pub(crate) const BLESS_MAX_VISIBLE_RADIUS: f32 = BLESS_RADIUS;
 pub(crate) const BLESS_CONE_HEIGHT: f32 = 168.0;
-pub(crate) const BLESS_CONE_TOP_RADIUS: f32 = 10.8;
-const BLESS_CONE_PEAK_ALPHA: f32 = 0.112;
-pub(crate) const BLESS_MOTES: usize = 48;
+pub(crate) const BLESS_CONE_TOP_RADIUS: f32 = 6.4;
+pub(crate) const BLESS_CONE_PEAK_ALPHA: f32 = 0.078;
+pub(crate) const BLESS_MOTES: usize = 42;
 
 const SMITE_OWNER_RING_RADIUS: f32 = 53.6;
 pub(crate) const SMITE_MAX_VISIBLE_RADIUS: f32 = 60.0;
 const SMITE_TRUNK_SEGS: usize = 18;
 const SMITE_FORK_BRANCHES: usize = 4;
 const SMITE_FORK_SUBSEGS: usize = 3;
-const SMITE_FEEDER_SEGS: usize = 4;
-pub(crate) const SMITE_BOLT_SEGS: usize =
-    SMITE_TRUNK_SEGS + SMITE_FORK_BRANCHES * SMITE_FORK_SUBSEGS + SMITE_FEEDER_SEGS;
-const SMITE_EMBER_COUNT: usize = 16;
+const SMITE_SKY_ARC_SEGS: usize = 8;
+const SMITE_CLAW_SEGS: usize = 4;
+pub(crate) const SMITE_BOLT_SEGS: usize = SMITE_TRUNK_SEGS
+    + SMITE_FORK_BRANCHES * SMITE_FORK_SUBSEGS
+    + SMITE_SKY_ARC_SEGS
+    + SMITE_CLAW_SEGS;
+const SMITE_EMBER_COUNT: usize = 20;
 const SMITE_PERIMETER_SPARKS: usize = 12;
 
 #[derive(Component)]
@@ -48,6 +51,9 @@ pub(crate) struct BlessingInnerRing(pub(crate) usize);
 
 #[derive(Component)]
 pub(crate) struct BlessingSunMandala(pub(crate) usize);
+
+#[derive(Component)]
+pub(crate) struct BlessingSplashRing(pub(crate) usize);
 
 #[derive(Component)]
 pub(crate) struct BlessingPointLight(pub(crate) usize);
@@ -89,6 +95,9 @@ pub(crate) struct SmiteFlash(pub(crate) usize);
 pub(crate) struct SmiteFunnel(pub(crate) usize);
 
 #[derive(Component)]
+pub(crate) struct SmiteApexBurst(pub(crate) usize);
+
+#[derive(Component)]
 pub(crate) struct SmiteShockwave(pub(crate) usize);
 
 #[derive(Component)]
@@ -121,9 +130,11 @@ pub(crate) struct MiracleAssets {
     pub(crate) unit_shock_inner: Handle<Mesh>,
     pub(crate) blessing_cone: Handle<Mesh>,
     pub(crate) blessing_inner_cone: Handle<Mesh>,
-    pub(crate) blessing_core_cone: Handle<Mesh>,
+    pub(crate) bless_raindrop_mesh: Handle<Mesh>,
+    pub(crate) bless_star4_mesh: Handle<Mesh>,
     pub(crate) bless_pool_disc: Handle<Mesh>,
     pub(crate) bless_outer_ring: Handle<Mesh>,
+    pub(crate) bless_rune_ring: Handle<Mesh>,
     pub(crate) bless_inner_ring: Handle<Mesh>,
     pub(crate) smite_funnel: Handle<Mesh>,
     pub(crate) smite_outer_ring: Handle<Mesh>,
@@ -146,12 +157,12 @@ pub(crate) struct MiracleAssets {
 
     pub(crate) bless_outer_cone_mat: Handle<WaterSurfaceMaterial>,
     pub(crate) bless_inner_cone_mat: Handle<WaterSurfaceMaterial>,
-    pub(crate) bless_core_cone_mat: Handle<WaterSurfaceMaterial>,
     pub(crate) bless_pool_mat: Handle<StandardMaterial>,
     pub(crate) bless_ring_mat: Handle<StandardMaterial>,
+    pub(crate) bless_splash_mat: Handle<StandardMaterial>,
     pub(crate) bless_streak_mat: Handle<StandardMaterial>,
+    pub(crate) bless_star_core_mat: Handle<StandardMaterial>,
     pub(crate) smite_funnel_mat: Handle<WaterSurfaceMaterial>,
-    pub(crate) smite_funnel_inner_mat: Handle<WaterSurfaceMaterial>,
     pub(crate) smite_wash_mat: Handle<StandardMaterial>,
     pub(crate) smite_vein_mat: Handle<StandardMaterial>,
     pub(crate) smite_countdown_mat: Handle<StandardMaterial>,
@@ -164,6 +175,7 @@ pub(crate) struct MiracleAssets {
     pub(crate) smite_plasma_mat: Handle<StandardMaterial>,
     pub(crate) smite_sheath_mat: Handle<StandardMaterial>,
     pub(crate) smite_impact_mat: Handle<StandardMaterial>,
+    pub(crate) smite_impact_flash_mat: Handle<StandardMaterial>,
     pub(crate) smite_scorch_mat: Handle<StandardMaterial>,
     pub(crate) smite_fissure_mat: Handle<StandardMaterial>,
     pub(crate) smite_ember_gold_mat: Handle<StandardMaterial>,
@@ -178,9 +190,91 @@ pub(crate) fn blessing_cone_alpha(v: f32) -> f32 {
     if v >= 1.0 {
         return 0.0;
     }
-    let ground_kiss = 0.58 + 0.42 * smoothstep01(v / 0.055);
-    let sky_feather = (1.0 - ops::powf(v, 4.2)).max(0.0) * smoothstep01((1.0 - v) / 0.05);
+    let ground_kiss = 0.62 + 0.38 * smoothstep01(v / 0.055);
+    let sky_feather = (1.0 - ops::powf(v, 3.6)).max(0.0) * smoothstep01((1.0 - v) / 0.06);
     BLESS_CONE_PEAK_ALPHA * ground_kiss * sky_feather * smoothstep01(v / 0.020)
+}
+
+pub(crate) fn star4_sparkle_mesh(tip_r: f32, waist_r: f32, half_z: f32) -> Mesh {
+    let mut ring = [Vec3::ZERO; 8];
+    for (k, pt) in ring.iter_mut().enumerate() {
+        let ang = k as f32 * PI * 0.25;
+        let (s, c) = ops::sin_cos(ang);
+        let r = if k % 2 == 0 { tip_r } else { waist_r };
+        *pt = Vec3::new(r * c, r * s, 0.0);
+    }
+    let f_apex = Vec3::new(0.0, 0.0, half_z);
+    let b_apex = Vec3::new(0.0, 0.0, -half_z);
+    let mut positions = Vec::with_capacity(48);
+    let mut indices = Vec::with_capacity(48);
+    for k in 0..8 {
+        let p0 = ring[k];
+        let p1 = ring[(k + 1) % 8];
+        let bf = positions.len() as u32;
+        positions.extend_from_slice(&[f_apex.to_array(), p0.to_array(), p1.to_array()]);
+        indices.extend_from_slice(&[bf, bf + 1, bf + 2]);
+        let bb = positions.len() as u32;
+        positions.extend_from_slice(&[b_apex.to_array(), p1.to_array(), p0.to_array()]);
+        indices.extend_from_slice(&[bb, bb + 1, bb + 2]);
+    }
+    let base = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_indices(Indices::U32(indices));
+    faceted(base)
+}
+
+pub(crate) fn golden_raindrop_mesh() -> Mesh {
+    let segs = 8_u32;
+    let slices: [(f32, f32); 5] = [
+        (-0.86, 0.19),
+        (-0.62, 0.29),
+        (-0.30, 0.22),
+        (0.18, 0.12),
+        (0.64, 0.052),
+    ];
+    let stride = segs + 1;
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+    let bot_center = 0_u32;
+    positions.push([0.0, -1.0, 0.0]);
+    for &(y, r) in &slices {
+        for seg in 0..=segs {
+            let theta = TAU * seg as f32 / segs as f32;
+            let (s, c) = ops::sin_cos(theta);
+            positions.push([r * c, y, r * s]);
+        }
+    }
+    let first_ring = 1_u32;
+    for seg in 0..segs {
+        indices.extend_from_slice(&[bot_center, first_ring + seg, first_ring + seg + 1]);
+    }
+    for s in 0..(slices.len() as u32 - 1) {
+        let row_lo = first_ring + s * stride;
+        let row_hi = row_lo + stride;
+        for seg in 0..segs {
+            let bl = row_lo + seg;
+            let br = bl + 1;
+            let tl = row_hi + seg;
+            let tr = tl + 1;
+            indices.extend_from_slice(&[bl, tl, tr, bl, tr, br]);
+        }
+    }
+    let top_center = positions.len() as u32;
+    positions.push([0.0, 1.0, 0.0]);
+    let last_ring = first_ring + (slices.len() as u32 - 1) * stride;
+    for seg in 0..segs {
+        indices.extend_from_slice(&[last_ring + seg, top_center, last_ring + seg + 1]);
+    }
+    let base = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_indices(Indices::U32(indices));
+    faceted(base)
 }
 
 pub(crate) fn open_frustum_mesh(
@@ -256,9 +350,9 @@ pub(crate) fn smite_funnel_frustum_mesh(
         let alpha = if v >= 1.0 {
             0.0
         } else {
-            0.28 * smoothstep01(v / 0.03) * smoothstep01((1.0 - v) / 0.04)
+            0.105 * smoothstep01(v / 0.04) * (1.0 - smoothstep01((v - 0.18) / 0.72))
         };
-        let color = [1.0, 0.85 + 0.15 * v, 0.90 + 0.10 * v, alpha];
+        let color = [1.0, 0.14 + 0.10 * v, 0.18 + 0.08 * v, alpha];
         for i in 0..=segments {
             let u = i as f32 / segments as f32;
             let (sin, cos) = ops::sin_cos(TAU * u);
@@ -512,75 +606,69 @@ pub(crate) fn init_miracle_assets(
     water_materials: &mut Assets<WaterSurfaceMaterial>,
 ) -> MiracleAssets {
     let bless_pool_disc = meshes.add(radial_gradient_disc_mesh(
-        BLESS_RADIUS * 1.04,
+        BLESS_RADIUS * 1.02,
         14,
         48,
         |rt, _| {
-            let core = (1.0 - rt * rt).max(0.0);
-            let ring_boost = (1.0 - ((rt - 0.86).abs() / 0.14).min(1.0)) * 0.25;
-            let alpha = (0.30 * core * core + ring_boost) * smoothstep01((1.0 - rt) / 0.12);
-            [1.0, 0.88, 0.36, alpha]
+            let inner_glow = (1.0 - rt * rt).max(0.0) * 0.055;
+            let rune_halo = (1.0 - ((rt - 0.84).abs() / 0.14).min(1.0)).powi(2) * 0.24;
+            let inner_halo = (1.0 - ((rt - 0.54).abs() / 0.10).min(1.0)).powi(2) * 0.12;
+            let alpha = (inner_glow + rune_halo + inner_halo) * smoothstep01((1.0 - rt) / 0.08);
+            [1.0, 0.72, 0.10, alpha]
         },
     ));
 
     let smite_warning_disc =
         meshes.add(radial_gradient_disc_mesh(SMITE_RADIUS, 16, 64, |rt, th| {
-            let rim_glow = smoothstep01((rt - 0.58) / 0.38);
-            let center_glow = (1.0 - (rt / 0.42).min(1.0)).powi(2);
+            let rim_glow = smoothstep01((rt - 0.64) / 0.34);
+            let center_glow = (1.0 - (rt / 0.34).min(1.0)).powi(2);
             let pulse_rip = 0.5 + 0.5 * ops::sin_cos(rt * 18.0 + ops::sin_cos(th * 6.0).0).0;
-            let alpha = (0.28 + 0.14 * rim_glow + 0.10 * center_glow + 0.04 * pulse_rip)
-                .clamp(0.0, 0.46)
+            let alpha = (0.15 + 0.15 * rim_glow + 0.08 * center_glow + 0.03 * pulse_rip)
+                .clamp(0.0, 0.34)
                 * smoothstep01((1.01 - rt) / 0.03);
-            [0.95, 0.03, 0.09, alpha]
+            [0.88, 0.015, 0.045, alpha]
         }));
 
     let smite_scorch_disc = meshes.add(radial_gradient_disc_mesh(
-        SMITE_RADIUS * 0.96,
-        14,
-        56,
+        SMITE_RADIUS * 0.98,
+        20,
+        64,
         |rt, th| {
-            let jag = 0.08 * ops::sin_cos(th * 9.0).0 + 0.05 * ops::sin_cos(th * 15.0 + 1.1).1;
+            let jag = 0.08 * ops::sin_cos(th * 9.0).0
+                + 0.06 * ops::sin_cos(th * 15.0 + 1.1).1
+                + 0.04 * ops::sin_cos(th * 23.0 - 0.6).0;
             let eff_r = (rt + jag * rt).clamp(0.0, 1.0);
-            let alpha = 0.86 * (1.0 - smoothstep01((eff_r - 0.28) / 0.72));
-            [0.035, 0.014, 0.022, alpha]
+            let core_hold = 1.0 - smoothstep01((eff_r - 0.72) / 0.26);
+            let alpha = (0.97 * core_hold).clamp(0.0, 0.97) * smoothstep01((1.0 - eff_r) / 0.06);
+            [0.007, 0.005, 0.008, alpha]
         },
     ));
 
     MiracleAssets {
         unit_annulus: meshes.add(Annulus::new(0.895, 1.0)),
-        unit_shock_annulus: meshes.add(Annulus::new(0.865, 1.0)),
-        unit_shock_inner: meshes.add(Annulus::new(0.82, 1.0)),
+        unit_shock_annulus: meshes.add(Annulus::new(0.885, 1.0)),
+        unit_shock_inner: meshes.add(Annulus::new(0.85, 1.0)),
         blessing_cone: meshes.add(open_frustum_mesh(
             BLESS_CONE_TOP_RADIUS,
-            BLESS_RADIUS,
+            BLESS_RADIUS * 0.80,
             BLESS_CONE_HEIGHT,
             28,
             18,
         )),
         blessing_inner_cone: meshes.add(open_frustum_mesh(
-            BLESS_CONE_TOP_RADIUS * 0.62,
-            BLESS_RADIUS * 0.66,
+            BLESS_CONE_TOP_RADIUS * 0.52,
+            BLESS_RADIUS * 0.44,
             BLESS_CONE_HEIGHT,
-            24,
+            22,
             16,
         )),
-        blessing_core_cone: meshes.add(open_frustum_mesh(
-            BLESS_CONE_TOP_RADIUS * 0.34,
-            BLESS_RADIUS * 0.38,
-            BLESS_CONE_HEIGHT,
-            20,
-            14,
-        )),
+        bless_raindrop_mesh: meshes.add(golden_raindrop_mesh()),
+        bless_star4_mesh: meshes.add(star4_sparkle_mesh(1.0, 0.19, 0.22)),
         bless_pool_disc,
-        bless_outer_ring: meshes.add(Annulus::new(BLESS_RADIUS - 2.8, BLESS_RADIUS)),
-        bless_inner_ring: meshes.add(Annulus::new(22.2, 24.4)),
-        smite_funnel: meshes.add(smite_funnel_frustum_mesh(
-            10.6,
-            SMITE_RADIUS * 0.94,
-            1.0,
-            32,
-            20,
-        )),
+        bless_outer_ring: meshes.add(Annulus::new(BLESS_RADIUS - 2.4, BLESS_RADIUS)),
+        bless_rune_ring: meshes.add(Annulus::new(BLESS_RADIUS * 0.66 - 1.5, BLESS_RADIUS * 0.66)),
+        bless_inner_ring: meshes.add(Annulus::new(18.6, 20.8)),
+        smite_funnel: meshes.add(smite_funnel_frustum_mesh(2.6, 9.8, 1.0, 24, 14)),
         smite_outer_ring: meshes.add(Annulus::new(45.8, SMITE_RADIUS)),
         smite_outer_edge_ring: meshes.add(Annulus::new(47.4, 48.5)),
         smite_bullseye_ring: meshes.add(Annulus::new(3.8, 5.8)),
@@ -613,96 +701,107 @@ pub(crate) fn init_miracle_assets(
             Cylinder::new(1.18, 1.85).mesh().resolution(10).build(),
         )),
         smite_scorch_disc,
-        smite_fissure_web: meshes.add(lightning_vein_web_mesh(SMITE_RADIUS * 0.96, 8, 0.92, false)),
-        smite_impact_disc: meshes.add(Circle::new(SMITE_RADIUS)),
+        smite_fissure_web: meshes.add(lightning_vein_web_mesh(SMITE_RADIUS * 0.88, 9, 0.62, false)),
+        smite_impact_disc: meshes.add(Circle::new(8.2)),
         bolt_core_cyl: meshes.add(faceted(
-            Cylinder::new(0.46, 1.08).mesh().resolution(8).build(),
+            Cylinder::new(0.50, 1.08).mesh().resolution(8).build(),
         )),
         bolt_plasma_cyl: meshes.add(faceted(
-            Cylinder::new(1.55, 1.06).mesh().resolution(8).build(),
+            Cylinder::new(1.24, 1.06).mesh().resolution(8).build(),
         )),
         bolt_sheath_cyl: meshes.add(faceted(
-            Cylinder::new(3.05, 1.03).mesh().resolution(8).build(),
+            Cylinder::new(2.15, 1.03).mesh().resolution(8).build(),
         )),
 
-        bless_outer_cone_mat: water_materials.add(WaterSurfaceMaterial::blessing_cone(0.0, 1.08)),
-        bless_inner_cone_mat: water_materials.add(WaterSurfaceMaterial::blessing_cone(1.85, 0.88)),
-        bless_core_cone_mat: water_materials.add(WaterSurfaceMaterial::blessing_cone(3.70, 0.64)),
+        bless_outer_cone_mat: water_materials.add(WaterSurfaceMaterial::blessing_cone(0.0, 0.96)),
+        bless_inner_cone_mat: water_materials.add(WaterSurfaceMaterial::blessing_cone(2.15, 0.64)),
         bless_pool_mat: materials.add(StandardMaterial {
             base_color: Color::WHITE,
-            emissive: LinearRgba::rgb(2.6, 1.65, 0.22),
+            emissive: LinearRgba::rgb(3.4, 2.0, 0.16),
             alpha_mode: AlphaMode::Blend,
             double_sided: true,
             cull_mode: None,
             ..default()
         }),
         bless_ring_mat: materials.add(StandardMaterial {
-            base_color: Color::srgba_u8(255, 224, 72, 245),
-            emissive: LinearRgba::rgb(5.8, 3.8, 0.52),
+            base_color: Color::srgba_u8(255, 198, 28, 248),
+            emissive: LinearRgba::rgb(10.0, 6.4, 0.50),
+            alpha_mode: AlphaMode::Blend,
+            double_sided: true,
+            cull_mode: None,
+            ..default()
+        }),
+        bless_splash_mat: materials.add(StandardMaterial {
+            base_color: Color::srgba_u8(255, 226, 92, 232),
+            emissive: LinearRgba::rgb(13.5, 8.8, 0.85),
             alpha_mode: AlphaMode::Blend,
             double_sided: true,
             cull_mode: None,
             ..default()
         }),
         bless_streak_mat: materials.add(StandardMaterial {
-            base_color: Color::srgba_u8(255, 232, 118, 224),
-            emissive: LinearRgba::rgb(8.8, 5.8, 0.72),
+            base_color: Color::srgba_u8(255, 196, 26, 246),
+            emissive: LinearRgba::rgb(11.4, 7.1, 0.52),
             alpha_mode: AlphaMode::Blend,
             ..default()
         }),
-        smite_funnel_mat: water_materials.add(WaterSurfaceMaterial::smite_funnel(0.0, 1.65)),
-        smite_funnel_inner_mat: water_materials.add(WaterSurfaceMaterial::smite_funnel(2.1, 1.18)),
+        bless_star_core_mat: materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            emissive: LinearRgba::rgb(24.0, 20.0, 9.0),
+            ..default()
+        }),
+        smite_funnel_mat: water_materials.add(WaterSurfaceMaterial::smite_funnel(0.0, 0.85)),
         smite_wash_mat: materials.add(StandardMaterial {
             base_color: Color::WHITE,
-            emissive: LinearRgba::rgb(3.2, 0.08, 0.14),
+            emissive: LinearRgba::rgb(2.4, 0.04, 0.07),
             alpha_mode: AlphaMode::Blend,
             double_sided: true,
             cull_mode: None,
             ..default()
         }),
         smite_vein_mat: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(255, 56, 78),
-            emissive: LinearRgba::rgb(7.8, 0.42, 0.52),
+            base_color: Color::srgb_u8(245, 24, 42),
+            emissive: LinearRgba::rgb(9.6, 0.16, 0.22),
             double_sided: true,
             cull_mode: None,
             ..default()
         }),
         smite_countdown_mat: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(255, 196, 196),
-            emissive: LinearRgba::rgb(8.4, 1.65, 1.75),
+            base_color: Color::srgb_u8(255, 210, 200),
+            emissive: LinearRgba::rgb(11.5, 1.8, 1.4),
             double_sided: true,
             cull_mode: None,
             ..default()
         }),
         smite_storm_mat: materials.add(StandardMaterial {
-            base_color: Color::srgba_u8(78, 8, 26, 148),
-            emissive: LinearRgba::rgb(2.4, 0.08, 0.18),
+            base_color: Color::srgba_u8(62, 4, 14, 152),
+            emissive: LinearRgba::rgb(2.2, 0.04, 0.08),
             alpha_mode: AlphaMode::Blend,
             ..default()
         }),
         warning_white_mat: materials.add(StandardMaterial {
             base_color: Color::WHITE,
-            emissive: LinearRgba::rgb(6.4, 6.0, 6.0),
+            emissive: LinearRgba::rgb(11.0, 10.2, 9.6),
             perceptual_roughness: 0.20,
             ..default()
         }),
         warning_red_mat: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(232, 12, 28),
-            emissive: LinearRgba::rgb(2.2, 0.05, 0.09),
+            base_color: Color::srgb_u8(224, 8, 20),
+            emissive: LinearRgba::rgb(3.6, 0.04, 0.07),
             perceptual_roughness: 0.35,
             ..default()
         }),
         smite_shockwave_mat: materials.add(StandardMaterial {
-            base_color: Color::srgba_u8(255, 36, 56, 242),
-            emissive: LinearRgba::rgb(8.8, 0.36, 0.46),
+            base_color: Color::srgba_u8(236, 12, 26, 245),
+            emissive: LinearRgba::rgb(13.0, 0.16, 0.22),
             alpha_mode: AlphaMode::Blend,
             double_sided: true,
             cull_mode: None,
             ..default()
         }),
         smite_shockwave_hot_mat: materials.add(StandardMaterial {
-            base_color: Color::srgba_u8(255, 220, 224, 244),
-            emissive: LinearRgba::rgb(11.5, 3.2, 3.6),
+            base_color: Color::srgba_u8(255, 236, 196, 248),
+            emissive: LinearRgba::rgb(19.0, 11.5, 4.2),
             alpha_mode: AlphaMode::Blend,
             double_sided: true,
             cull_mode: None,
@@ -710,27 +809,34 @@ pub(crate) fn init_miracle_assets(
         }),
         smite_core_mat: materials.add(StandardMaterial {
             base_color: Color::WHITE,
-            emissive: LinearRgba::rgb(14.0, 11.5, 11.5),
+            emissive: LinearRgba::rgb(28.0, 25.0, 25.0),
             ..default()
         }),
         smite_plasma_mat: materials.add(StandardMaterial {
-            base_color: Color::srgba_u8(245, 4, 22, 242),
-            emissive: LinearRgba::rgb(8.8, 0.08, 0.18),
+            base_color: Color::srgba_u8(216, 4, 16, 236),
+            emissive: LinearRgba::rgb(13.0, 0.12, 0.18),
             alpha_mode: AlphaMode::Blend,
             cull_mode: Some(Face::Front),
             ..default()
         }),
         smite_sheath_mat: materials.add(StandardMaterial {
-            base_color: Color::srgba_u8(204, 2, 20, 124),
-            emissive: LinearRgba::rgb(5.2, 0.03, 0.12),
+            base_color: Color::srgba_u8(168, 2, 12, 96),
+            emissive: LinearRgba::rgb(5.6, 0.04, 0.07),
             alpha_mode: AlphaMode::Blend,
             cull_mode: Some(Face::Front),
             ..default()
         }),
         smite_impact_mat: materials.add(StandardMaterial {
-            base_color: Color::srgba_u8(242, 12, 32, 118),
-            emissive: LinearRgba::rgb(7.8, 0.28, 0.38),
+            base_color: Color::srgba_u8(225, 10, 22, 168),
+            emissive: LinearRgba::rgb(13.0, 0.22, 0.18),
             alpha_mode: AlphaMode::Blend,
+            double_sided: true,
+            cull_mode: None,
+            ..default()
+        }),
+        smite_impact_flash_mat: materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            emissive: LinearRgba::rgb(28.0, 23.0, 12.0),
             double_sided: true,
             cull_mode: None,
             ..default()
@@ -744,15 +850,15 @@ pub(crate) fn init_miracle_assets(
             ..default()
         }),
         smite_fissure_mat: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(255, 92, 68),
-            emissive: LinearRgba::rgb(10.8, 0.68, 0.42),
+            base_color: Color::srgb_u8(255, 78, 28),
+            emissive: LinearRgba::rgb(14.0, 0.55, 0.20),
             double_sided: true,
             cull_mode: None,
             ..default()
         }),
         smite_ember_gold_mat: materials.add(StandardMaterial {
             base_color: Color::WHITE,
-            emissive: LinearRgba::rgb(11.2, 6.8, 1.45),
+            emissive: LinearRgba::rgb(22.0, 14.5, 2.4),
             ..default()
         }),
     }
@@ -794,12 +900,6 @@ pub(crate) fn spawn_blessing_slot(commands: &mut Commands, art: &Art, slot: usiz
                     Transform::default(),
                     NotShadowCaster,
                 ));
-                cone.spawn((
-                    Mesh3d(ma.blessing_core_cone.clone()),
-                    MeshMaterial3d(ma.bless_core_cone_mat.clone()),
-                    Transform::default(),
-                    NotShadowCaster,
-                ));
             });
 
             vfx.spawn((
@@ -821,6 +921,22 @@ pub(crate) fn spawn_blessing_slot(commands: &mut Commands, art: &Art, slot: usiz
                     NotShadowCaster,
                 ));
                 rings.spawn((
+                    Mesh3d(ma.bless_rune_ring.clone()),
+                    MeshMaterial3d(ma.bless_ring_mat.clone()),
+                    Transform::from_xyz(0.0, 0.018, 0.0)
+                        .with_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
+                    NotShadowCaster,
+                ));
+                rings.spawn((
+                    BlessingSplashRing(slot),
+                    Mesh3d(ma.unit_shock_annulus.clone()),
+                    MeshMaterial3d(ma.bless_splash_mat.clone()),
+                    Transform::from_xyz(0.0, 0.04, 0.0)
+                        .with_rotation(Quat::from_rotation_x(-FRAC_PI_2))
+                        .with_scale(Vec3::new(20.0, 20.0, 1.0)),
+                    NotShadowCaster,
+                ));
+                rings.spawn((
                     BlessingInnerRing(slot),
                     Mesh3d(ma.bless_inner_ring.clone()),
                     MeshMaterial3d(art.gold_unlit.clone()),
@@ -831,7 +947,7 @@ pub(crate) fn spawn_blessing_slot(commands: &mut Commands, art: &Art, slot: usiz
                 rings
                     .spawn((
                         BlessingSunMandala(slot),
-                        Transform::from_xyz(0.0, 0.05, 0.0),
+                        Transform::from_xyz(0.0, 0.06, 0.0),
                         Visibility::default(),
                     ))
                     .with_children(|sun| {
@@ -839,22 +955,25 @@ pub(crate) fn spawn_blessing_slot(commands: &mut Commands, art: &Art, slot: usiz
                             let ang = k as f32 * TAU / 12.0;
                             let (s, c) = ops::sin_cos(ang);
                             let is_major = k % 2 == 0;
-                            let r = if is_major { BLESS_RADIUS - 5.4 } else { 23.2 };
-                            let sz = if is_major {
-                                Vec3::new(1.45, 0.16, 4.2)
+                            let r = if is_major {
+                                BLESS_RADIUS - 4.2
                             } else {
-                                Vec3::new(1.15, 0.16, 2.8)
+                                BLESS_RADIUS * 0.66
                             };
+                            let sc = if is_major { 2.45 } else { 1.75 };
                             sun.spawn((
-                                Mesh3d(art.octahedron.clone()),
+                                Mesh3d(ma.bless_star4_mesh.clone()),
                                 MeshMaterial3d(if is_major {
-                                    ma.bless_ring_mat.clone()
+                                    ma.bless_splash_mat.clone()
                                 } else {
-                                    art.bless_spark_mat.clone()
+                                    ma.bless_ring_mat.clone()
                                 }),
                                 Transform::from_xyz(r * c, 0.0, r * s)
-                                    .with_rotation(Quat::from_rotation_y(-ang))
-                                    .with_scale(sz),
+                                    .with_rotation(
+                                        Quat::from_rotation_y(-ang)
+                                            * Quat::from_rotation_x(-FRAC_PI_2),
+                                    )
+                                    .with_scale(Vec3::new(sc * 0.72, sc * 1.35, 0.65)),
                                 NotShadowCaster,
                             ));
                         }
@@ -862,21 +981,41 @@ pub(crate) fn spawn_blessing_slot(commands: &mut Commands, art: &Art, slot: usiz
             });
 
             for mote in 0..BLESS_MOTES {
-                let is_streak = mote % 5 == 0 || mote % 5 == 3;
-                let (mesh, mat) = if is_streak {
-                    (art.cone.clone(), ma.bless_streak_mat.clone())
-                } else if mote % 2 == 0 {
-                    (art.octahedron.clone(), art.bless_spark_mat.clone())
+                let is_star = mote % 3 == 0;
+                if is_star {
+                    vfx.spawn((
+                        BlessingMote { slot, mote },
+                        Mesh3d(ma.bless_star4_mesh.clone()),
+                        MeshMaterial3d(ma.bless_streak_mat.clone()),
+                        Transform::from_scale(Vec3::splat(1.5)),
+                        NotShadowCaster,
+                    ))
+                    .with_children(|star| {
+                        star.spawn((
+                            Mesh3d(ma.bless_star4_mesh.clone()),
+                            MeshMaterial3d(ma.bless_star_core_mat.clone()),
+                            Transform::from_scale(Vec3::new(0.42, 0.42, 1.35)),
+                            NotShadowCaster,
+                        ));
+                    });
                 } else {
-                    (art.octahedron.clone(), art.gold_unlit.clone())
-                };
-                vfx.spawn((
-                    BlessingMote { slot, mote },
-                    Mesh3d(mesh),
-                    MeshMaterial3d(mat),
-                    Transform::from_scale(Vec3::splat(1.5)),
-                    NotShadowCaster,
-                ));
+                    vfx.spawn((
+                        BlessingMote { slot, mote },
+                        Mesh3d(ma.bless_raindrop_mesh.clone()),
+                        MeshMaterial3d(ma.bless_streak_mat.clone()),
+                        Transform::from_scale(Vec3::new(0.65, 3.2, 0.65)),
+                        NotShadowCaster,
+                    ))
+                    .with_children(|drop| {
+                        drop.spawn((
+                            Mesh3d(art.octahedron.clone()),
+                            MeshMaterial3d(ma.bless_star_core_mat.clone()),
+                            Transform::from_xyz(0.0, -0.64, 0.0)
+                                .with_scale(Vec3::new(0.11, 0.22, 0.11)),
+                            NotShadowCaster,
+                        ));
+                    });
+                }
             }
         });
 }
@@ -1053,19 +1192,47 @@ pub(crate) fn spawn_smite_slot(commands: &mut Commands, art: &Art, slot: usize) 
 
             vfx.spawn((SmiteFlash(slot), Transform::default(), Visibility::Hidden))
                 .with_children(|flash| {
+                    flash.spawn((
+                        SmiteFunnel(slot),
+                        Mesh3d(ma.smite_funnel.clone()),
+                        MeshMaterial3d(ma.smite_funnel_mat.clone()),
+                        Transform::default(),
+                        NotShadowCaster,
+                    ));
+
                     flash
                         .spawn((
-                            SmiteFunnel(slot),
-                            Mesh3d(ma.smite_funnel.clone()),
-                            MeshMaterial3d(ma.smite_funnel_mat.clone()),
-                            Transform::default(),
-                            NotShadowCaster,
+                            SmiteApexBurst(slot),
+                            Transform::from_xyz(0.0, 173.0, 0.0),
+                            Visibility::default(),
                         ))
-                        .with_children(|f_inner| {
-                            f_inner.spawn((
-                                Mesh3d(ma.smite_funnel.clone()),
-                                MeshMaterial3d(ma.smite_funnel_inner_mat.clone()),
-                                Transform::from_scale(Vec3::new(0.58, 1.0, 0.58)),
+                        .with_children(|apex| {
+                            for w in 0..5 {
+                                let wa = w as f32 * TAU / 5.0 + 0.3;
+                                let (ws, wc) = ops::sin_cos(wa);
+                                apex.spawn((
+                                    Mesh3d(art.ico1.clone()),
+                                    MeshMaterial3d(ma.smite_storm_mat.clone()),
+                                    Transform::from_xyz(
+                                        7.2 * wc,
+                                        2.2 + (w % 2) as f32 * 1.4,
+                                        5.2 * ws,
+                                    )
+                                    .with_scale(Vec3::new(9.5, 4.2, 7.2)),
+                                    NotShadowCaster,
+                                ));
+                            }
+                            apex.spawn((
+                                Mesh3d(ma.bless_star4_mesh.clone()),
+                                MeshMaterial3d(ma.smite_plasma_mat.clone()),
+                                Transform::from_scale(Vec3::new(11.5, 9.8, 3.6)),
+                                NotShadowCaster,
+                            ));
+                            apex.spawn((
+                                Mesh3d(ma.bless_star4_mesh.clone()),
+                                MeshMaterial3d(ma.smite_core_mat.clone()),
+                                Transform::from_rotation(Quat::from_rotation_z(PI * 0.25))
+                                    .with_scale(Vec3::new(6.4, 6.4, 2.8)),
                                 NotShadowCaster,
                             ));
                         });
@@ -1115,38 +1282,46 @@ pub(crate) fn spawn_smite_slot(commands: &mut Commands, art: &Art, slot: usize) 
                             SmiteImpactGlow(slot),
                             Mesh3d(ma.smite_impact_disc.clone()),
                             MeshMaterial3d(ma.smite_impact_mat.clone()),
-                            Transform::from_xyz(0.0, 0.65, 0.0)
-                                .with_rotation(Quat::from_rotation_x(-FRAC_PI_2))
-                                .with_scale(Vec3::splat(0.55)),
+                            Transform::from_xyz(0.0, 0.66, 0.0)
+                                .with_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
                             NotShadowCaster,
                         ))
                         .with_children(|impact| {
                             impact.spawn((
                                 Mesh3d(ma.smite_impact_disc.clone()),
-                                MeshMaterial3d(ma.smite_core_mat.clone()),
-                                Transform::from_xyz(0.0, 0.0, 0.05).with_scale(Vec3::splat(0.36)),
+                                MeshMaterial3d(ma.smite_impact_flash_mat.clone()),
+                                Transform::from_xyz(0.0, 0.0, 0.05).with_scale(Vec3::splat(0.56)),
                                 NotShadowCaster,
                             ));
                             impact.spawn((
-                                Mesh3d(art.ico1.clone()),
-                                MeshMaterial3d(ma.smite_core_mat.clone()),
-                                Transform::from_xyz(0.0, 0.0, 2.2)
-                                    .with_scale(Vec3::new(0.28, 0.28, 0.18)),
+                                Mesh3d(ma.bless_star4_mesh.clone()),
+                                MeshMaterial3d(ma.smite_impact_flash_mat.clone()),
+                                Transform::from_xyz(0.0, 0.0, 0.12)
+                                    .with_scale(Vec3::new(14.5, 14.5, 2.2)),
                                 NotShadowCaster,
                             ));
                             impact.spawn((
-                                Mesh3d(art.ico1.clone()),
-                                MeshMaterial3d(ma.smite_plasma_mat.clone()),
-                                Transform::from_xyz(0.0, 0.0, 3.0)
-                                    .with_scale(Vec3::new(0.44, 0.44, 0.28)),
+                                Mesh3d(ma.bless_star4_mesh.clone()),
+                                MeshMaterial3d(ma.smite_core_mat.clone()),
+                                Transform::from_xyz(0.0, 0.0, 0.18)
+                                    .with_rotation(Quat::from_rotation_z(PI * 0.25))
+                                    .with_scale(Vec3::new(10.2, 10.2, 3.0)),
+                                NotShadowCaster,
+                            ));
+                            impact.spawn((
+                                Mesh3d(ma.bless_star4_mesh.clone()),
+                                MeshMaterial3d(ma.smite_impact_flash_mat.clone()),
+                                Transform::from_xyz(0.0, 0.0, 4.2)
+                                    .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
+                                    .with_scale(Vec3::new(9.5, 11.5, 2.4)),
                                 NotShadowCaster,
                             ));
                         });
 
                     for idx in 0..SMITE_EMBER_COUNT {
-                        let mat = if idx % 3 == 0 {
+                        let mat = if idx % 2 == 0 {
                             ma.smite_ember_gold_mat.clone()
-                        } else if idx % 2 == 0 {
+                        } else if idx % 4 == 1 {
                             art.smite_danger_mat.clone()
                         } else {
                             ma.smite_fissure_mat.clone()
@@ -1155,7 +1330,7 @@ pub(crate) fn spawn_smite_slot(commands: &mut Commands, art: &Art, slot: usize) 
                             SmiteEmber { slot, idx },
                             Mesh3d(art.octahedron.clone()),
                             MeshMaterial3d(mat),
-                            Transform::from_scale(Vec3::new(0.9, 3.2, 0.9)),
+                            Transform::from_scale(Vec3::new(0.8, 3.8, 0.8)),
                             NotShadowCaster,
                         ));
                     }
@@ -1232,12 +1407,14 @@ pub(crate) fn sync_blessing_roots(
             }
         }
     }
+    let active_beams = world.blessings.len().max(1) as f32;
+    let stack_atten = 1.0 / active_beams.powf(0.68);
     for (pl, mut light) in &mut lights {
         let target_intensity = match world.blessings.get(pl.0) {
             Some(beam) => {
                 let fade = 0.55 + 0.45 * smoothstep01(beam.remaining as f32 / 10.0);
                 let shimmer = 0.92 + 0.08 * ops::sin_cos(tick as f32 * 0.22 + pl.0 as f32).0;
-                54_000_000.0 * fade * shimmer
+                24_000_000.0 * fade * shimmer * stack_atten
             }
             None => 0.0,
         };
@@ -1255,15 +1432,17 @@ pub(crate) fn sync_blessing_cones(
     let d_count = world.deities.len();
     let ranks = pantheon_ranks(d_count);
     let tick = world.tick;
+    let active_beams = world.blessings.len().max(1) as f32;
+    let crowd_narrow = (1.0 / active_beams.powf(0.18)).clamp(0.70, 1.0);
     for (cone, mut at) in &mut cones {
         let Some(beam) = world.blessings.get(cone.0) else {
             continue;
         };
         let (origin, dir, len) = blessing_beam_span(beam.pos, beam.deity, tick, &ranks, d_count);
         let age = BLESS_BEAM_TICKS.saturating_sub(beam.remaining);
-        let bloom_in = ((age + 1) as f32 / 3.0).clamp(0.76, 1.0);
-        let fade_out = 0.66 + 0.34 * smoothstep01(beam.remaining as f32 / 10.0);
-        let width = bloom_in * fade_out;
+        let bloom_in = ((age + 1) as f32 / 3.0).clamp(0.78, 1.0);
+        let fade_out = 0.68 + 0.32 * smoothstep01(beam.remaining as f32 / 10.0);
+        let width = bloom_in * fade_out * crowd_narrow;
         at.set_if_neq(
             Transform::from_translation(origin)
                 .with_rotation(Quat::from_rotation_arc(Vec3::Y, dir))
@@ -1272,11 +1451,16 @@ pub(crate) fn sync_blessing_cones(
     }
 }
 
+type BlessGroundFilter = (Without<BlessingSunMandala>, Without<BlessingSplashRing>);
+type BlessMandalaFilter = (Without<BlessingGroundRings>, Without<BlessingSplashRing>);
+type BlessSplashFilter = (Without<BlessingGroundRings>, Without<BlessingSunMandala>);
+
 pub(crate) fn sync_blessing_rings(
     game: Res<Game<Archipelago>>,
     art: Res<Art>,
-    mut ground_rings: Query<(&BlessingGroundRings, &mut Transform), Without<BlessingSunMandala>>,
-    mut mandalas: Query<(&BlessingSunMandala, &mut Transform), Without<BlessingGroundRings>>,
+    mut ground_rings: Query<(&BlessingGroundRings, &mut Transform), BlessGroundFilter>,
+    mut mandalas: Query<(&BlessingSunMandala, &mut Transform), BlessMandalaFilter>,
+    mut splashes: Query<(&BlessingSplashRing, &mut Transform), BlessSplashFilter>,
     mut inner_rings: Query<(&BlessingInnerRing, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
     let world = &game.world;
@@ -1292,7 +1476,18 @@ pub(crate) fn sync_blessing_rings(
         if world.blessings.get(mandala.0).is_some() {
             let spin = tick as f32 * 0.048 + mandala.0 as f32 * 1.1;
             at.set_if_neq(
-                Transform::from_xyz(0.0, 0.05, 0.0).with_rotation(Quat::from_rotation_y(spin)),
+                Transform::from_xyz(0.0, 0.06, 0.0).with_rotation(Quat::from_rotation_y(spin)),
+            );
+        }
+    }
+    for (splash, mut at) in &mut splashes {
+        if world.blessings.get(splash.0).is_some() {
+            let rip = ((tick + splash.0 as u32 * 7) % 24) as f32 / 24.0;
+            let r = BLESS_RADIUS * (0.34 + 0.64 * rip);
+            at.set_if_neq(
+                Transform::from_xyz(0.0, 0.04, 0.0)
+                    .with_rotation(Quat::from_rotation_x(-FRAC_PI_2))
+                    .with_scale(Vec3::new(r, r, 1.0)),
             );
         }
     }
@@ -1316,35 +1511,36 @@ pub(crate) fn sync_blessing_motes(
     let tick = world.tick;
     let d_count = world.deities.len();
     let ranks = pantheon_ranks(d_count);
+    let active_beams = world.blessings.len().max(1) as f32;
+    let crowd_mote_scale = (1.0 / active_beams.powf(0.24)).clamp(0.64, 1.0);
     for (mote, mut at) in &mut motes {
         let Some(beam) = world.blessings.get(mote.slot) else {
             continue;
         };
         let (origin, dir, len) = blessing_beam_span(beam.pos, beam.deity, tick, &ranks, d_count);
         let tilt = Quat::from_rotation_arc(Vec3::Y, dir);
-        let cycle = 88_u32;
+        let cycle = 84_u32;
         let phase = (tick * 2 + mote.mote as u32 * 13 + mote.slot as u32 * 19) % cycle;
         let t = phase as f32 / cycle as f32;
-        let along_beam = (0.03 + 0.93 * (1.0 - t)) * len;
-        let lane = 0.18 + 0.76 * (((mote.mote * 7) % 9) as f32 / 8.0);
-        let r_cone = BLESS_CONE_TOP_RADIUS + (BLESS_RADIUS * 0.94 - BLESS_CONE_TOP_RADIUS) * t;
+        let along_beam = (0.025 + 0.94 * (1.0 - t)) * len;
+        let lane = 0.14 + 0.72 * (((mote.mote * 7) % 9) as f32 / 8.0);
+        let r_cone = BLESS_CONE_TOP_RADIUS + (BLESS_RADIUS * 0.78 - BLESS_CONE_TOP_RADIUS) * t;
         let r = r_cone * lane;
-        let ang = mote.mote as f32 * TAU / BLESS_MOTES as f32 + tick as f32 * 0.038 + t * 0.85;
+        let ang = mote.mote as f32 * TAU / BLESS_MOTES as f32 + tick as f32 * 0.036 + t * 0.75;
         let (s, c) = ops::sin_cos(ang);
-        let env = smoothstep01(t / 0.10) * smoothstep01((1.0 - t) / 0.12);
-        let twinkle = 0.88 + 0.28 * ops::sin_cos(tick as f32 * 0.34 + mote.mote as f32 * 1.9).0;
-        let sc = (0.48 + 1.18 * env) * twinkle;
-        let is_streak = mote.mote % 5 == 0 || mote.mote % 5 == 3;
-        let scale = if is_streak {
-            Vec3::new(0.68 * sc, 5.4 * sc, 0.68 * sc)
-        } else {
-            Vec3::new(1.52 * sc, 2.75 * sc, 1.52 * sc)
-        };
+        let env = smoothstep01(t / 0.09) * smoothstep01((1.0 - t) / 0.11);
+        let twinkle = 0.86 + 0.30 * ops::sin_cos(tick as f32 * 0.38 + mote.mote as f32 * 1.9).0;
+        let sc = (0.46 + 1.05 * env) * twinkle * crowd_mote_scale;
+        let is_star = mote.mote % 3 == 0;
         let local_pos = origin + tilt * Vec3::new(r * c, along_beam, r * s);
-        let rot = if is_streak {
-            tilt * Quat::from_rotation_x(PI)
+        let (rot, scale) = if is_star {
+            let roll = 0.18 * ops::sin_cos(tick as f32 * 0.14 + mote.mote as f32).0;
+            (
+                Quat::from_rotation_z(roll),
+                Vec3::new(1.65 * sc, 1.85 * sc, 1.18 * sc),
+            )
         } else {
-            tilt * Quat::from_rotation_y(ang + tick as f32 * 0.08)
+            (tilt, Vec3::new(0.84 * sc, 3.85 * sc, 0.84 * sc))
         };
         at.set_if_neq(
             Transform::from_translation(local_pos)
@@ -1521,7 +1717,7 @@ fn smite_casting_anchors(
     deity_count: usize,
 ) -> (Vec3, Option<(Vec3, Vec3)>) {
     if deity >= deity_count {
-        return (Vec3::new(0.0, 156.0, 0.0), None);
+        return (Vec3::new(-48.0, 148.0, -48.0), None);
     }
     let (throne_pos, throne_rot, pod_scale) = pantheon_throne_pose(ranks[deity], deity_count);
     let bob = THRONE_BOB_AMP * ops::sin_cos(tick as f32 * 0.045 + deity as f32 * 0.9).0;
@@ -1531,6 +1727,14 @@ fn smite_casting_anchors(
     let left_claw = root + throne_rot * (Vec3::new(-15.2, 3.6, 26.2) * pod_scale) - strike_ground;
     let right_claw = root + throne_rot * (Vec3::new(15.2, 3.6, 26.2) * pod_scale) - strike_ground;
     (emblem_apex, Some((left_claw, right_claw)))
+}
+
+fn smite_storm_apex(emblem_apex: Vec3, y_ring: f32) -> Vec3 {
+    Vec3::new(
+        (emblem_apex.x * 0.21).clamp(-42.0, 42.0),
+        y_ring + 173.0,
+        (emblem_apex.z * 0.10).clamp(-32.0, 32.0),
+    )
 }
 
 pub(crate) fn sync_smite_flashes(
@@ -1603,9 +1807,9 @@ pub(crate) fn sync_smite_impacts(
             let y_ring = overlay_y(strike.pos, SMITE_MAX_VISIBLE_RADIUS, d_count);
             let ratio = strike.flash_left as f32 / SMITE_FLASH_TICKS as f32;
             at.set_if_neq(
-                Transform::from_xyz(0.0, y_ring + 0.10, 0.0)
+                Transform::from_xyz(0.0, y_ring + 0.14, 0.0)
                     .with_rotation(Quat::from_rotation_x(-FRAC_PI_2))
-                    .with_scale(Vec3::splat(0.30 + 0.56 * ratio)),
+                    .with_scale(Vec3::splat(0.62 + 0.54 * ratio)),
             );
         }
     }
@@ -1617,9 +1821,9 @@ pub(crate) fn sync_smite_impacts(
         {
             let y_ring = overlay_y(strike.pos, SMITE_MAX_VISIBLE_RADIUS, d_count);
             let ratio = (strike.flash_left as f32 / SMITE_FLASH_TICKS as f32).clamp(0.0, 1.0);
-            let sc = 0.82 + 0.18 * (1.0 - ratio * 0.5);
+            let sc = 0.92 + 0.10 * (1.0 - ratio * 0.4);
             at.set_if_neq(
-                Transform::from_xyz(0.0, y_ring - 0.02, 0.0)
+                Transform::from_xyz(0.0, y_ring - 0.01, 0.0)
                     .with_rotation(Quat::from_rotation_y(decal.0 as f32 * 0.7))
                     .with_scale(Vec3::new(sc, 1.0, sc)),
             );
@@ -1627,10 +1831,15 @@ pub(crate) fn sync_smite_impacts(
     }
 }
 
+type SmiteFunnelFilter = (Without<SmiteEmber>, Without<SmiteApexBurst>);
+type SmiteApexFilter = (Without<SmiteFunnel>, Without<SmiteEmber>);
+type SmiteEmberFilter = (Without<SmiteFunnel>, Without<SmiteApexBurst>);
+
 pub(crate) fn sync_smite_funnels_and_embers(
     game: Res<Game<Archipelago>>,
-    mut funnels: Query<(&SmiteFunnel, &mut Transform), Without<SmiteEmber>>,
-    mut embers: Query<(&SmiteEmber, &mut Transform), Without<SmiteFunnel>>,
+    mut funnels: Query<(&SmiteFunnel, &mut Transform), SmiteFunnelFilter>,
+    mut apex_bursts: Query<(&SmiteApexBurst, &mut Transform), SmiteApexFilter>,
+    mut embers: Query<(&SmiteEmber, &mut Transform), SmiteEmberFilter>,
 ) {
     let world = &game.world;
     let d_count = world.deities.len();
@@ -1643,15 +1852,35 @@ pub(crate) fn sync_smite_funnels_and_embers(
             && strike.flash_left > 0
         {
             let y_ring = overlay_y(strike.pos, SMITE_MAX_VISIBLE_RADIUS, d_count);
-            let (apex, _) = smite_casting_anchors(strike.pos, strike.deity, tick, &ranks, d_count);
-            let base = Vec3::new(0.0, y_ring - 1.0, 0.0);
-            let span = apex - base;
-            let len = span.length().max(40.0);
-            let fade = 0.62 + 0.38 * (strike.flash_left as f32 / SMITE_FLASH_TICKS as f32);
+            let (emblem_apex, _) =
+                smite_casting_anchors(strike.pos, strike.deity, tick, &ranks, d_count);
+            let storm_apex = smite_storm_apex(emblem_apex, y_ring);
+            let base = Vec3::new(0.0, y_ring - 0.4, 0.0);
+            let dir = (storm_apex - base).normalize_or_zero();
+            let fade = 0.65 + 0.35 * (strike.flash_left as f32 / SMITE_FLASH_TICKS as f32);
             at.set_if_neq(
                 Transform::from_translation(base)
-                    .with_rotation(Quat::from_rotation_arc(Vec3::Y, span / len))
-                    .with_scale(Vec3::new(fade, len, fade)),
+                    .with_rotation(Quat::from_rotation_arc(Vec3::Y, dir))
+                    .with_scale(Vec3::new(fade, 24.0, fade)),
+            );
+        }
+    }
+
+    for (apex, mut at) in &mut apex_bursts {
+        if let Some(strike) = world.smites.get(apex.0)
+            && strike.telegraph_left == 0
+            && strike.flash_left > 0
+        {
+            let y_ring = overlay_y(strike.pos, SMITE_MAX_VISIBLE_RADIUS, d_count);
+            let (emblem_apex, _) =
+                smite_casting_anchors(strike.pos, strike.deity, tick, &ranks, d_count);
+            let storm_apex = smite_storm_apex(emblem_apex, y_ring);
+            let fade = 0.58 + 0.52 * (strike.flash_left as f32 / SMITE_FLASH_TICKS as f32);
+            let roll = ((tick / 2) % 8) as f32 * 0.22;
+            at.set_if_neq(
+                Transform::from_translation(storm_apex)
+                    .with_rotation(Quat::from_rotation_z(roll))
+                    .with_scale(Vec3::splat(fade)),
             );
         }
     }
@@ -1663,28 +1892,28 @@ pub(crate) fn sync_smite_funnels_and_embers(
         {
             let y_ring = overlay_y(strike.pos, SMITE_MAX_VISIBLE_RADIUS, d_count);
             let progress =
-                (1.0 - strike.flash_left as f32 / SMITE_FLASH_TICKS as f32).clamp(0.04, 1.0);
-            let fade = (strike.flash_left as f32 / SMITE_FLASH_TICKS as f32).clamp(0.15, 1.0);
+                (1.0 - strike.flash_left as f32 / SMITE_FLASH_TICKS as f32).clamp(0.05, 1.0);
+            let fade = (strike.flash_left as f32 / SMITE_FLASH_TICKS as f32).clamp(0.18, 1.0);
             let h_ang = bolt_hash(ember.slot as u32, ember.idx as u32, 37, 19);
-            let h_spd = 0.72 + 0.48 * bolt_hash(ember.slot as u32, ember.idx as u32, 53, 29).abs();
-            let ang = ember.idx as f32 * TAU / SMITE_EMBER_COUNT as f32 + 0.16 * h_ang;
+            let h_spd = 0.76 + 0.52 * bolt_hash(ember.slot as u32, ember.idx as u32, 53, 29).abs();
+            let ang = ember.idx as f32 * TAU / SMITE_EMBER_COUNT as f32 + 0.14 * h_ang;
             let (sa, ca) = ops::sin_cos(ang);
-            let r = (5.0 + 48.0 * progress) * h_spd;
-            let lift = 28.0 * h_spd;
-            let y = y_ring + 1.4 + lift * progress * (1.0 - 0.64 * progress);
+            let r = (6.2 + 48.0 * progress) * h_spd;
+            let lift = 30.0 * h_spd;
+            let y = y_ring + 1.6 + lift * progress * (1.0 - 0.62 * progress);
             let dr = 48.0 * h_spd;
-            let dy = lift * (1.0 - 1.28 * progress);
+            let dy = lift * (1.0 - 1.24 * progress);
             let vel = Vec3::new(dr * ca, dy, dr * sa).normalize_or_zero();
             let rot = if vel.length_squared() > 0.25 {
                 Quat::from_rotation_arc(Vec3::Y, vel)
             } else {
                 Quat::IDENTITY
             };
-            let sc = (0.65 + 0.75 * fade) * (0.85 + 0.30 * (ember.idx % 3) as f32);
+            let sc = (0.82 + 0.84 * fade) * (0.90 + 0.30 * (ember.idx % 3) as f32);
             at.set_if_neq(
                 Transform::from_xyz(r * ca, y, r * sa)
                     .with_rotation(rot)
-                    .with_scale(Vec3::new(0.85 * sc, 4.4 * sc, 0.85 * sc)),
+                    .with_scale(Vec3::new(0.94 * sc, 5.8 * sc, 0.94 * sc)),
             );
         }
     }
@@ -1706,25 +1935,27 @@ pub(crate) fn sync_smite_bolts(
             continue;
         }
         let y_ring = overlay_y(strike.pos, SMITE_MAX_VISIBLE_RADIUS, d_count);
-        let (start_knee, hand_claws) =
+        let (emblem_apex, hand_claws) =
             smite_casting_anchors(strike.pos, strike.deity, tick, &ranks, d_count);
+        let storm_apex = smite_storm_apex(emblem_apex, y_ring);
         let epoch = tick / 2;
         let end_knee = Vec3::new(0.0, y_ring, 0.0);
-        let span = end_knee - start_knee;
+        let span = end_knee - storm_apex;
         let axis = span.normalize_or_zero();
-        let mut perp_side = axis.cross(Vec3::Y).normalize_or_zero();
-        if perp_side.length_squared() < 0.25 {
-            perp_side = Vec3::X;
+        let mut perp_side = Vec3::X;
+        let proj = perp_side - axis * perp_side.dot(axis);
+        if proj.length_squared() > 0.1 {
+            perp_side = proj.normalize();
         }
-        let perp_up = perp_side.cross(axis).normalize_or_zero();
+        let perp_depth = axis.cross(perp_side).normalize_or_zero();
 
         let mut knees = [Vec3::ZERO; SMITE_TRUNK_SEGS + 1];
-        knees[0] = start_knee;
+        knees[0] = storm_apex;
         knees[SMITE_TRUNK_SEGS] = end_knee;
         for (k, knee) in knees.iter_mut().enumerate().take(SMITE_TRUNK_SEGS).skip(1) {
             let frac = k as f32 / SMITE_TRUNK_SEGS as f32;
-            let base = start_knee.lerp(end_knee, frac);
-            let env = ops::sin_cos(PI * frac).0.powf(0.75);
+            let base = storm_apex.lerp(end_knee, frac);
+            let env = ops::sin_cos(PI * frac).0.powf(0.68);
             let coarse_idx = (k / 3) as u32;
             let coarse_h = bolt_hash(
                 bolt.slot as u32,
@@ -1745,25 +1976,26 @@ pub(crate) fn sync_smite_bolts(
                 k as u32 * 2 + 4,
             );
             let alt = if k % 2 == 0 { 1.0 } else { -1.0 };
-            let side_jag = (11.5 * coarse_h + alt * (4.8 + 7.2 * fine_h1.abs())) * env;
-            let depth_jag = 6.8 * fine_h2 * env;
-            *knee = base + perp_side * side_jag + perp_up * depth_jag;
+            let side_jag = (8.8 * coarse_h + alt * (4.6 + 6.8 * fine_h1.abs())) * env;
+            let depth_jag = 5.4 * fine_h2 * env;
+            *knee = base + perp_side * side_jag + perp_depth * depth_jag;
         }
 
-        let fade = 0.54 + 0.58 * (strike.flash_left as f32 / SMITE_FLASH_TICKS as f32);
+        let fade = 0.62 + 0.52 * (strike.flash_left as f32 / SMITE_FLASH_TICKS as f32);
         let fork_end = SMITE_TRUNK_SEGS + SMITE_FORK_BRANCHES * SMITE_FORK_SUBSEGS;
+        let sky_arc_end = fork_end + SMITE_SKY_ARC_SEGS;
 
         let (p0, p1, width) = if bolt.seg < SMITE_TRUNK_SEGS {
             let frac = bolt.seg as f32 / SMITE_TRUNK_SEGS as f32;
-            let taper = 1.18 - 0.36 * frac + 0.24 * smoothstep01((frac - 0.82) / 0.18);
+            let taper = 1.16 - 0.24 * frac + 0.26 * smoothstep01((frac - 0.80) / 0.20);
             (knees[bolt.seg], knees[bolt.seg + 1], fade * taper)
         } else if bolt.seg < fork_end {
             let rel = bolt.seg - SMITE_TRUNK_SEGS;
             let branch_idx = rel / SMITE_FORK_SUBSEGS;
             let sub_idx = rel % SMITE_FORK_SUBSEGS;
-            let anchor_k = [4_usize, 8, 11, 14][branch_idx];
+            let anchor_k = [3_usize, 7, 11, 14][branch_idx];
             let anchor = knees[anchor_k];
-            let side_sign = [-1.0_f32, 1.0, -0.92, 0.96][branch_idx];
+            let side_sign = [-1.0_f32, 1.0, -0.94, 0.96][branch_idx];
             let mut b_pts = [Vec3::ZERO; SMITE_FORK_SUBSEGS + 1];
             b_pts[0] = anchor;
             for (s, pt) in b_pts
@@ -1775,16 +2007,44 @@ pub(crate) fn sync_smite_bolts(
                 let sf = s as f32 / SMITE_FORK_SUBSEGS as f32;
                 let hx = bolt_hash(bolt.slot as u32, epoch, (branch_idx * 8 + s) as u32, 91);
                 let hz = bolt_hash(bolt.slot as u32, epoch, (branch_idx * 8 + s) as u32, 97);
-                let kink = if s % 2 == 0 { 4.2 } else { -3.6 } * hx;
+                let kink = if s % 2 == 0 { 3.8 } else { -3.4 } * hx;
                 *pt = anchor
-                    + axis * (44.0 * sf)
-                    + perp_side * (side_sign * (18.0 + 18.0 * sf) + kink)
-                    + perp_up * (8.5 * hz * sf);
+                    + axis * (34.0 * sf)
+                    + perp_side * (side_sign * (13.0 + 17.0 * sf) + kink)
+                    + perp_depth * (6.2 * hz * sf);
             }
-            let sub_taper = [0.64_f32, 0.42, 0.22][sub_idx];
+            let sub_taper = [0.58_f32, 0.38, 0.20][sub_idx];
             (b_pts[sub_idx], b_pts[sub_idx + 1], fade * sub_taper)
+        } else if bolt.seg < sky_arc_end {
+            let arc_idx = bolt.seg - fork_end;
+            let arc_span = storm_apex - emblem_apex;
+            let arc_axis = arc_span.normalize_or_zero();
+            let mut arc_side = arc_axis.cross(Vec3::Y).normalize_or_zero();
+            if arc_side.length_squared() < 0.25 {
+                arc_side = Vec3::X;
+            }
+            let arc_point = |step: usize| -> Vec3 {
+                if step == 0 {
+                    return emblem_apex;
+                }
+                if step == SMITE_SKY_ARC_SEGS {
+                    return storm_apex;
+                }
+                let f = step as f32 / SMITE_SKY_ARC_SEGS as f32;
+                let lift = 42.0 * ops::sin_cos(PI * f).0;
+                let env = ops::sin_cos(PI * f).0;
+                let h1 = bolt_hash(bolt.slot as u32, epoch, step as u32 * 5 + 17, 149);
+                let h2 = bolt_hash(bolt.slot as u32, epoch, step as u32 * 5 + 19, 157);
+                let alt = if step.is_multiple_of(2) { 1.0 } else { -1.0 };
+                emblem_apex.lerp(storm_apex, f)
+                    + Vec3::Y * (lift + 5.2 * h2 * env)
+                    + arc_side * (alt * (3.2 + 5.4 * h1.abs()) * env)
+            };
+            let f_mid = (arc_idx as f32 + 0.5) / SMITE_SKY_ARC_SEGS as f32;
+            let w_arc = 0.54 + 0.22 * f_mid;
+            (arc_point(arc_idx), arc_point(arc_idx + 1), fade * w_arc)
         } else {
-            let feeder_idx = bolt.seg - fork_end;
+            let feeder_idx = bolt.seg - sky_arc_end;
             let is_right = feeder_idx >= 2;
             let sub = feeder_idx % 2;
             let hand_pt = match hand_claws {
@@ -1797,17 +2057,17 @@ pub(crate) fn sync_smite_bolts(
                 }
                 None => {
                     let s = if is_right { 14.0 } else { -14.0 };
-                    start_knee + perp_side * s - axis * 16.0
+                    emblem_apex + Vec3::new(s, 12.0, -8.0)
                 }
             };
             let hj = bolt_hash(bolt.slot as u32, epoch, feeder_idx as u32, 131);
-            let mid_pt = hand_pt.lerp(start_knee, 0.52)
-                + perp_side * ((if is_right { 3.5 } else { -3.5 }) + 2.5 * hj)
-                + Vec3::Y * (2.2 * hj.abs());
+            let mid_pt = hand_pt.lerp(emblem_apex, 0.52)
+                + Vec3::X * ((if is_right { 3.2 } else { -3.2 }) + 2.4 * hj)
+                + Vec3::Y * (2.4 * hj.abs());
             if sub == 0 {
-                (hand_pt, mid_pt, fade * 0.56)
+                (hand_pt, mid_pt, fade * 0.52)
             } else {
-                (mid_pt, start_knee, fade * 0.68)
+                (mid_pt, emblem_apex, fade * 0.62)
             }
         };
 

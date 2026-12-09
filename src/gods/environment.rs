@@ -72,8 +72,8 @@ fn faceted_colored(mesh: Mesh) -> Mesh {
 
 pub(crate) fn contact_shadow_disc_mesh() -> Mesh {
     let segments = 20_u32;
-    let radii = [0.0_f32, 0.58, 1.0];
-    let alphas = [0.78_f32, 0.44, 0.0];
+    let radii = [0.0_f32, 0.60, 1.0];
+    let alphas = [0.90_f32, 0.62, 0.0];
     let stride = segments + 1;
     let mut positions = Vec::with_capacity((3 * stride) as usize);
     let mut normals = Vec::with_capacity((3 * stride) as usize);
@@ -86,7 +86,7 @@ pub(crate) fn contact_shadow_disc_mesh() -> Mesh {
             let (sin_a, cos_a) = ops::sin_cos(TAU * seg as f32 / segments as f32);
             positions.push([r * cos_a, 0.0, r * sin_a]);
             normals.push([0.0, 1.0, 0.0]);
-            colors.push([0.008, 0.012, 0.044, a]);
+            colors.push([0.005, 0.007, 0.024, a]);
         }
     }
     for ring in 0..2_u32 {
@@ -128,77 +128,84 @@ fn plaza_cobble_color_at(x: f32, z: f32) -> [f32; 4] {
         raw_theta
     };
 
-    if r < 24.2 {
-        let inner_t = (r / 24.2).clamp(0.0, 1.0);
-        let warm_center = Vec3::new(0.50, 0.32, 0.17);
-        let light_sand = Vec3::new(0.62, 0.43, 0.24);
+    if r < 24.4 {
+        let inner_t = (r / 24.4).clamp(0.0, 1.0);
+        let warm_center = Vec3::new(0.42, 0.24, 0.12);
+        let light_sand = Vec3::new(0.74, 0.52, 0.28);
         let spoke = (ops::sin_cos(theta * 16.0).1 * 0.5 + 0.5).powi(3);
         let c = warm_center
             .lerp(light_sand, inner_t)
-            .lerp(Vec3::new(0.36, 0.22, 0.12), 0.32 * spoke);
+            .lerp(Vec3::new(0.18, 0.10, 0.06), 0.48 * spoke);
         return [c.x, c.y, c.z, 1.0];
     }
 
-    let ring_pitch = 5.2;
+    let ring_pitch = 6.0;
     let ring_f = r / ring_pitch;
     let ring_idx = ring_f.floor() as i32;
     let ring_frac = ring_f - ring_f.floor();
-    let radial_seam = (1.0 - smooth01((ring_frac.min(1.0 - ring_frac)) / 0.21)).max(0.0);
+    let radial_seam = (1.0 - smooth01((ring_frac.min(1.0 - ring_frac)) / 0.23)).max(0.0);
 
-    let blocks = ((TAU * (ring_idx as f32 * ring_pitch).max(16.0)) / 6.2)
+    let blocks = ((TAU * (ring_idx as f32 * ring_pitch).max(18.0)) / 7.4)
         .round()
         .max(12.0);
     let stagger = if ring_idx % 2 == 0 { 0.0 } else { 0.5 };
     let blk_f = theta / TAU * blocks + stagger;
     let blk_idx = blk_f.floor() as i32;
     let blk_frac = blk_f - blk_f.floor();
-    let ang_seam = (1.0 - smooth01((blk_frac.min(1.0 - blk_frac)) / 0.19)).max(0.0);
-    let seam = radial_seam.max(ang_seam);
+    let ang_seam = (1.0 - smooth01((blk_frac.min(1.0 - blk_frac)) / 0.21)).max(0.0);
+    let seam = radial_seam.max(ang_seam).powf(0.72);
 
-    let h = stone_hash(ring_idx, blk_idx.rem_euclid(blocks as i32));
-    let h2 = stone_hash(ring_idx + 37, blk_idx.rem_euclid(blocks as i32) + 19);
-    let h3 = stone_hash(ring_idx + 71, blk_idx.rem_euclid(blocks as i32) + 53);
+    let wrapped_blk = blk_idx.rem_euclid(blocks as i32);
+    let h = stone_hash(ring_idx, wrapped_blk);
+    let h2 = stone_hash(ring_idx + 37, wrapped_blk + 19);
+    let h3 = stone_hash(ring_idx + 71, wrapped_blk + 53);
 
-    let honey_stone = Vec3::new(0.60, 0.39, 0.21);
-    let cream_limestone = Vec3::new(0.69, 0.48, 0.27);
-    let warm_terracotta = Vec3::new(0.49, 0.29, 0.15);
-    let cool_sand_slate = Vec3::new(0.46, 0.36, 0.27);
-    let trim_amber = Vec3::new(0.35, 0.21, 0.11);
+    let warm_sandstone = Vec3::new(0.84, 0.63, 0.37);
+    let sunlit_ochre = Vec3::new(0.76, 0.49, 0.21);
+    let muted_terracotta = Vec3::new(0.47, 0.22, 0.12);
+    let cool_slate_sand = Vec3::new(0.42, 0.33, 0.25);
+    let trim_slate_umber = Vec3::new(0.20, 0.12, 0.08);
 
-    let mut stone = honey_stone
-        .lerp(cream_limestone, h)
-        .lerp(warm_terracotta, 0.52 * h2)
-        .lerp(cool_sand_slate, 0.28 * h3);
+    let base_tile = if h < 0.36 {
+        warm_sandstone
+    } else if h < 0.68 {
+        sunlit_ochre
+    } else if h < 0.88 {
+        muted_terracotta
+    } else {
+        cool_slate_sand
+    };
+    let mut stone = base_tile * (0.86 + 0.24 * h2) + Vec3::new(0.04, 0.02, -0.01) * (h3 - 0.5);
 
     let sector_8 = (theta / (TAU / 8.0) + 0.5).fract() - 0.5;
     let spoke_dist = r * (sector_8 * (TAU / 8.0)).abs();
-    if spoke_dist < 2.2 {
-        let spoke_t = 1.0 - smooth01(spoke_dist / 2.2);
-        stone = stone.lerp(trim_amber, 0.55 * spoke_t);
+    if spoke_dist < 2.6 {
+        let spoke_t = 1.0 - smooth01(spoke_dist / 2.6);
+        stone = stone.lerp(trim_slate_umber, 0.72 * spoke_t);
     }
 
     let is_trim_band =
-        (44.0..=48.2).contains(&r) || (75.5..=79.8).contains(&r) || (103.2..=108.6).contains(&r);
+        (43.8..=48.4).contains(&r) || (75.2..=80.0).contains(&r) || (103.0..=108.8).contains(&r);
     if is_trim_band {
-        stone = stone.lerp(trim_amber, 0.76);
+        stone = stone.lerp(trim_slate_umber, 0.78);
     }
 
-    let bevel_shade = 1.0 - 0.16 * seam;
-    let sun_wash = 0.92 + 0.10 * ops::sin_cos(x * 0.035 - z * 0.028).0;
+    let bevel_shade = 1.0 - 0.30 * seam;
+    let sun_wash = 0.93 + 0.10 * ops::sin_cos(x * 0.035 - z * 0.028).0;
     stone *= sun_wash * bevel_shade;
 
-    let moss_creep = smooth01((r - 88.0) / 20.0) * (0.45 + 0.55 * h2);
-    let mortar_dry = Vec3::new(0.10, 0.062, 0.038);
-    let mortar_moss = Vec3::new(0.06, 0.24, 0.06);
-    let mortar = mortar_dry.lerp(mortar_moss, moss_creep);
+    let moss_creep = smooth01((r - 90.0) / 18.0) * (0.35 + 0.55 * h2);
+    let mortar_grout = Vec3::new(0.034, 0.022, 0.020);
+    let mortar_moss = Vec3::new(0.035, 0.16, 0.042);
+    let mortar = mortar_grout.lerp(mortar_moss, moss_creep);
 
-    let final_col = stone.lerp(mortar, seam * 0.96);
+    let final_col = stone.lerp(mortar, (seam * 0.98).clamp(0.0, 1.0));
     [final_col.x, final_col.y, final_col.z, 1.0]
 }
 
 pub(crate) fn plaza_cobblestone_mesh() -> Mesh {
-    let radial_rings = 72_u32;
-    let segments = 216_u32;
+    let radial_rings = 136_u32;
+    let segments = 360_u32;
     let stride = segments + 1;
     let mut positions = Vec::new();
     let mut normals = Vec::new();
@@ -524,17 +531,21 @@ fn cloud_collar_puff_mesh() -> Mesh {
             .iter()
             .map(|&n| {
                 let nv = Vec3::from_array(n).normalize_or_zero();
-                let up_t = ((nv.y + 0.52) / 1.42).clamp(0.0, 1.0);
+                let up_t = ((nv.y + 0.44) / 1.38).clamp(0.0, 1.0);
                 let up_smooth = up_t * up_t * (3.0 - 2.0 * up_t);
                 let sun_kiss = nv.dot(sun).max(0.0);
-                let base_periwinkle = Vec3::new(0.30, 0.54, 0.92);
-                let mid_pearl = Vec3::new(0.80, 0.90, 1.00);
-                let top_ivory = Vec3::new(1.06, 1.03, 0.98);
-                let rim_gold = Vec3::new(1.10, 0.98, 0.82);
-                let body = base_periwinkle
-                    .lerp(mid_pearl, (up_smooth * 1.28).min(1.0))
+                let sun_rim = sun_kiss.powf(1.55);
+                let deep_periwinkle = Vec3::new(0.24, 0.34, 0.78);
+                let mid_lavender_blue = Vec3::new(0.62, 0.74, 0.98);
+                let top_ivory = Vec3::new(1.04, 1.00, 0.95);
+                let rim_gold = Vec3::new(1.18, 0.94, 0.64);
+                let body = deep_periwinkle
+                    .lerp(mid_lavender_blue, (up_smooth * 1.18).min(1.0))
                     .lerp(top_ivory, up_smooth.powi(2));
-                let lit = body.lerp(rim_gold, 0.25 * sun_kiss * up_smooth);
+                let lit = body.lerp(
+                    rim_gold,
+                    (0.54 * sun_rim * (0.25 + 0.75 * up_smooth)).min(0.88),
+                );
                 [lit.x, lit.y, lit.z, 1.0]
             })
             .collect(),
@@ -593,23 +604,27 @@ pub(crate) fn init_environment_art(
             ..default()
         }),
         blossom_pink: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(255, 86, 174),
-            perceptual_roughness: 0.40,
+            base_color: Color::srgb_u8(255, 58, 158),
+            emissive: LinearRgba::rgb(0.36, 0.04, 0.18),
+            perceptual_roughness: 0.36,
             ..default()
         }),
         blossom_gold: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(255, 206, 36),
-            perceptual_roughness: 0.40,
+            base_color: Color::srgb_u8(255, 194, 18),
+            emissive: LinearRgba::rgb(0.38, 0.24, 0.02),
+            perceptual_roughness: 0.36,
             ..default()
         }),
         blossom_cyan: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(54, 224, 255),
-            perceptual_roughness: 0.40,
+            base_color: Color::srgb_u8(24, 218, 255),
+            emissive: LinearRgba::rgb(0.03, 0.28, 0.38),
+            perceptual_roughness: 0.36,
             ..default()
         }),
         blossom_ivory: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(196, 132, 255),
-            perceptual_roughness: 0.42,
+            base_color: Color::srgb_u8(178, 92, 255),
+            emissive: LinearRgba::rgb(0.20, 0.06, 0.38),
+            perceptual_roughness: 0.38,
             ..default()
         }),
         awning_cream: materials.add(StandardMaterial {
@@ -647,7 +662,8 @@ pub(crate) fn init_environment_art(
             ..default()
         }),
         cloud_wisp_mat: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.98, 0.99, 1.0),
+            base_color: Color::srgb(0.97, 0.98, 1.0),
+            emissive: LinearRgba::rgb(0.08, 0.11, 0.25),
             perceptual_roughness: 0.88,
             reflectance: 0.14,
             ..default()
@@ -860,12 +876,12 @@ pub(crate) fn spawn_plaza_embankments_and_cliffs<F>(
     }
 
     let canal_sand_bed = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(28, 152, 188),
-        perceptual_roughness: 0.86,
+        base_color: Color::srgb_u8(22, 196, 198),
+        perceptual_roughness: 0.84,
         ..default()
     });
     let canal_deep_trench = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(12, 86, 152),
+        base_color: Color::srgb_u8(6, 38, 128),
         perceptual_roughness: 0.88,
         ..default()
     });

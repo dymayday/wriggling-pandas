@@ -196,13 +196,13 @@ pub fn camera(camera: &mut EntityCommands) {
         Tonemapping::TonyMcMapface,
         DebandDither::Enabled,
         Bloom {
-            intensity: 0.25,
-            low_frequency_boost: 0.55,
+            intensity: 0.19,
+            low_frequency_boost: 0.35,
             low_frequency_boost_curvature: 0.85,
             high_pass_frequency: 1.0,
             prefilter: BloomPrefilter {
-                threshold: 1.05,
-                threshold_softness: 0.35,
+                threshold: 1.40,
+                threshold_softness: 0.22,
             },
             composite_mode: BloomCompositeMode::Additive,
             ..Bloom::NATURAL
@@ -230,6 +230,8 @@ struct SpawnedLayout {
 pub(crate) struct DeityPalette {
     pub(crate) primary: Handle<StandardMaterial>,
     pub(crate) primary_unlit: Handle<StandardMaterial>,
+    pub(crate) shrine_inlay: Handle<StandardMaterial>,
+    pub(crate) crown_glow: Handle<StandardMaterial>,
     pub(crate) glow_unlit: Handle<StandardMaterial>,
     pub(crate) eye_emissive: Handle<StandardMaterial>,
     pub(crate) trim: Handle<StandardMaterial>,
@@ -293,35 +295,87 @@ pub(crate) struct Art {
 
 impl Art {
     fn ensure_palettes(&mut self, count: usize, materials: &mut Assets<StandardMaterial>) {
+        let saturated_inlays: [(u8, u8, u8); 8] = [
+            (238, 150, 12),
+            (14, 172, 68),
+            (20, 102, 238),
+            (218, 18, 36),
+            (142, 36, 234),
+            (22, 34, 138),
+            (222, 28, 168),
+            (10, 182, 214),
+        ];
+        let saturated_crowns: [(u8, u8, u8); 8] = [
+            (255, 198, 28),
+            (36, 245, 108),
+            (52, 164, 255),
+            (255, 38, 52),
+            (194, 88, 255),
+            (255, 206, 42),
+            (255, 68, 204),
+            (36, 238, 255),
+        ];
         while self.palettes.len() < count {
             let d = self.palettes.len();
             let ((pr, pg, pb), (gr, gg, gb)) = ARCHETYPES[d % 8];
+            let (ir, ig, ib) = saturated_inlays[d % 8];
+            let (cr, cg, cb) = saturated_crowns[d % 8];
             let primary_color = Color::srgb_u8(pr, pg, pb);
             let glow_color = Color::srgb_u8(gr, gg, gb);
             let glow_lin = LinearRgba::from(glow_color);
+            let inlay_color = Color::srgb_u8(ir, ig, ib);
+            let crown_color = Color::srgb_u8(cr, cg, cb);
+            let crown_lin = LinearRgba::from(crown_color);
             let trim_color = deity_trim_color(d);
             self.palettes.push(DeityPalette {
                 primary: materials.add(StandardMaterial {
                     base_color: primary_color,
-                    perceptual_roughness: 0.38,
-                    reflectance: 0.46,
+                    perceptual_roughness: 0.36,
+                    reflectance: 0.48,
                     ..default()
                 }),
                 primary_unlit: materials.add(StandardMaterial {
-                    base_color: primary_color,
+                    base_color: if d % 8 == 5 {
+                        inlay_color
+                    } else {
+                        primary_color
+                    },
                     unlit: true,
                     double_sided: true,
                     cull_mode: None,
                     ..default()
                 }),
-                glow_unlit: materials.add(StandardMaterial {
-                    base_color: glow_color,
+                shrine_inlay: materials.add(StandardMaterial {
+                    base_color: inlay_color,
                     emissive: LinearRgba::rgb(
-                        glow_lin.red * 4.2,
-                        glow_lin.green * 4.2,
-                        glow_lin.blue * 4.2,
+                        crown_lin.red * 0.26,
+                        crown_lin.green * 0.26,
+                        crown_lin.blue * 0.26,
                     ),
-                    perceptual_roughness: 0.20,
+                    perceptual_roughness: 0.34,
+                    reflectance: 0.48,
+                    ..default()
+                }),
+                crown_glow: materials.add(StandardMaterial {
+                    base_color: crown_color,
+                    emissive: LinearRgba::rgb(
+                        crown_lin.red * 12.5,
+                        crown_lin.green * 12.5,
+                        crown_lin.blue * 12.5,
+                    ),
+                    perceptual_roughness: 0.16,
+                    double_sided: true,
+                    cull_mode: None,
+                    ..default()
+                }),
+                glow_unlit: materials.add(StandardMaterial {
+                    base_color: crown_color,
+                    emissive: LinearRgba::rgb(
+                        crown_lin.red * 8.4,
+                        crown_lin.green * 8.4,
+                        crown_lin.blue * 8.4,
+                    ),
+                    perceptual_roughness: 0.18,
                     double_sided: true,
                     cull_mode: None,
                     ..default()
@@ -329,11 +383,11 @@ impl Art {
                 eye_emissive: materials.add(StandardMaterial {
                     base_color: Color::WHITE,
                     emissive: LinearRgba::rgb(
-                        glow_lin.red * 6.4 + 0.75,
-                        glow_lin.green * 6.4 + 0.65,
-                        glow_lin.blue * 6.4 + 0.52,
+                        glow_lin.red * 15.0 + 2.4,
+                        glow_lin.green * 15.0 + 2.1,
+                        glow_lin.blue * 15.0 + 1.8,
                     ),
-                    perceptual_roughness: 0.14,
+                    perceptual_roughness: 0.12,
                     ..default()
                 }),
                 trim: materials.add(StandardMaterial {
@@ -343,7 +397,7 @@ impl Art {
                     ..default()
                 }),
                 reticle: materials.add(StandardMaterial {
-                    base_color: Color::srgba_u8(pr, pg, pb, 148),
+                    base_color: Color::srgba_u8(ir, ig, ib, 172),
                     alpha_mode: AlphaMode::Blend,
                     unlit: true,
                     double_sided: true,
@@ -351,7 +405,7 @@ impl Art {
                     ..default()
                 }),
                 delivery_outer: materials.add(StandardMaterial {
-                    base_color: Color::srgba_u8(gr, gg, gb, 97),
+                    base_color: Color::srgba_u8(cr, cg, cb, 132),
                     alpha_mode: AlphaMode::Blend,
                     unlit: true,
                     double_sided: true,
@@ -663,48 +717,63 @@ fn meadow_color_at(x: f32, z: f32, r_inner: f32, r_outer: f32) -> [f32; 4] {
         raw_theta
     };
 
-    let patch_a = ops::sin_cos(x * 0.052 + z * 0.044).0 * ops::sin_cos(x * 0.036 - z * 0.062).1;
-    let patch_b = ops::sin_cos(theta * 6.0 + 0.6).1 * 0.5 + 0.5;
-    let patch_c = ops::sin_cos(x * 0.118 - z * 0.094 + 1.1).0;
-    let dapple = ops::sin_cos(x * 0.22 + z * 0.19).0 * 0.5 + 0.5;
-    let raw_sun = (0.44 + 0.68 * patch_a + 0.34 * patch_b + 0.28 * patch_c).clamp(0.0, 1.0);
-    let sunlit_mix = smoothstep01((raw_sun - 0.16) / 0.68);
-    let shade_patch = smoothstep01((0.46 - raw_sun) / 0.38);
+    let patch_a = ops::sin_cos(x * 0.048 + z * 0.040).0 * ops::sin_cos(x * 0.034 - z * 0.056).1;
+    let patch_b = ops::sin_cos(theta * 8.0 + 0.35).0;
+    let patch_c = ops::sin_cos(x * 0.105 - z * 0.088 + 1.1).0;
+    let dapple = ops::sin_cos(x * 0.19 + z * 0.17).0 * 0.5 + 0.5;
 
-    let edge_shade = 0.76 * smoothstep01((radial_t - 0.74) / 0.26)
-        + (if r_inner > 1.0 {
-            0.54 * smoothstep01((0.16 - radial_t) / 0.16)
-        } else {
-            0.0
-        });
-
+    let sector_frac = (theta / (TAU / 8.0)).fract();
     let sector_8 = (theta / (TAU / 8.0) + 0.5).fract() - 0.5;
     let across_8 = r * (sector_8 * (TAU / 8.0)).abs();
-    let shrine_dx = r - TOTEM_RING_RADIUS;
-    let shrine_dist = shrine_dx.hypot(across_8);
-    let path_wear = if r <= TOTEM_RING_RADIUS + 4.0 {
-        (1.0 - smoothstep01(across_8 / 9.5)) * 0.64
+
+    let orchard_ang = (sector_frac - 0.5).abs();
+    let orchard_grove = (1.0 - smoothstep01((orchard_ang - 0.16) / 0.18))
+        * (1.0 - smoothstep01(((r - 198.0).abs() - 18.0) / 22.0));
+
+    let bridgehead_sun = (1.0 - smoothstep01((across_8 - 10.0) / 24.0))
+        * (1.0 - smoothstep01((radial_t - 0.36) / 0.30));
+
+    let cliff_rim_moss = smoothstep01((radial_t - 0.68) / 0.30);
+    let canal_verge = if r_inner > 1.0 {
+        smoothstep01((0.12 - radial_t) / 0.12) * (1.0 - bridgehead_sun * 0.7)
     } else {
         0.0
     };
-    let shrine_apron = (1.0 - smoothstep01((shrine_dist - 16.5) / 11.5)) * 0.84;
+
+    let shrine_dx = r - TOTEM_RING_RADIUS;
+    let shrine_dist = shrine_dx.hypot(across_8);
+    let path_wear = if r <= TOTEM_RING_RADIUS + 4.0 {
+        (1.0 - smoothstep01((across_8 - 3.6) / 6.2)) * 0.82
+    } else {
+        0.0
+    };
+    let shrine_apron = (1.0 - smoothstep01((shrine_dist - 19.5) / 8.5)) * 0.94;
+    let shrine_border = (1.0 - ((shrine_dist - 22.5).abs() / 3.2).min(1.0)) * 0.55;
     let wear = path_wear.max(shrine_apron);
 
-    let golden_meadow = Vec3::new(0.320, 0.705, 0.068);
-    let rich_emerald = Vec3::new(0.042, 0.395, 0.068);
-    let cool_clover = Vec3::new(0.016, 0.205, 0.072);
-    let deep_moss = Vec3::new(0.014, 0.145, 0.044);
-    let worn_earth = Vec3::new(0.455, 0.330, 0.170);
+    let sunlit_chartreuse = Vec3::new(0.425, 0.765, 0.072);
+    let meadow_emerald = Vec3::new(0.082, 0.455, 0.088);
+    let cool_jade_turf = Vec3::new(0.024, 0.245, 0.082);
+    let deep_cliff_moss = Vec3::new(0.015, 0.145, 0.052);
+    let warm_sand_apron = Vec3::new(0.620, 0.445, 0.240);
+    let apron_trim_earth = Vec3::new(0.380, 0.255, 0.135);
 
-    let base = rich_emerald
+    let organic_sun = (0.38 + 0.48 * patch_a + 0.18 * patch_b + 0.22 * patch_c).clamp(0.0, 1.0);
+    let sun_patch = smoothstep01((organic_sun - 0.32) / 0.44) * (1.0 - 0.75 * orchard_grove);
+    let sun_total = (sun_patch * 0.72 + bridgehead_sun * 0.88).clamp(0.0, 1.0);
+    let grove_shade = (orchard_grove * 0.88 + (1.0 - dapple) * 0.28).clamp(0.0, 1.0);
+
+    let grass = meadow_emerald
+        .lerp(cool_jade_turf, grove_shade)
+        .lerp(sunlit_chartreuse, sun_total)
         .lerp(
-            cool_clover,
-            (0.42 * (1.0 - dapple) + 0.58 * shade_patch).clamp(0.0, 1.0),
-        )
-        .lerp(golden_meadow, sunlit_mix);
-    let worn = base.lerp(worn_earth, wear);
-    let shaded = worn.lerp(deep_moss, (edge_shade * 0.78).clamp(0.0, 0.84));
-    [shaded.x, shaded.y, shaded.z, 1.0]
+            deep_cliff_moss,
+            (cliff_rim_moss * 0.82 + canal_verge * 0.38).clamp(0.0, 0.86),
+        );
+
+    let earth = warm_sand_apron.lerp(apron_trim_earth, shrine_border);
+    let final_c = grass.lerp(earth, wear);
+    [final_c.x, final_c.y, final_c.z, 1.0]
 }
 
 fn meadow_surface_mesh(
@@ -923,9 +992,9 @@ fn setup(
         ..default()
     });
     art.woven_basket = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(156, 94, 38),
-        perceptual_roughness: 0.72,
-        reflectance: 0.26,
+        base_color: Color::srgb_u8(74, 34, 15),
+        perceptual_roughness: 0.68,
+        reflectance: 0.28,
         ..default()
     });
     art.gold_metal = materials.add(StandardMaterial {
@@ -936,17 +1005,17 @@ fn setup(
         ..default()
     });
     art.gold_unlit = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(255, 228, 98),
-        emissive: LinearRgba::rgb(4.5, 3.2, 0.70),
-        perceptual_roughness: 0.22,
+        base_color: Color::srgb_u8(255, 214, 52),
+        emissive: LinearRgba::rgb(9.2, 6.0, 0.65),
+        perceptual_roughness: 0.18,
         double_sided: true,
         cull_mode: None,
         ..default()
     });
     art.bless_spark_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(255, 236, 128),
-        emissive: LinearRgba::rgb(9.4, 6.4, 0.95),
-        perceptual_roughness: 0.16,
+        base_color: Color::srgb_u8(255, 224, 78),
+        emissive: LinearRgba::rgb(16.5, 11.2, 1.35),
+        perceptual_roughness: 0.14,
         ..default()
     });
     art.silver_metal = materials.add(StandardMaterial {
@@ -962,9 +1031,10 @@ fn setup(
     art.villager_boot = matte_material(&mut materials, 68, 38, 22, 0.82);
     art.eye_dark = matte_material(&mut materials, 22, 16, 18, 0.35);
     art.wild_fruit = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(168, 244, 52),
-        perceptual_roughness: 0.24,
-        reflectance: 0.62,
+        base_color: Color::srgb_u8(58, 240, 42),
+        emissive: LinearRgba::rgb(0.28, 1.32, 0.10),
+        perceptual_roughness: 0.12,
+        reflectance: 0.85,
         ..default()
     });
     art.wild_leaf = matte_material(&mut materials, 252, 206, 48, 0.42);
@@ -985,8 +1055,8 @@ fn setup(
         ..default()
     });
     art.smite_danger_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(248, 8, 24),
-        emissive: LinearRgba::rgb(8.5, 0.08, 0.18),
+        base_color: Color::srgb_u8(236, 6, 18),
+        emissive: LinearRgba::rgb(13.0, 0.12, 0.18),
         double_sided: true,
         cull_mode: None,
         ..default()
@@ -1080,19 +1150,19 @@ fn spawn_static_archipelago(
             ARENA_RADIUS,
             0.0,
             -3.0,
-            36,
-            160,
+            56,
+            240,
         ))),
         MeshMaterial3d(meadow_turf),
     ));
 
-    for wf in 0..72 {
-        let deg = wf as f32 * 5.0 + 2.6;
-        if (deg.rem_euclid(45.0) - 22.5).abs() > 16.5 {
+    for wf in 0..88 {
+        let deg = wf as f32 * (360.0 / 88.0) + 2.1;
+        if (deg.rem_euclid(45.0) - 22.5).abs() > 17.5 {
             continue;
         }
         let (s, c) = ops::sin_cos(deg.to_radians());
-        let r = 148.5 + (wf % 7) as f32 * 12.6;
+        let r = 149.0 + (wf % 7) as f32 * 12.4;
         let flower_mat = match wf % 4 {
             0 => env_art.blossom_pink.clone(),
             1 => env_art.blossom_gold.clone(),
@@ -1103,20 +1173,26 @@ fn spawn_static_archipelago(
         let cz = -r * s;
         commands.spawn((
             Mesh3d(art.ico1.clone()),
-            MeshMaterial3d(env_art.sun_clover.clone()),
-            Transform::from_xyz(cx, 0.11, cz).with_scale(Vec3::new(1.85, 0.28, 1.75)),
+            MeshMaterial3d(env_art.shade_canopy.clone()),
+            Transform::from_xyz(cx, 0.14, cz).with_scale(Vec3::new(2.35, 0.36, 2.25)),
         ));
-        for petal in 0..4 {
-            let pa = petal as f32 * FRAC_PI_2 + wf as f32 * 0.4;
+        for petal in 0..5 {
+            let pa = petal as f32 * (TAU / 5.0) + wf as f32 * 0.4;
             let (sp, cp) = ops::sin_cos(pa);
             commands.spawn((
                 Mesh3d(art.ico1.clone()),
                 MeshMaterial3d(flower_mat.clone()),
-                Transform::from_xyz(cx + 0.76 * cp, 0.34, cz + 0.76 * sp)
-                    .with_scale(Vec3::new(0.68, 0.44, 0.68)),
+                Transform::from_xyz(cx + 1.02 * cp, 0.44, cz + 1.02 * sp)
+                    .with_scale(Vec3::new(0.88, 0.56, 0.88)),
                 NotShadowCaster,
             ));
         }
+        commands.spawn((
+            Mesh3d(art.ico1.clone()),
+            MeshMaterial3d(env_art.blossom_gold.clone()),
+            Transform::from_xyz(cx, 0.56, cz).with_scale(Vec3::new(0.68, 0.48, 0.68)),
+            NotShadowCaster,
+        ));
     }
 }
 
@@ -1205,8 +1281,8 @@ fn spawn_leader_halos(
         let lin = LinearRgba::from(base_color);
         let mat = materials.add(StandardMaterial {
             base_color,
-            emissive: LinearRgba::rgb(lin.red * 4.2, lin.green * 4.2, lin.blue * 4.2),
-            perceptual_roughness: 0.22,
+            emissive: LinearRgba::rgb(lin.red * 11.5, lin.green * 11.5, lin.blue * 11.5),
+            perceptual_roughness: 0.18,
             ..default()
         });
         commands
@@ -1539,11 +1615,15 @@ fn sync_water_materials(
     let d_count = game.world.deities.len().max(1);
     let hw = bridge_half_width(d_count);
     let d_f = d_count as f32;
+    let active_beams = game.world.blessings.len().max(1) as f32;
+    let bless_atten = 1.0 / (1.0 + 0.38 * (active_beams - 1.0));
     for (_, mat) in water_materials.iter_mut() {
         mat.water_params.x = tick;
         if mat.water_params.y < 0.5 {
             mat.sun_and_bridge.x = d_f;
             mat.sun_and_bridge.y = hw;
+        } else if (mat.water_params.y - 2.0).abs() < 0.5 {
+            mat.sun_and_bridge.w = mat.sun_and_bridge.y * bless_atten;
         }
     }
 }
@@ -1866,9 +1946,10 @@ mod tests {
         TOTEM_RING_RADIUS, Terrain, terrain_at,
     };
     use crate::gods::miracles::{
-        BLESS_CONE_HEIGHT, BLESS_CONE_TOP_RADIUS, SMITE_BOLT_SEGS, SmiteBoltSeg,
-        SmiteCountdownRing, SmiteFlash, SmiteShockwave, SmiteTelegraph, blessing_cone_alpha,
-        chamfered_warning_triangle_mesh, open_frustum_mesh, smite_funnel_frustum_mesh,
+        BLESS_CONE_HEIGHT, BLESS_CONE_PEAK_ALPHA, BLESS_CONE_TOP_RADIUS, SMITE_BOLT_SEGS,
+        SmiteBoltSeg, SmiteCountdownRing, SmiteFlash, SmiteShockwave, SmiteTelegraph,
+        blessing_cone_alpha, chamfered_warning_triangle_mesh, golden_raindrop_mesh,
+        open_frustum_mesh, smite_funnel_frustum_mesh, star4_sparkle_mesh,
     };
     use crate::gods::mortals::{
         MortalBlessRing, MortalBody, MortalCanalRing, MortalCargo, MortalCargoPip, MortalCargoRing,
@@ -1917,9 +1998,9 @@ mod tests {
             Some(&DebandDither::Enabled)
         );
         let bloom = world.get::<Bloom>(entity).expect("camera missing Bloom");
-        assert!((1.05..=1.15).contains(&bloom.prefilter.threshold));
-        assert!((0.30..=0.40).contains(&bloom.prefilter.threshold_softness));
-        assert!((0.16..=0.30).contains(&bloom.intensity));
+        assert!((1.35..=1.45).contains(&bloom.prefilter.threshold));
+        assert!((0.18..=0.26).contains(&bloom.prefilter.threshold_softness));
+        assert!((0.16..=0.25).contains(&bloom.intensity));
         assert_eq!(bloom.composite_mode, BloomCompositeMode::Additive);
         assert!(world.get::<DistanceFog>(entity).is_some());
         let view_from_world = world
@@ -2172,7 +2253,8 @@ mod tests {
         assert_eq!(frustum.count_vertices(), (28 + 1) * (18 + 1));
         assert_eq!(frustum.indices().unwrap().len(), 28 * 18 * 6);
         assert!(blessing_cone_alpha(1.0) == 0.0);
-        assert!((0.08..=0.14).contains(&blessing_cone_alpha(0.10)));
+        const { assert!(BLESS_CONE_PEAK_ALPHA <= 0.085) };
+        assert!((0.045..=0.085).contains(&blessing_cone_alpha(0.10)));
 
         let mut app = test_app();
         adopt_counts(&mut app, 12, 8);
@@ -3112,6 +3194,36 @@ mod tests {
             );
             for nrm in nrms {
                 assert!(geom_n.dot(*nrm) > 0.0 && nrm.dot(centroid) > 0.0);
+            }
+        }
+
+        let star4 = star4_sparkle_mesh(1.0, 0.19, 0.22);
+        for (idx, (pts, nrms)) in mesh_triangles(&star4).iter().enumerate() {
+            let geom_n = (pts[1] - pts[0]).cross(pts[2] - pts[0]);
+            assert!(geom_n.length() > 1e-6, "degenerate star4 tri {idx}");
+            let centroid = (pts[0] + pts[1] + pts[2]) / 3.0;
+            assert!(
+                geom_n.dot(centroid) > 0.0,
+                "star4 tri {idx} inward winding: geom_n={geom_n:?} centroid={centroid:?}"
+            );
+            for nrm in nrms {
+                assert!(geom_n.dot(*nrm) > 0.0 && nrm.dot(centroid) > 0.0);
+            }
+        }
+
+        let raindrop = golden_raindrop_mesh();
+        for (idx, (pts, nrms)) in mesh_triangles(&raindrop).iter().enumerate() {
+            let geom_n = (pts[1] - pts[0]).cross(pts[2] - pts[0]);
+            assert!(geom_n.length() > 1e-6, "degenerate raindrop tri {idx}");
+            let centroid = (pts[0] + pts[1] + pts[2]) / 3.0;
+            let spine = Vec3::new(0.0, centroid.y.clamp(-0.86, 0.64), 0.0);
+            let outward = centroid - spine;
+            assert!(
+                geom_n.dot(outward) > 0.0,
+                "raindrop tri {idx} inward winding: geom_n={geom_n:?} outward={outward:?}"
+            );
+            for nrm in nrms {
+                assert!(geom_n.dot(*nrm) > 0.0 && nrm.dot(outward) > 0.0);
             }
         }
 

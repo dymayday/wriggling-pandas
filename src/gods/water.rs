@@ -46,7 +46,7 @@ impl WaterSurfaceMaterial {
     pub(crate) fn blessing_cone(phase_offset: f32, opacity: f32) -> Self {
         Self {
             water_params: Vec4::new(0.0, 2.0, 0.0, 0.0),
-            sun_and_bridge: Vec4::new(0.0, 0.0, phase_offset, opacity),
+            sun_and_bridge: Vec4::new(0.0, opacity, phase_offset, opacity),
         }
     }
 

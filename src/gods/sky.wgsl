@@ -41,37 +41,39 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let sun_dir = normalize(sun_params.xyz);
     let h = dir.y;
 
-    let deep_zenith = vec3<f32>(0.008, 0.082, 0.520);
-    let rich_cerulean = vec3<f32>(0.018, 0.180, 0.735);
-    let sunlit_azure = vec3<f32>(0.058, 0.355, 0.885);
-    let horizon_sky = vec3<f32>(0.245, 0.590, 0.950);
-    let horizon_apricot = vec3<f32>(0.985, 0.735, 0.415);
-    let lower_sea_mist = vec3<f32>(0.135, 0.415, 0.865);
-    let abyss_cobalt = vec3<f32>(0.028, 0.155, 0.610);
+    let deep_zenith = vec3<f32>(0.007, 0.064, 0.455);
+    let rich_cerulean = vec3<f32>(0.018, 0.175, 0.745);
+    let sunlit_azure = vec3<f32>(0.072, 0.385, 0.895);
+    let horizon_sky = vec3<f32>(0.320, 0.640, 0.955);
+    let horizon_apricot = vec3<f32>(1.030, 0.725, 0.405);
+    let horizon_peach_rose = vec3<f32>(0.965, 0.695, 0.515);
+    let lower_sea_mist = vec3<f32>(0.185, 0.445, 0.875);
+    let abyss_cobalt = vec3<f32>(0.024, 0.135, 0.585);
 
-    let t_zenith = smoothstep(-0.13, 0.06, h);
-    let t_upper = smoothstep(-0.205, -0.085, h);
-    let t_horizon = smoothstep(-0.258, -0.155, h);
-    let t_below = smoothstep(-0.50, -0.235, h);
+    let t_zenith = smoothstep(-0.155, -0.035, h);
+    let t_upper = smoothstep(-0.215, -0.105, h);
+    let t_horizon = smoothstep(-0.252, -0.142, h);
+    let t_below = smoothstep(-0.48, -0.232, h);
 
     let sun_horiz = normalize(vec2<f32>(sun_dir.x, sun_dir.z));
     let dir_horiz = normalize(vec2<f32>(dir.x, dir.z));
     let center_align = max(dot(dir_horiz, sun_horiz), 0.0);
-    let broad_warmth = pow(center_align, 5.0);
-    let core_warmth = pow(center_align, 14.0);
+    let broad_warmth = pow(center_align, 2.2);
+    let core_warmth = pow(center_align, 9.0);
 
     let below_col = mix(abyss_cobalt, lower_sea_mist, t_below);
-    let horizon_col = mix(horizon_sky, horizon_apricot, clamp(0.28 + 0.56 * broad_warmth, 0.0, 0.86));
+    let warm_horizon_tint = mix(horizon_peach_rose, horizon_apricot, broad_warmth);
+    let horizon_col = mix(horizon_sky, warm_horizon_tint, clamp(0.46 + 0.46 * broad_warmth, 0.0, 0.92));
     let sky_stack = mix(
         sunlit_azure,
         mix(rich_cerulean, deep_zenith, t_zenith),
         t_upper
     );
     let above_col = mix(horizon_col, sky_stack, t_horizon);
-    var sky = mix(below_col, above_col, smoothstep(-0.278, -0.202, h));
+    var sky = mix(below_col, above_col, smoothstep(-0.278, -0.198, h));
 
-    let horizon_rim = exp(-pow((h + 0.222) / 0.044, 2.0));
-    sky = sky + vec3<f32>(0.26, 0.17, 0.06) * horizon_rim * (0.38 + 0.62 * broad_warmth);
+    let horizon_band = exp(-pow((h + 0.198) / 0.052, 2.0));
+    sky = sky + vec3<f32>(0.34, 0.19, 0.065) * horizon_band * (0.52 + 0.48 * broad_warmth);
 
     let cos_sun = max(dot(dir, sun_dir), 0.0);
     let sun_delta = dir - sun_dir * dot(dir, sun_dir);
@@ -90,56 +92,69 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let beam_falloff = exp(-ang_dist * 6.4) * smoothstep(0.012, 0.052, ang_dist);
     let crepuscular = beam_pattern * beam_falloff * (0.34 + 0.66 * upward_fan) * step(0.0, cos_sun);
 
-    let broad_corona = pow(cos_sun, 52.0);
-    let inner_corona = pow(cos_sun, 210.0);
+    let broad_corona = pow(cos_sun, 46.0);
+    let inner_corona = pow(cos_sun, 190.0);
     let solar_core = smoothstep(0.046, 0.010, length(vec2<f32>(sx, sy)));
 
-    sky = sky + vec3<f32>(0.34, 0.23, 0.08) * broad_corona;
-    sky = sky + vec3<f32>(0.38, 0.26, 0.09) * crepuscular;
-    sky = sky + vec3<f32>(0.42, 0.30, 0.11) * inner_corona;
-    sky = sky + vec3<f32>(0.34, 0.26, 0.13) * solar_core;
+    sky = sky + vec3<f32>(0.36, 0.23, 0.08) * broad_corona;
+    sky = sky + vec3<f32>(0.40, 0.27, 0.09) * crepuscular;
+    sky = sky + vec3<f32>(0.44, 0.31, 0.11) * inner_corona;
+    sky = sky + vec3<f32>(0.36, 0.27, 0.13) * solar_core;
 
     let az = atan2(dir.x, -dir.z);
+    let sun_left_bias = clamp(0.5 - 0.6 * sin(az), 0.0, 1.0);
+
+    let far_a = 0.5 + 0.5 * cos(az * 5.0 - 0.55);
+    let far_b = 0.5 + 0.5 * sin(az * 11.0 + 0.85);
+    let far_top = -0.156 + 0.024 * pow(far_a, 1.6) + 0.014 * far_b;
+    let far_mask = smoothstep(far_top + 0.014, far_top - 0.016, h) * smoothstep(-0.245, -0.190, h);
+    if far_mask > 0.01 {
+        let far_crest = smoothstep(far_top - 0.026, far_top + 0.004, h);
+        let far_body = mix(vec3<f32>(0.28, 0.45, 0.86), vec3<f32>(0.46, 0.54, 0.88), broad_warmth);
+        let far_rim = mix(vec3<f32>(0.88, 0.86, 0.96), vec3<f32>(1.04, 0.82, 0.56), 0.45 + 0.55 * max(broad_warmth, sun_left_bias * 0.6));
+        sky = mix(sky, mix(far_body, far_rim, far_crest), far_mask * 0.38);
+    }
+
     let dome_a = 0.5 + 0.5 * cos(az * 7.0 + 0.4);
     let dome_b = 0.5 + 0.5 * sin(az * 13.0 - 1.1);
     let dome_c = 0.5 + 0.5 * cos(az * 21.0 + 2.2);
-    let sil_top = -0.178 + 0.026 * pow(dome_a, 1.5) + 0.018 * dome_b + 0.010 * dome_c;
-    let sil_mask = smoothstep(sil_top + 0.016, sil_top - 0.014, h) * smoothstep(-0.275, -0.220, h);
+    let sil_top = -0.180 + 0.026 * pow(dome_a, 1.5) + 0.018 * dome_b + 0.010 * dome_c;
+    let sil_mask = smoothstep(sil_top + 0.014, sil_top - 0.014, h) * smoothstep(-0.275, -0.215, h);
     if sil_mask > 0.01 {
         let crest_lit = smoothstep(sil_top - 0.030, sil_top + 0.004, h);
-        let sil_shadow = mix(vec3<f32>(0.18, 0.42, 0.84), vec3<f32>(0.36, 0.52, 0.86), broad_warmth);
-        let sil_rim = mix(vec3<f32>(0.84, 0.91, 1.00), vec3<f32>(1.02, 0.88, 0.68), 0.45 + 0.55 * broad_warmth);
+        let sil_shadow = mix(vec3<f32>(0.22, 0.39, 0.82), vec3<f32>(0.38, 0.48, 0.84), broad_warmth);
+        let sil_rim = mix(vec3<f32>(0.88, 0.90, 0.99), vec3<f32>(1.06, 0.84, 0.58), 0.50 + 0.50 * broad_warmth);
         let sil_col = mix(sil_shadow, sil_rim, crest_lit);
         sky = mix(sky, sil_col, sil_mask * 0.48);
     }
 
-    let cloud_band = exp(-pow((h + 0.205) / 0.062, 2.0)) * smoothstep(-0.32, -0.225, h);
+    let low_a = 0.5 + 0.5 * sin(az * 9.0 + 1.7);
+    let low_b = 0.5 + 0.5 * cos(az * 17.0 - 0.6);
+    let low_top = -0.208 + 0.020 * pow(low_a, 1.4) + 0.012 * low_b;
+    let low_mask = smoothstep(low_top + 0.015, low_top - 0.015, h) * smoothstep(-0.310, -0.240, h);
+    if low_mask > 0.01 {
+        let low_crest = smoothstep(low_top - 0.028, low_top + 0.004, h);
+        let low_col = mix(
+            vec3<f32>(0.20, 0.36, 0.80),
+            mix(vec3<f32>(0.78, 0.84, 0.98), vec3<f32>(1.00, 0.80, 0.58), 0.42 + 0.45 * broad_warmth),
+            low_crest,
+        );
+        sky = mix(sky, low_col, low_mask * 0.44);
+    }
+
+    let cloud_band = exp(-pow((h + 0.202) / 0.064, 2.0)) * smoothstep(-0.32, -0.222, h);
     if cloud_band > 0.01 {
         let uv = vec2<f32>(az * 4.6, (h + 0.24) * 16.5);
         let n_main = fbm_clouds(uv);
-        let n_top = fbm_clouds(uv + vec2<f32>(0.0, 0.36));
-        let wisp = smoothstep(0.49, 0.78, n_main) * cloud_band;
-        let lit_edge = clamp((n_top - n_main) * 3.6 + 0.58, 0.0, 1.0);
-        let wisp_shadow = vec3<f32>(0.19, 0.44, 0.86);
-        let wisp_sun = mix(vec3<f32>(0.82, 0.91, 1.00), vec3<f32>(1.02, 0.88, 0.68), 0.35 + 0.65 * core_warmth);
+        let n_top = fbm_clouds(uv + vec2<f32>(-0.14, 0.36));
+        let wisp = smoothstep(0.47, 0.77, n_main) * cloud_band;
+        let lit_edge = clamp((n_top - n_main) * 3.8 + 0.58, 0.0, 1.0);
+        let wisp_shadow = vec3<f32>(0.22, 0.40, 0.84);
+        let wisp_sun = mix(vec3<f32>(0.86, 0.90, 1.00), vec3<f32>(1.05, 0.84, 0.58), 0.45 + 0.55 * max(core_warmth, broad_warmth * 0.7));
         let wisp_col = mix(wisp_shadow, wisp_sun, lit_edge);
-        sky = mix(sky, wisp_col, wisp * 0.44);
+        sky = mix(sky, wisp_col, wisp * 0.46);
     }
 
-    let high_band = smoothstep(-0.10, -0.02, h) * smoothstep(0.14, 0.02, h);
-    let corner_mask = smoothstep(0.13, 0.22, abs(sx));
-    let hud_safe = 1.0 - smoothstep(-0.13, -0.20, sx) * smoothstep(-0.075, -0.035, h);
-    let cirrus_gate = high_band * corner_mask * hud_safe;
-    if cirrus_gate > 0.01 {
-        let cuv = vec2<f32>(sx * 9.5 + sy * 2.2, h * 26.0);
-        let cn = fbm_clouds(cuv);
-        let cn_hi = fbm_clouds(cuv + vec2<f32>(0.18, 0.42));
-        let streak = smoothstep(0.56, 0.81, cn) * cirrus_gate;
-        let edge_lit = clamp((cn_hi - cn) * 3.0 + 0.55, 0.0, 1.0);
-        let c_col = mix(vec3<f32>(0.26, 0.53, 0.92), vec3<f32>(0.88, 0.94, 1.0), edge_lit);
-        sky = mix(sky, c_col, streak * 0.30);
-    }
-
-    sky = min(sky, vec3<f32>(1.04, 1.00, 0.94));
+    sky = min(sky, vec3<f32>(1.06, 1.00, 0.94));
     return vec4<f32>(sky, 1.0);
 }
