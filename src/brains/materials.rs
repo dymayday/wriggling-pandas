@@ -15,6 +15,7 @@ const PORTAL_VORTEX_SHADER: Handle<Shader> = uuid_handle!("7e24b8f1-1c93-4e0a-8d
 const BOUNDARY_FIELD_SHADER: Handle<Shader> = uuid_handle!("2d68a5c3-9f14-4b7e-b209-84e1d3c5a7b9");
 const GLASS_DOME_SHADER: Handle<Shader> = uuid_handle!("9b4e2f71-6d38-4a9c-8e15-3c7f1a2d8b4e");
 const THRUSTER_PLUME_SHADER: Handle<Shader> = uuid_handle!("5d8a2c14-3e71-4b9f-9a26-7f4e1c8d3b52");
+const BRASS_SHADER: Handle<Shader> = uuid_handle!("6f3b9e21-8c42-4a7d-b513-9e2a6f8c1d40");
 
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 pub struct NebulaSkyMaterial {
@@ -88,10 +89,10 @@ pub struct CrystalMaterial {
 impl Default for CrystalMaterial {
     fn default() -> Self {
         Self {
-            base_color: LinearRgba::rgb(0.035, 0.018, 0.14),
-            tip_color: LinearRgba::rgb(0.32, 0.14, 0.72),
-            rim_color: LinearRgba::rgb(0.22, 0.78, 1.05),
-            params: Vec4::new(2.6, 0.72, 0.34, 0.65),
+            base_color: LinearRgba::rgb(0.018, 0.010, 0.095),
+            tip_color: LinearRgba::rgb(0.46, 0.14, 0.92),
+            rim_color: LinearRgba::rgb(0.28, 0.88, 1.18),
+            params: Vec4::new(2.5, 0.88, 0.72, 0.0),
         }
     }
 }
@@ -327,6 +328,47 @@ impl Material for ThrusterPlumeMaterial {
     }
 }
 
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct MetallicBrassMaterial {
+    #[uniform(0)]
+    pub base_metal: LinearRgba,
+    #[uniform(0)]
+    pub highlight_metal: LinearRgba,
+    #[uniform(0)]
+    pub rim_tint: LinearRgba,
+    #[uniform(0)]
+    pub params: Vec4,
+}
+
+impl Default for MetallicBrassMaterial {
+    fn default() -> Self {
+        Self {
+            base_metal: LinearRgba::rgb(0.56, 0.34, 0.055),
+            highlight_metal: LinearRgba::rgb(1.24, 0.92, 0.32),
+            rim_tint: LinearRgba::rgb(0.35, 0.88, 1.05),
+            params: Vec4::new(0.20, 1.25, 1.18, 0.58),
+        }
+    }
+}
+
+impl Material for MetallicBrassMaterial {
+    fn fragment_shader() -> ShaderRef {
+        BRASS_SHADER.into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Opaque
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+}
+
 pub fn register_materials(app: &mut App) {
     if app.is_plugin_added::<AssetPlugin>() {
         if let Some(mut shaders) = app.world_mut().get_resource_mut::<Assets<Shader>>() {
@@ -372,6 +414,13 @@ pub fn register_materials(app: &mut App) {
                     "wriggling_pandas/brains/shaders/thruster_plume.wgsl",
                 ),
             );
+            let _ = shaders.insert(
+                BRASS_SHADER.id(),
+                Shader::from_wgsl(
+                    include_str!("shaders/brass.wgsl"),
+                    "wriggling_pandas/brains/shaders/brass.wgsl",
+                ),
+            );
         }
         app.add_plugins((
             MaterialPlugin::<NebulaSkyMaterial>::default(),
@@ -380,6 +429,7 @@ pub fn register_materials(app: &mut App) {
             MaterialPlugin::<BoundaryFieldMaterial>::default(),
             MaterialPlugin::<GlassDomeMaterial>::default(),
             MaterialPlugin::<ThrusterPlumeMaterial>::default(),
+            MaterialPlugin::<MetallicBrassMaterial>::default(),
         ));
     } else {
         app.init_resource::<Assets<NebulaSkyMaterial>>()
@@ -387,6 +437,7 @@ pub fn register_materials(app: &mut App) {
             .init_resource::<Assets<PortalVortexMaterial>>()
             .init_resource::<Assets<BoundaryFieldMaterial>>()
             .init_resource::<Assets<GlassDomeMaterial>>()
-            .init_resource::<Assets<ThrusterPlumeMaterial>>();
+            .init_resource::<Assets<ThrusterPlumeMaterial>>()
+            .init_resource::<Assets<MetallicBrassMaterial>>();
     }
 }

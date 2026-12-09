@@ -82,6 +82,15 @@ fn font_with_size(font: &FontSource, size: f32) -> TextFont {
     }
 }
 
+const TICKS_PER_SECOND: u32 = 90;
+
+fn format_countdown(ticks: u32) -> String {
+    let total_secs = ticks / TICKS_PER_SECOND;
+    let mins = total_secs / 60;
+    let secs = total_secs % 60;
+    format!("{mins}:{secs:02} · {ticks}")
+}
+
 fn countdown_fill_color(remaining_ratio: f32) -> Color {
     let elapsed = (1.0 - remaining_ratio).clamp(0.0, 1.0);
     Color::srgb(
@@ -102,7 +111,7 @@ fn spawn_brains_hud(mut commands: Commands, asset_server: Option<Res<AssetServer
                 position_type: PositionType::Absolute,
                 top: px(10),
                 left: px(12),
-                width: px(296),
+                width: px(326),
                 flex_direction: FlexDirection::Column,
                 row_gap: px(7),
                 border: UiRect::all(px(1)),
@@ -158,7 +167,7 @@ fn spawn_brains_hud(mut commands: Commands, asset_server: Option<Res<AssetServer
                     });
 
                 header.spawn((
-                    Text::new("LOBS 0"),
+                    Text::new("LOBOTOMIES 0"),
                     font_with_size(&font_handle, 12.0),
                     TextColor(LOBS_TEXT),
                     LobsCounterText,
@@ -188,7 +197,7 @@ fn spawn_brains_hud(mut commands: Commands, asset_server: Option<Res<AssetServer
                             BestRoundText,
                         ));
                         meta.spawn((
-                            Text::new(ROUND_TICKS.to_string()),
+                            Text::new(format_countdown(ROUND_TICKS)),
                             font_with_size(&font_handle, 10.5),
                             TextColor(META_TEXT),
                             CountdownText,
@@ -327,7 +336,7 @@ fn update_hud_header(
         update_text(&mut text, format!("GEN {}", game.generation));
     }
     for mut text in &mut lobs_text {
-        update_text(&mut text, format!("LOBS {}", game.tally(0)));
+        update_text(&mut text, format!("LOBOTOMIES {}", game.tally(0)));
     }
 }
 
@@ -345,7 +354,7 @@ fn update_hud_countdown(
         update_text(&mut text, best_label.clone());
     }
     for mut text in &mut countdown_text {
-        update_text(&mut text, game.countdown.to_string());
+        update_text(&mut text, format_countdown(game.countdown));
     }
     let ratio = (game.countdown as f32 / ROUND_TICKS as f32).clamp(0.0, 1.0);
     for (mut node, mut color) in &mut bar_fill {
@@ -507,7 +516,16 @@ mod tests {
             .unwrap()
             .0
             .clone();
-        assert_eq!(lobs, "LOBS 22");
+        assert_eq!(lobs, "LOBOTOMIES 22");
+
+        let countdown = app
+            .world_mut()
+            .query_filtered::<&Text, With<CountdownText>>()
+            .single(app.world())
+            .unwrap()
+            .0
+            .clone();
+        assert_eq!(countdown, format_countdown(ROUND_TICKS / 2));
 
         let best = app
             .world_mut()

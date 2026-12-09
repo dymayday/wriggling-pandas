@@ -22,8 +22,8 @@ use crate::brains::arena::{
     Nebula, Ship,
 };
 use crate::brains::materials::{
-    BoundaryFieldMaterial, CrystalMaterial, GlassDomeMaterial, NebulaSkyMaterial,
-    PortalVortexMaterial, ThrusterPlumeMaterial, register_materials,
+    BoundaryFieldMaterial, CrystalMaterial, GlassDomeMaterial, MetallicBrassMaterial,
+    NebulaSkyMaterial, PortalVortexMaterial, ThrusterPlumeMaterial, register_materials,
 };
 use crate::brains::meshes::{
     cannon_barrel_mesh, crystal_rock_base_mesh, crystal_shard_mesh, crystal_splinter_mesh,
@@ -38,34 +38,36 @@ use crate::game::Game;
 use crate::rings::RING_COLORS;
 use crate::world::World;
 
-pub const EYE: Vec3 = Vec3::new(0.0, 216.0, 548.0);
-pub const AIM: Vec3 = Vec3::new(0.0, -5.0, 0.0);
-pub const FIELD_OF_VIEW: f32 = 52.0_f32.to_radians();
+pub const EYE: Vec3 = Vec3::new(0.0, 210.0, 570.0);
+pub const AIM: Vec3 = Vec3::new(0.0, -2.0, 0.0);
+pub const FIELD_OF_VIEW: f32 = 50.0_f32.to_radians();
 pub const FAR: f32 = 6000.0;
 
+const SHIP_VISUAL_SCALE: f32 = 1.28;
 const MIN_ZOOM: f32 = 0.35;
 const MAX_ZOOM: f32 = 1.65;
 const ZOOM_PER_LINE: f32 = 1.12;
 const ORBIT_SENSITIVITY: f32 = 0.0055;
 const MIN_PITCH: f32 = -1.1;
 const MAX_PITCH: f32 = 1.25;
-const FOLLOW_DISTANCE: f32 = 58.0;
+const FOLLOW_DISTANCE: f32 = 64.0;
 const FOLLOW_DAMPING: f32 = 8.5;
-const HERO_OFFSET_FORWARD: f32 = 14.0;
-const HERO_OFFSET_RIGHT: f32 = 46.0;
-const HERO_OFFSET_UP: f32 = 15.0;
+const HERO_OFFSET_FORWARD: f32 = 16.0;
+const HERO_OFFSET_RIGHT: f32 = 52.0;
+const HERO_OFFSET_UP: f32 = 17.0;
 const IMPACT_DISTANCE_HORIZ: f32 = 81.0;
 const IMPACT_HEIGHT: f32 = 34.0;
 const IMPACT_SHIP_CLEARANCE: f32 = 38.0;
 
 const SHARD_LIFETIME: u32 = 28;
 const DESTROY_LIFETIME: u32 = 42;
-const FLASH_LIFETIME: u32 = 6;
+const FLASH_LIFETIME: u32 = 8;
 const WAVE_LIFETIME: u32 = 16;
 const WAVE_DESTROY_LIFETIME: u32 = 22;
 const SPARK_LIFETIME: u32 = 14;
 const SPARK_DESTROY_LIFETIME: u32 = 20;
-const LIGHTNING_LIFETIME: u32 = 12;
+const BURST_SMOKE_LIFETIME: u32 = 30;
+const LIGHTNING_LIFETIME: u32 = 7;
 const _: () = assert!(SHARD_LIFETIME < BREAK_TICKS);
 const _: () = assert!(DESTROY_LIFETIME < BREAK_TICKS);
 
@@ -74,12 +76,13 @@ const PORTAL_PYLONS: usize = 16;
 const MAX_VFX_BURSTS: usize = 48;
 const SHARDS_PER_BURST: usize = 14;
 const SPARKS_PER_BURST: usize = 10;
+const SMOKE_PUFFS_PER_BURST: usize = 12;
 const MAX_LIGHTNING_EVENTS: usize = 16;
-const LIGHTNING_ARCS_PER_EVENT: usize = 5;
+const LIGHTNING_ARCS_PER_EVENT: usize = 4;
 const LIGHTNING_SEGMENTS_PER_ARC: usize = 5;
-const DAMAGE_SMOKE_COUNT: usize = 6;
-const DAMAGE_SPARK_COUNT: usize = 4;
-const TRAIL_POINTS: usize = 14;
+const DAMAGE_SMOKE_COUNT: usize = 8;
+const DAMAGE_SPARK_COUNT: usize = 5;
+const TRAIL_POINTS: usize = 18;
 const TRAIL_SEGMENTS: usize = TRAIL_POINTS - 1;
 const TRAIL_TELEPORT_DIST_SQ: f32 = 40.0 * 40.0;
 const FADE_TIERS: usize = 4;
@@ -134,6 +137,7 @@ pub fn plugin(app: &mut App) {
                     sync_vfx_waves,
                     sync_vfx_shards,
                     sync_vfx_sparks,
+                    sync_vfx_smoke,
                     sync_vfx_lightning,
                     sync_trails,
                 ),
@@ -407,6 +411,12 @@ struct BurstSpark {
 }
 
 #[derive(Component)]
+struct BurstSmoke {
+    burst: usize,
+    puff: usize,
+}
+
+#[derive(Component)]
 struct LightningSegment {
     event: usize,
     arc: usize,
@@ -465,7 +475,7 @@ impl ShipTrails {
                 trail.points.clear();
                 continue;
             }
-            let emit_pos = ship.pos - ship.basis().forward * 7.5;
+            let emit_pos = ship.pos - ship.basis().forward * (11.5 * SHIP_VISUAL_SCALE);
             if trail.revision != ship.hull_revision {
                 trail.points.clear();
                 trail.revision = ship.hull_revision;
@@ -475,7 +485,7 @@ impl ShipTrails {
                 if dist_sq > TRAIL_TELEPORT_DIST_SQ {
                     trail.points.clear();
                     trail.points.push_back(emit_pos);
-                } else if dist_sq >= 9.0 {
+                } else if dist_sq >= 6.5 {
                     trail.points.push_back(emit_pos);
                     while trail.points.len() > TRAIL_POINTS {
                         trail.points.pop_front();
@@ -498,6 +508,7 @@ struct Art {
     starburst: Handle<Mesh>,
     shockwave_torus: Handle<Mesh>,
     ring_torus: Handle<Mesh>,
+    ring_torus_closeup: Handle<Mesh>,
     shard_mesh: Handle<Mesh>,
     geodesic_dome: Handle<Mesh>,
     parabolic_dish: Handle<Mesh>,
@@ -506,14 +517,15 @@ struct Art {
     gimbal_ring: Handle<Mesh>,
     collar_ring: Handle<Mesh>,
 
-    brass_metal: Handle<StandardMaterial>,
-    steel_metal: Handle<StandardMaterial>,
-    leader_gold_trim: Handle<StandardMaterial>,
-    leader_silver_trim: Handle<StandardMaterial>,
-    leader_bronze_trim: Handle<StandardMaterial>,
+    brass_metal: Handle<MetallicBrassMaterial>,
+    steel_metal: Handle<MetallicBrassMaterial>,
+    leader_gold_trim: Handle<MetallicBrassMaterial>,
+    leader_silver_trim: Handle<MetallicBrassMaterial>,
+    leader_bronze_trim: Handle<MetallicBrassMaterial>,
     muzzle_glow: Handle<StandardMaterial>,
     muzzle_flash_mat: Handle<StandardMaterial>,
     core_intact: Handle<StandardMaterial>,
+    core_leader: Handle<StandardMaterial>,
     core_damaged: Handle<StandardMaterial>,
     dish_core_idle: Handle<StandardMaterial>,
     dish_core_excited: Handle<StandardMaterial>,
@@ -540,9 +552,12 @@ struct Art {
     spark_absorb: Handle<StandardMaterial>,
     spark_vital: Handle<StandardMaterial>,
     spark_core: Handle<StandardMaterial>,
+    spark_ember: Handle<StandardMaterial>,
     lightning_magenta: Handle<StandardMaterial>,
+    burst_smoke_mat: Handle<StandardMaterial>,
     damage_smoke_mat: Handle<StandardMaterial>,
     damage_spark_mat: Handle<StandardMaterial>,
+    trail_starter: [Handle<StandardMaterial>; FADE_TIERS],
     trail_standard: [Handle<StandardMaterial>; FADE_TIERS],
     trail_gold: [Handle<StandardMaterial>; FADE_TIERS],
     trail_silver: [Handle<StandardMaterial>; FADE_TIERS],
@@ -634,7 +649,7 @@ fn hdr_crystal_shard_mat(
 }
 
 fn strut_radius(weight: f32) -> f32 {
-    (0.24 + 0.14 * weight.abs().min(1.5)).min(0.44)
+    (0.09 + 0.068 * weight.abs().min(1.5)).min(0.19)
 }
 
 #[derive(SystemParam)]
@@ -647,6 +662,7 @@ struct SceneAssets<'w> {
     boundary_materials: ResMut<'w, Assets<BoundaryFieldMaterial>>,
     glass_materials: ResMut<'w, Assets<GlassDomeMaterial>>,
     thruster_materials: ResMut<'w, Assets<ThrusterPlumeMaterial>>,
+    brass_materials: ResMut<'w, Assets<MetallicBrassMaterial>>,
 }
 
 struct CrystalPalette<'a> {
@@ -752,6 +768,7 @@ fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
         mut boundary_materials,
         mut glass_materials,
         mut thruster_materials,
+        mut brass_materials,
     } = assets;
     art.sphere = meshes.add(Sphere::new(1.0).mesh().uv(24, 16));
     art.cylinder = meshes.add(Cylinder::new(1.0, 1.0));
@@ -771,7 +788,13 @@ fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
             .major_resolution(64),
     );
     art.ring_torus = meshes.add(
-        Torus::new(0.978, 1.0)
+        Torus::new(0.984, 1.0)
+            .mesh()
+            .minor_resolution(20)
+            .major_resolution(72),
+    );
+    art.ring_torus_closeup = meshes.add(
+        Torus::new(0.991, 1.0)
             .mesh()
             .minor_resolution(20)
             .major_resolution(72),
@@ -784,45 +807,40 @@ fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
     art.gimbal_ring = meshes.add(gimbal_ring_mesh(0.935, 1.0, 32));
     art.collar_ring = meshes.add(gimbal_ring_mesh(0.74, 1.0, 16));
 
-    art.brass_metal = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(242, 182, 68),
-        emissive: LinearRgba::rgb(0.32, 0.18, 0.02),
-        metallic: 0.94,
-        perceptual_roughness: 0.16,
-        ..default()
+    art.brass_metal = brass_materials.add(MetallicBrassMaterial {
+        base_metal: LinearRgba::rgb(0.56, 0.34, 0.055),
+        highlight_metal: LinearRgba::rgb(1.26, 0.94, 0.32),
+        rim_tint: LinearRgba::rgb(0.32, 0.88, 1.08),
+        params: Vec4::new(0.18, 1.32, 1.24, 0.62),
     });
-    art.steel_metal = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(84, 102, 146),
-        emissive: LinearRgba::rgb(0.03, 0.06, 0.12),
-        metallic: 0.92,
-        perceptual_roughness: 0.22,
-        ..default()
+    art.steel_metal = brass_materials.add(MetallicBrassMaterial {
+        base_metal: LinearRgba::rgb(0.11, 0.14, 0.24),
+        highlight_metal: LinearRgba::rgb(0.68, 0.82, 1.08),
+        rim_tint: LinearRgba::rgb(0.24, 0.85, 1.15),
+        params: Vec4::new(0.22, 1.28, 1.15, 0.65),
     });
-    art.leader_gold_trim = hdr_emissive_mat(
-        &mut materials,
-        Color::srgb_u8(255, 206, 72),
-        LinearRgba::rgb(0.68, 0.42, 0.05),
-        0.96,
-        0.13,
-    );
-    art.leader_silver_trim = hdr_emissive_mat(
-        &mut materials,
-        Color::srgb_u8(196, 218, 245),
-        LinearRgba::rgb(0.24, 0.36, 0.54),
-        0.96,
-        0.12,
-    );
-    art.leader_bronze_trim = hdr_emissive_mat(
-        &mut materials,
-        Color::srgb_u8(232, 128, 62),
-        LinearRgba::rgb(0.54, 0.20, 0.04),
-        0.95,
-        0.15,
-    );
+    art.leader_gold_trim = brass_materials.add(MetallicBrassMaterial {
+        base_metal: LinearRgba::rgb(0.76, 0.48, 0.06),
+        highlight_metal: LinearRgba::rgb(1.48, 1.12, 0.36),
+        rim_tint: LinearRgba::rgb(1.25, 0.96, 0.35),
+        params: Vec4::new(0.14, 1.48, 1.36, 0.78),
+    });
+    art.leader_silver_trim = brass_materials.add(MetallicBrassMaterial {
+        base_metal: LinearRgba::rgb(0.42, 0.50, 0.64),
+        highlight_metal: LinearRgba::rgb(1.22, 1.34, 1.52),
+        rim_tint: LinearRgba::rgb(0.55, 0.92, 1.25),
+        params: Vec4::new(0.12, 1.46, 1.38, 0.76),
+    });
+    art.leader_bronze_trim = brass_materials.add(MetallicBrassMaterial {
+        base_metal: LinearRgba::rgb(0.64, 0.24, 0.06),
+        highlight_metal: LinearRgba::rgb(1.32, 0.66, 0.24),
+        rim_tint: LinearRgba::rgb(1.15, 0.54, 0.28),
+        params: Vec4::new(0.16, 1.40, 1.28, 0.72),
+    });
     art.muzzle_glow = hdr_emissive_mat(
         &mut materials,
-        Color::srgb_u8(248, 125, 255),
-        LinearRgba::rgb(4.2, 1.0, 5.2),
+        Color::srgb_u8(248, 60, 235),
+        LinearRgba::rgb(4.4, 0.12, 4.8),
         0.2,
         0.14,
     );
@@ -833,99 +851,106 @@ fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
     );
     art.core_intact = hdr_emissive_mat(
         &mut materials,
-        Color::srgb_u8(190, 254, 255),
-        LinearRgba::rgb(2.4, 9.5, 14.0),
-        0.12,
-        0.08,
+        Color::srgb_u8(0, 145, 225),
+        LinearRgba::rgb(0.0, 2.8, 5.8),
+        0.10,
+        0.14,
+    );
+    art.core_leader = hdr_emissive_mat(
+        &mut materials,
+        Color::srgb_u8(225, 138, 0),
+        LinearRgba::rgb(5.8, 3.1, 0.04),
+        0.10,
+        0.14,
     );
     art.core_damaged = hdr_emissive_mat(
         &mut materials,
-        Color::srgb_u8(255, 140, 68),
-        LinearRgba::rgb(11.0, 2.6, 0.35),
-        0.15,
+        Color::srgb_u8(230, 58, 0),
+        LinearRgba::rgb(7.8, 1.4, 0.02),
         0.14,
+        0.16,
     );
     art.dish_core_idle = hdr_emissive_mat(
         &mut materials,
-        Color::srgb_u8(96, 224, 255),
-        LinearRgba::rgb(0.42, 1.65, 2.8),
-        0.16,
-        0.12,
+        Color::srgb_u8(0, 135, 210),
+        LinearRgba::rgb(0.0, 1.5, 3.4),
+        0.14,
+        0.14,
     );
     art.dish_core_excited = hdr_emissive_mat(
         &mut materials,
-        Color::srgb_u8(195, 254, 255),
-        LinearRgba::rgb(2.0, 8.2, 12.0),
-        0.12,
+        Color::srgb_u8(0, 185, 240),
+        LinearRgba::rgb(0.02, 3.6, 6.8),
         0.10,
+        0.12,
     );
     art.pod_idle = hdr_emissive_mat(
         &mut materials,
-        Color::srgb_u8(52, 145, 235),
-        LinearRgba::rgb(0.45, 1.85, 3.6),
-        0.15,
+        Color::srgb_u8(10, 52, 178),
+        LinearRgba::rgb(0.02, 0.85, 2.65),
         0.12,
+        0.14,
     );
     art.pod_cyan = hdr_emissive_mat(
         &mut materials,
-        Color::srgb_u8(150, 250, 255),
-        LinearRgba::rgb(1.4, 8.8, 13.5),
-        0.12,
+        Color::srgb_u8(0, 148, 225),
+        LinearRgba::rgb(0.0, 2.8, 5.8),
         0.10,
+        0.14,
     );
     art.pod_magenta = hdr_emissive_mat(
         &mut materials,
-        Color::srgb_u8(255, 135, 252),
-        LinearRgba::rgb(11.5, 1.4, 10.5),
-        0.12,
+        Color::srgb_u8(192, 0, 148),
+        LinearRgba::rgb(5.4, 0.0, 3.8),
         0.10,
+        0.14,
     );
     art.pod_shocked = hdr_emissive_mat(
         &mut materials,
-        Color::srgb_u8(255, 240, 150),
-        LinearRgba::rgb(13.0, 8.2, 1.2),
-        0.12,
+        Color::srgb_u8(215, 112, 0),
+        LinearRgba::rgb(6.2, 2.5, 0.0),
         0.10,
+        0.14,
     );
     art.strut_pos = hdr_emissive_mat(
         &mut materials,
-        Color::srgb_u8(115, 246, 255),
-        LinearRgba::rgb(0.9, 5.8, 9.0),
-        0.14,
+        Color::srgb_u8(0, 175, 235),
+        LinearRgba::rgb(0.0, 1.8, 3.6),
         0.12,
+        0.14,
     );
     art.strut_neg = hdr_emissive_mat(
         &mut materials,
-        Color::srgb_u8(235, 125, 255),
-        LinearRgba::rgb(7.0, 0.95, 6.8),
-        0.14,
+        Color::srgb_u8(205, 0, 195),
+        LinearRgba::rgb(2.8, 0.0, 3.0),
         0.12,
+        0.14,
     );
     art.strut_forward = hdr_emissive_mat(
         &mut materials,
-        Color::srgb_u8(255, 232, 125),
-        LinearRgba::rgb(9.5, 5.8, 0.8),
-        0.16,
-        0.12,
+        Color::srgb_u8(230, 145, 0),
+        LinearRgba::rgb(3.6, 1.8, 0.0),
+        0.14,
+        0.14,
     );
     art.gyro_gold = hdr_emissive_mat(
         &mut materials,
-        Color::srgb_u8(255, 214, 88),
-        LinearRgba::rgb(5.2, 3.2, 0.42),
+        Color::srgb_u8(255, 204, 48),
+        LinearRgba::rgb(4.8, 2.8, 0.12),
         0.88,
         0.14,
     );
     art.thruster_plume_outer = thruster_materials.add(ThrusterPlumeMaterial {
-        core_color: LinearRgba::rgb(2.6, 5.4, 7.2),
-        mid_color: LinearRgba::rgb(0.24, 3.2, 6.2),
-        tail_color: LinearRgba::rgb(0.05, 0.72, 2.4),
-        params: Vec4::new(0.95, 0.75, 0.28, 0.65),
+        core_color: LinearRgba::rgb(3.2, 6.8, 9.2),
+        mid_color: LinearRgba::rgb(0.28, 4.2, 7.8),
+        tail_color: LinearRgba::rgb(0.06, 1.05, 3.4),
+        params: Vec4::new(1.26, 0.72, 0.30, 0.70),
     });
     art.thruster_plume_inner = thruster_materials.add(ThrusterPlumeMaterial {
-        core_color: LinearRgba::rgb(6.2, 9.8, 12.0),
-        mid_color: LinearRgba::rgb(0.85, 5.2, 8.6),
-        tail_color: LinearRgba::rgb(0.12, 1.4, 3.6),
-        params: Vec4::new(1.35, 0.75, 0.30, 0.68),
+        core_color: LinearRgba::rgb(7.8, 11.8, 14.5),
+        mid_color: LinearRgba::rgb(0.95, 6.4, 10.2),
+        tail_color: LinearRgba::rgb(0.14, 1.85, 4.6),
+        params: Vec4::new(1.62, 0.72, 0.32, 0.72),
     });
     art.glass_starter = glass_materials.add(GlassDomeMaterial {
         tint_color: LinearRgba::rgb(0.10, 0.54, 1.18),
@@ -981,13 +1006,13 @@ fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
     );
     art.flash_vital = hdr_add_mat(
         &mut materials,
-        Color::srgba_u8(255, 190, 248, 245),
-        LinearRgba::rgb(24.0, 7.5, 20.5),
+        Color::srgba_u8(255, 210, 248, 250),
+        LinearRgba::rgb(22.0, 12.0, 18.0),
     );
     art.flash_core = hdr_add_mat(
         &mut materials,
-        Color::srgba_u8(255, 232, 255, 250),
-        LinearRgba::rgb(26.0, 9.5, 22.0),
+        Color::srgba_u8(255, 232, 220, 252),
+        LinearRgba::rgb(24.0, 14.5, 16.0),
     );
     let wave_gains = [0.78, 0.44, 0.20, 0.07];
     art.wave_absorb = hdr_fade_tier_mats(
@@ -1010,18 +1035,18 @@ fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
     );
     art.shard_magenta = hdr_crystal_shard_mat(
         &mut materials,
-        Color::srgba_u8(255, 130, 245, 225),
-        LinearRgba::rgb(11.5, 1.6, 9.8),
+        Color::srgba_u8(245, 28, 212, 220),
+        LinearRgba::rgb(6.5, 0.15, 5.2),
     );
     art.shard_cyan = hdr_crystal_shard_mat(
         &mut materials,
-        Color::srgba_u8(155, 248, 255, 225),
-        LinearRgba::rgb(1.4, 8.6, 12.2),
+        Color::srgba_u8(24, 232, 255, 220),
+        LinearRgba::rgb(0.15, 5.5, 8.8),
     );
     art.shard_violet = hdr_crystal_shard_mat(
         &mut materials,
-        Color::srgba_u8(195, 118, 255, 225),
-        LinearRgba::rgb(6.4, 1.4, 11.8),
+        Color::srgba_u8(165, 34, 255, 220),
+        LinearRgba::rgb(4.2, 0.25, 8.5),
     );
     art.spark_absorb = hdr_add_mat(
         &mut materials,
@@ -1030,53 +1055,72 @@ fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
     );
     art.spark_vital = hdr_add_mat(
         &mut materials,
-        Color::srgba_u8(255, 150, 242, 240),
-        LinearRgba::rgb(16.0, 3.0, 13.0),
+        Color::srgba_u8(255, 95, 235, 240),
+        LinearRgba::rgb(14.0, 1.2, 11.5),
     );
     art.spark_core = hdr_add_mat(
         &mut materials,
-        Color::srgba_u8(255, 192, 248, 245),
-        LinearRgba::rgb(18.0, 5.2, 15.5),
+        Color::srgba_u8(255, 150, 245, 245),
+        LinearRgba::rgb(16.0, 3.2, 13.5),
+    );
+    art.spark_ember = hdr_add_mat(
+        &mut materials,
+        Color::srgba_u8(255, 155, 32, 245),
+        LinearRgba::rgb(16.0, 4.5, 0.25),
     );
     art.lightning_magenta = hdr_add_mat(
         &mut materials,
-        Color::srgba(1.0, 0.85, 0.98, 0.98),
-        LinearRgba::rgb(18.0, 3.8, 14.5),
+        Color::srgba(1.0, 0.72, 0.96, 0.98),
+        LinearRgba::rgb(14.0, 2.2, 11.5),
     );
+    art.burst_smoke_mat = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.022, 0.015, 0.048, 0.36),
+        perceptual_roughness: 0.96,
+        metallic: 0.0,
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    });
     art.damage_smoke_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.045, 0.035, 0.085, 0.42),
-        unlit: true,
+        base_color: Color::srgba(0.022, 0.015, 0.048, 0.42),
+        perceptual_roughness: 0.96,
+        metallic: 0.0,
         alpha_mode: AlphaMode::Blend,
         ..default()
     });
     art.damage_spark_mat = hdr_add_mat(
         &mut materials,
-        Color::srgba_u8(255, 190, 95, 240),
-        LinearRgba::rgb(14.0, 4.2, 0.45),
+        Color::srgba_u8(255, 150, 28, 245),
+        LinearRgba::rgb(16.0, 4.5, 0.25),
     );
-    let trail_gains = [0.72, 0.42, 0.20, 0.07];
+    let trail_gains = [1.0, 0.68, 0.38, 0.16];
+    art.trail_starter = hdr_fade_tier_mats(
+        &mut materials,
+        Color::srgba_u8(90, 198, 255, 145),
+        LinearRgba::rgb(0.16, 1.35, 2.9),
+        trail_gains,
+    );
     art.trail_standard = hdr_fade_tier_mats(
         &mut materials,
-        Color::srgba_u8(110, 236, 255, 150),
-        LinearRgba::rgb(0.42, 2.25, 3.65),
+        Color::srgba_u8(48, 226, 255, 175),
+        LinearRgba::rgb(0.16, 2.45, 5.0),
         trail_gains,
     );
     art.trail_gold = hdr_fade_tier_mats(
         &mut materials,
-        Color::srgba_u8(255, 218, 108, 175),
-        LinearRgba::rgb(4.6, 2.8, 0.38),
+        Color::srgba_u8(255, 196, 36, 195),
+        LinearRgba::rgb(4.8, 2.5, 0.12),
         trail_gains,
     );
     art.trail_silver = hdr_fade_tier_mats(
         &mut materials,
-        Color::srgba_u8(222, 240, 255, 165),
-        LinearRgba::rgb(2.4, 3.2, 4.4),
+        Color::srgba_u8(168, 224, 255, 130),
+        LinearRgba::rgb(1.3, 2.1, 3.4),
         trail_gains,
     );
     art.trail_bronze = hdr_fade_tier_mats(
         &mut materials,
-        Color::srgba_u8(246, 148, 86, 165),
-        LinearRgba::rgb(3.4, 1.32, 0.28),
+        Color::srgba_u8(248, 128, 42, 185),
+        LinearRgba::rgb(3.8, 1.32, 0.14),
         trail_gains,
     );
 
@@ -1159,44 +1203,62 @@ fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
 
     let crystal_shard = meshes.add(crystal_shard_mesh());
     let crystal_rock = meshes.add(crystal_rock_base_mesh());
-    let crystal_mats = [
-        crystal_materials.add(CrystalMaterial {
-            base_color: LinearRgba::rgb(0.032, 0.014, 0.145),
-            tip_color: LinearRgba::rgb(0.46, 0.15, 0.88),
-            rim_color: LinearRgba::rgb(0.44, 0.42, 1.05),
-            params: Vec4::new(2.5, 0.72, 0.34, 0.68),
-        }),
-        crystal_materials.add(CrystalMaterial {
-            base_color: LinearRgba::rgb(0.012, 0.044, 0.135),
-            tip_color: LinearRgba::rgb(0.08, 0.72, 0.96),
-            rim_color: LinearRgba::rgb(0.28, 0.92, 1.12),
-            params: Vec4::new(2.4, 0.76, 0.38, 0.72),
-        }),
-        crystal_materials.add(CrystalMaterial {
-            base_color: LinearRgba::rgb(0.018, 0.022, 0.155),
-            tip_color: LinearRgba::rgb(0.20, 0.34, 0.94),
-            rim_color: LinearRgba::rgb(0.24, 0.70, 1.08),
-            params: Vec4::new(2.6, 0.70, 0.32, 0.66),
-        }),
-        crystal_materials.add(CrystalMaterial {
-            base_color: LinearRgba::rgb(0.052, 0.012, 0.132),
-            tip_color: LinearRgba::rgb(0.68, 0.15, 0.78),
-            rim_color: LinearRgba::rgb(0.84, 0.36, 1.02),
-            params: Vec4::new(2.5, 0.70, 0.34, 0.65),
-        }),
-    ];
-    let rock_mat = crystal_materials.add(CrystalMaterial {
-        base_color: LinearRgba::rgb(0.022, 0.016, 0.064),
-        tip_color: LinearRgba::rgb(0.075, 0.048, 0.175),
-        rim_color: LinearRgba::rgb(0.24, 0.26, 0.62),
-        params: Vec4::new(3.0, 0.46, 0.08, 0.38),
-    });
+    let mut make_crystal_layer = |depth_layer: f32, tip_boost: f32| {
+        let mats = [
+            crystal_materials.add(CrystalMaterial {
+                base_color: LinearRgba::rgb(0.018, 0.008, 0.092),
+                tip_color: LinearRgba::rgb(0.56, 0.14, 1.05),
+                rim_color: LinearRgba::rgb(0.54, 0.38, 1.25),
+                params: Vec4::new(2.4, 0.92, 0.74 * tip_boost, depth_layer),
+            }),
+            crystal_materials.add(CrystalMaterial {
+                base_color: LinearRgba::rgb(0.006, 0.028, 0.088),
+                tip_color: LinearRgba::rgb(0.06, 0.86, 1.12),
+                rim_color: LinearRgba::rgb(0.18, 1.08, 1.32),
+                params: Vec4::new(2.3, 0.96, 0.78 * tip_boost, depth_layer),
+            }),
+            crystal_materials.add(CrystalMaterial {
+                base_color: LinearRgba::rgb(0.010, 0.014, 0.102),
+                tip_color: LinearRgba::rgb(0.22, 0.42, 1.12),
+                rim_color: LinearRgba::rgb(0.18, 0.82, 1.28),
+                params: Vec4::new(2.5, 0.90, 0.70 * tip_boost, depth_layer),
+            }),
+            crystal_materials.add(CrystalMaterial {
+                base_color: LinearRgba::rgb(0.032, 0.007, 0.085),
+                tip_color: LinearRgba::rgb(0.84, 0.14, 0.94),
+                rim_color: LinearRgba::rgb(1.02, 0.28, 1.18),
+                params: Vec4::new(2.4, 0.92, 0.74 * tip_boost, depth_layer),
+            }),
+        ];
+        let rock = crystal_materials.add(CrystalMaterial {
+            base_color: LinearRgba::rgb(0.009, 0.007, 0.026),
+            tip_color: LinearRgba::rgb(0.032, 0.022, 0.078),
+            rim_color: LinearRgba::rgb(0.28, 0.38, 0.92),
+            params: Vec4::new(2.8, 0.58, 0.0, depth_layer),
+        });
+        (mats, rock)
+    };
+    let (fg_crystal_mats, fg_rock_mat) = make_crystal_layer(0.0, 1.06);
+    let (mid_crystal_mats, mid_rock_mat) = make_crystal_layer(0.26, 0.98);
+    let (far_crystal_mats, far_rock_mat) = make_crystal_layer(1.0, 0.62);
 
-    let palette = CrystalPalette {
+    let fg_palette = CrystalPalette {
         shard_mesh: &crystal_shard,
         rock_mesh: &crystal_rock,
-        crystal_mats: &crystal_mats,
-        rock_mat: &rock_mat,
+        crystal_mats: &fg_crystal_mats,
+        rock_mat: &fg_rock_mat,
+    };
+    let mid_palette = CrystalPalette {
+        shard_mesh: &crystal_shard,
+        rock_mesh: &crystal_rock,
+        crystal_mats: &mid_crystal_mats,
+        rock_mat: &mid_rock_mat,
+    };
+    let far_palette = CrystalPalette {
+        shard_mesh: &crystal_shard,
+        rock_mesh: &crystal_rock,
+        crystal_mats: &far_crystal_mats,
+        rock_mat: &far_rock_mat,
     };
 
     let cam_fwd = (AIM - EYE).normalize();
@@ -1207,69 +1269,69 @@ fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
 
     let foreground_clusters = [
         CrystalClusterSpec {
-            origin: cam_point(-248.0, -192.0, 285.0),
+            origin: cam_point(-282.0, -196.0, 290.0),
             up_dir: cam_right * 0.40 + cam_up * 0.90 - cam_fwd * 0.10,
             scale: 108.0,
             shard_count: 6,
             primary_mat: 0,
         },
         CrystalClusterSpec {
-            origin: cam_point(-165.0, -210.0, 315.0),
+            origin: cam_point(-202.0, -214.0, 320.0),
             up_dir: cam_right * 0.22 + cam_up * 0.96 - cam_fwd * 0.08,
-            scale: 88.0,
+            scale: 86.0,
             shard_count: 5,
             primary_mat: 1,
         },
         CrystalClusterSpec {
-            origin: cam_point(252.0, -196.0, 288.0),
+            origin: cam_point(286.0, -198.0, 292.0),
             up_dir: -cam_right * 0.42 + cam_up * 0.89 - cam_fwd * 0.10,
             scale: 104.0,
             shard_count: 6,
             primary_mat: 1,
         },
         CrystalClusterSpec {
-            origin: cam_point(258.0, 206.0, 290.0),
+            origin: cam_point(288.0, 208.0, 295.0),
             up_dir: -cam_right * 0.44 - cam_up * 0.88 - cam_fwd * 0.10,
-            scale: 96.0,
+            scale: 94.0,
             shard_count: 5,
             primary_mat: 3,
         },
         CrystalClusterSpec {
-            origin: cam_point(168.0, 218.0, 315.0),
+            origin: cam_point(205.0, 222.0, 320.0),
             up_dir: -cam_right * 0.24 - cam_up * 0.96 - cam_fwd * 0.08,
-            scale: 78.0,
+            scale: 76.0,
             shard_count: 4,
             primary_mat: 1,
         },
         CrystalClusterSpec {
-            origin: cam_point(-325.0, -148.0, 385.0),
-            up_dir: cam_right * 0.28 + cam_up * 0.95 - cam_fwd * 0.06,
-            scale: 128.0,
+            origin: cam_point(-372.0, -152.0, 392.0),
+            up_dir: cam_right * 0.26 + cam_up * 0.95 - cam_fwd * 0.06,
+            scale: 126.0,
             shard_count: 6,
             primary_mat: 1,
         },
         CrystalClusterSpec {
-            origin: cam_point(328.0, -144.0, 390.0),
-            up_dir: -cam_right * 0.28 + cam_up * 0.95 - cam_fwd * 0.06,
-            scale: 126.0,
+            origin: cam_point(376.0, -148.0, 396.0),
+            up_dir: -cam_right * 0.26 + cam_up * 0.95 - cam_fwd * 0.06,
+            scale: 124.0,
             shard_count: 6,
             primary_mat: 0,
         },
     ];
     for spec in foreground_clusters {
-        spawn_crystal_cluster(&mut commands, &palette, spec, &mut rng);
+        spawn_crystal_cluster(&mut commands, &fg_palette, spec, &mut rng);
     }
 
     for side_idx in 0..2 {
         let side = if side_idx == 0 { -1.0_f32 } else { 1.0 };
         for step in 0..7 {
             let t = step as f32 / 6.0;
-            let azimuth_deg = 38.0 + t * 72.0 + rng.random_range(-4.0..4.0);
+            let azimuth_deg = 44.0 + t * 68.0 + rng.random_range(-4.0..4.0);
             let azimuth = azimuth_deg.to_radians();
-            let ring_r = rng.random_range(440.0..640.0);
-            let x = side * azimuth.sin() * ring_r;
-            let z = -azimuth.cos() * ring_r - 120.0;
-            let y = -355.0 + t * 95.0 + rng.random_range(-25.0..25.0);
+            let ring_r = rng.random_range(475.0..665.0);
+            let x = side * (azimuth.sin() * ring_r + 38.0);
+            let z = -azimuth.cos() * ring_r - 125.0;
+            let y = -360.0 + t * 95.0 + rng.random_range(-25.0..25.0);
             let origin = Vec3::new(x, y, z);
             let inward = Vec3::new(-x, 0.0, -z).normalize_or_zero();
             let up_dir = (Vec3::Y + inward * rng.random_range(0.08..0.22)).normalize();
@@ -1277,13 +1339,13 @@ fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
             let shard_count = rng.random_range(4..=6);
             spawn_crystal_cluster(
                 &mut commands,
-                &palette,
+                &mid_palette,
                 CrystalClusterSpec {
                     origin,
                     up_dir,
                     scale,
                     shard_count,
-                    primary_mat: (step + side_idx * 2) % crystal_mats.len(),
+                    primary_mat: (step + side_idx * 2) % mid_crystal_mats.len(),
                 },
                 &mut rng,
             );
@@ -1294,22 +1356,22 @@ fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
         let side = if side_idx == 0 { -1.0_f32 } else { 1.0 };
         for i in 0..6 {
             let t = i as f32 / 5.0;
-            let x = side * (220.0 + t * 720.0 + rng.random_range(-35.0..35.0));
-            let z = -880.0 - rng.random_range(0.0..420.0);
-            let y = -520.0 + t * 85.0 + rng.random_range(-35.0..35.0);
+            let x = side * (285.0 + t * 740.0 + rng.random_range(-35.0..35.0));
+            let z = -920.0 - rng.random_range(0.0..420.0);
+            let y = -525.0 + t * 85.0 + rng.random_range(-35.0..35.0);
             let origin = Vec3::new(x, y, z);
             let up_dir = Vec3::new(-side * rng.random_range(0.02..0.10), 1.0, 0.04).normalize();
             let scale = rng.random_range(310.0..440.0);
             let shard_count = rng.random_range(3..=5);
             spawn_crystal_cluster(
                 &mut commands,
-                &palette,
+                &far_palette,
                 CrystalClusterSpec {
                     origin,
                     up_dir,
                     scale,
                     shard_count,
-                    primary_mat: (i + side_idx) % crystal_mats.len(),
+                    primary_mat: (i + side_idx) % far_crystal_mats.len(),
                 },
                 &mut rng,
             );
@@ -1417,7 +1479,7 @@ fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
 
                 let crystal_h = if i % 2 == 0 { 72.0 } else { 48.0 };
                 let crystal_r = if i % 2 == 0 { 9.2 } else { 6.8 };
-                let crystal_mat = crystal_mats[if i % 2 == 0 { 1 } else { 0 }].clone();
+                let crystal_mat = mid_crystal_mats[if i % 2 == 0 { 1 } else { 0 }].clone();
                 portal.spawn((
                     Mesh3d(crystal_shard.clone()),
                     MeshMaterial3d(crystal_mat),
@@ -1459,9 +1521,9 @@ fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
     ));
 
     let halo_emissives = [
-        LinearRgba::rgb(3.8, 2.4, 0.35),
-        LinearRgba::rgb(2.0, 2.7, 3.6),
-        LinearRgba::rgb(2.6, 1.0, 0.26),
+        LinearRgba::rgb(3.2, 2.0, 0.18),
+        LinearRgba::rgb(1.8, 2.4, 3.4),
+        LinearRgba::rgb(2.6, 0.95, 0.18),
     ];
     for (rank, (r, g, b)) in RING_COLORS.into_iter().enumerate() {
         let emissive = halo_emissives
@@ -1516,6 +1578,16 @@ fn setup(mut commands: Commands, mut art: ResMut<Art>, assets: SceneAssets) {
                 BurstSpark { burst, spark },
                 Mesh3d(art.cylinder.clone()),
                 MeshMaterial3d(art.spark_vital.clone()),
+                Transform::IDENTITY,
+                Visibility::Hidden,
+                NotShadowCaster,
+            ));
+        }
+        for puff in 0..SMOKE_PUFFS_PER_BURST {
+            commands.spawn((
+                BurstSmoke { burst, puff },
+                Mesh3d(art.sphere.clone()),
+                MeshMaterial3d(art.burst_smoke_mat.clone()),
                 Transform::IDENTITY,
                 Visibility::Hidden,
                 NotShadowCaster,
@@ -1642,426 +1714,444 @@ fn spawn_ship_entity(commands: &mut Commands, art: &Art, slot: usize, ship: &Shi
             root_tf,
             shown,
         ))
-        .with_children(|root| {
-            let spine_radius = if is_evolved { 1.32 } else { 0.96 };
-            let spine_length = if is_evolved { 23.5 } else { 22.0 };
-            root.spawn((
-                Mesh3d(art.cylinder.clone()),
-                MeshMaterial3d(frame_mat.clone()),
-                Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2)).with_scale(Vec3::new(
-                    spine_radius,
-                    spine_length,
-                    spine_radius,
-                )),
-                NotShadowCaster,
-            ));
-
-            root.spawn((
-                CoreMesh(slot),
-                Mesh3d(art.sphere.clone()),
-                MeshMaterial3d(art.core_intact.clone()),
-                Transform::from_scale(Vec3::splat(CORE_RADIUS * 0.76)),
-                NotShadowCaster,
-            ));
-
-            root.spawn((
-                Mesh3d(art.collar_ring.clone()),
-                MeshMaterial3d(frame_mat.clone()),
-                Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2))
-                    .with_scale(Vec3::splat(CORE_RADIUS * 1.08)),
-                NotShadowCaster,
-            ));
-
-            if is_evolved {
-                let dome_r = 7.8 + (hull.hidden_pods.len().min(6) as f32) * 0.38;
-                let gimbal_r = dome_r * 1.035;
-
-                root.spawn((
-                    Mesh3d(art.gimbal_ring.clone()),
-                    MeshMaterial3d(art.brass_metal.clone()),
-                    Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, 0.28, 0.0, 0.22))
-                        .with_scale(Vec3::splat(CORE_RADIUS * 1.48)),
-                    NotShadowCaster,
-                ));
-
-                root.spawn((
-                    Mesh3d(art.cylinder.clone()),
-                    MeshMaterial3d(art.brass_metal.clone()),
-                    Transform::from_xyz(0.0, 0.4, 0.0)
-                        .with_rotation(Quat::from_rotation_z(FRAC_PI_2))
-                        .with_scale(Vec3::new(0.82, 11.2, 0.82)),
-                    NotShadowCaster,
-                ));
-
-                for collar_z in [-7.8_f32, 7.6] {
-                    root.spawn((
-                        Mesh3d(art.collar_ring.clone()),
-                        MeshMaterial3d(art.brass_metal.clone()),
-                        Transform::from_xyz(0.0, 0.0, collar_z)
-                            .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
-                            .with_scale(Vec3::splat(2.15)),
-                        NotShadowCaster,
-                    ));
-                }
-
-                for side in [-1.0_f32, 1.0] {
-                    let lobe_center = Vec3::new(side * 5.6, 0.4, 0.0);
-                    root.spawn((
-                        Mesh3d(art.geodesic_dome.clone()),
-                        MeshMaterial3d(glass.clone()),
-                        Transform::from_translation(lobe_center)
-                            .with_rotation(Quat::from_rotation_y(side * 0.35))
-                            .with_scale(Vec3::splat(dome_r)),
-                        NotShadowCaster,
-                    ));
-
-                    root.spawn((
-                        LeaderTrimMesh {
-                            slot,
-                            is_evolved: true,
-                        },
-                        Mesh3d(art.gimbal_ring.clone()),
-                        MeshMaterial3d(art.brass_metal.clone()),
-                        Transform::from_translation(lobe_center)
-                            .with_rotation(Quat::from_euler(EulerRot::XYZ, 0.28, 0.0, side * 0.20))
-                            .with_scale(Vec3::splat(gimbal_r)),
-                        NotShadowCaster,
-                    ));
-
-                    root.spawn((
-                        LeaderTrimMesh {
-                            slot,
-                            is_evolved: true,
-                        },
-                        Mesh3d(art.gimbal_ring.clone()),
-                        MeshMaterial3d(art.brass_metal.clone()),
-                        Transform::from_translation(lobe_center)
-                            .with_rotation(Quat::from_euler(
-                                EulerRot::XYZ,
-                                FRAC_PI_2 - 0.14,
-                                side * 0.36,
-                                0.0,
-                            ))
-                            .with_scale(Vec3::splat(gimbal_r * 0.992)),
-                        NotShadowCaster,
-                    ));
-                }
-
-                let barrel_y = -1.6;
-                let barrel_breech_z = -2.2;
-                let barrel_len = barrel_breech_z - MUZZLE_LOCAL.z;
-                root.spawn((
-                    Mesh3d(art.cannon_barrel.clone()),
-                    MeshMaterial3d(art.brass_metal.clone()),
-                    Transform::from_xyz(0.0, barrel_y, barrel_breech_z)
-                        .with_scale(Vec3::new(1.32, 1.32, barrel_len)),
-                    NotShadowCaster,
-                ));
-                root.spawn((
-                    Mesh3d(art.collar_ring.clone()),
-                    MeshMaterial3d(art.steel_metal.clone()),
-                    Transform::from_xyz(0.0, barrel_y, -4.4)
-                        .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
-                        .with_scale(Vec3::splat(1.38)),
-                    NotShadowCaster,
-                ));
-                root.spawn((
-                    Mesh3d(art.collar_ring.clone()),
-                    MeshMaterial3d(art.muzzle_glow.clone()),
-                    Transform::from_xyz(0.0, barrel_y, MUZZLE_LOCAL.z + 0.35)
-                        .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
-                        .with_scale(Vec3::splat(0.92)),
-                    NotShadowCaster,
-                ));
-                root.spawn((
-                    MuzzleFlash { slot },
-                    Mesh3d(art.starburst.clone()),
-                    MeshMaterial3d(art.muzzle_flash_mat.clone()),
-                    Transform::from_xyz(0.0, barrel_y, MUZZLE_LOCAL.z - 0.9)
-                        .with_scale(Vec3::splat(5.5)),
-                    Visibility::Hidden,
-                    NotShadowCaster,
-                ));
-
-                for (side_idx, side) in [-1.0_f32, 1.0].into_iter().enumerate() {
-                    let nozzle_pos = Vec3::new(side * 3.15, -0.35, OUTPUT_POSITIONS[2].z + 0.85);
-                    let nozzle_rot = Quat::from_rotation_y(-side * 0.08);
-                    root.spawn((
-                        Mesh3d(art.thruster_nozzle.clone()),
-                        MeshMaterial3d(art.steel_metal.clone()),
-                        Transform::from_translation(nozzle_pos)
-                            .with_rotation(nozzle_rot)
-                            .with_scale(Vec3::splat(1.78)),
-                        NotShadowCaster,
-                    ));
-                    root.spawn((
-                        Mesh3d(art.collar_ring.clone()),
-                        MeshMaterial3d(art.brass_metal.clone()),
-                        Transform::from_translation(nozzle_pos - Vec3::Z * 0.82)
-                            .with_rotation(nozzle_rot * Quat::from_rotation_x(FRAC_PI_2))
-                            .with_scale(Vec3::splat(1.22)),
-                        NotShadowCaster,
-                    ));
-
-                    let plume_base = nozzle_pos + Vec3::Z * 0.65;
-                    let phase = slot as f32 * 1.3 + side_idx as f32 * 2.1;
-                    root.spawn((
-                        ThrusterMesh {
-                            slot,
-                            base_offset: plume_base,
-                            width_scale: 1.92,
-                            length_scale: 1.32,
-                            phase,
-                        },
-                        Mesh3d(art.thruster_plume.clone()),
-                        MeshMaterial3d(art.thruster_plume_outer.clone()),
-                        Transform::from_translation(plume_base)
-                            .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
-                            .with_scale(Vec3::new(1.92, 12.5, 1.92)),
-                        Visibility::Inherited,
-                        NotShadowCaster,
-                    ));
-                    root.spawn((
-                        ThrusterMesh {
-                            slot,
-                            base_offset: plume_base,
-                            width_scale: 0.96,
-                            length_scale: 0.86,
-                            phase: phase + 0.9,
-                        },
-                        Mesh3d(art.thruster_plume.clone()),
-                        MeshMaterial3d(art.thruster_plume_inner.clone()),
-                        Transform::from_translation(plume_base)
-                            .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
-                            .with_scale(Vec3::new(0.96, 8.5, 0.96)),
-                        Visibility::Inherited,
-                        NotShadowCaster,
-                    ));
-                }
-            } else {
-                let dome_r = 6.8;
-                root.spawn((
-                    Mesh3d(art.geodesic_dome.clone()),
-                    MeshMaterial3d(glass),
-                    Transform::from_scale(Vec3::splat(dome_r)),
-                    NotShadowCaster,
-                ));
-
-                root.spawn((
-                    LeaderTrimMesh {
-                        slot,
-                        is_evolved: false,
-                    },
-                    Mesh3d(art.gimbal_ring.clone()),
-                    MeshMaterial3d(art.steel_metal.clone()),
-                    Transform::from_rotation(Quat::from_rotation_x(0.14))
-                        .with_scale(Vec3::splat(dome_r * 1.04)),
-                    NotShadowCaster,
-                ));
-
-                let barrel_breech_z = -2.2;
-                let barrel_len = barrel_breech_z - MUZZLE_LOCAL.z;
-                root.spawn((
-                    Mesh3d(art.cannon_barrel.clone()),
-                    MeshMaterial3d(art.steel_metal.clone()),
-                    Transform::from_xyz(0.0, -0.5, barrel_breech_z)
-                        .with_scale(Vec3::new(0.84, 0.84, barrel_len)),
-                    NotShadowCaster,
-                ));
-                root.spawn((
-                    MuzzleFlash { slot },
-                    Mesh3d(art.starburst.clone()),
-                    MeshMaterial3d(art.muzzle_flash_mat.clone()),
-                    Transform::from_xyz(0.0, -0.5, MUZZLE_LOCAL.z - 0.8)
-                        .with_scale(Vec3::splat(4.5)),
-                    Visibility::Hidden,
-                    NotShadowCaster,
-                ));
-
-                let nozzle_pos = Vec3::new(0.0, 0.0, OUTPUT_POSITIONS[2].z + OUTPUT_RADIUS + 0.55);
-                root.spawn((
-                    Mesh3d(art.thruster_nozzle.clone()),
-                    MeshMaterial3d(art.steel_metal.clone()),
-                    Transform::from_translation(nozzle_pos).with_scale(Vec3::splat(1.58)),
-                    NotShadowCaster,
-                ));
-
-                let plume_base = nozzle_pos + Vec3::Z * 0.58;
-                let phase = slot as f32 * 1.3;
-                root.spawn((
-                    ThrusterMesh {
-                        slot,
-                        base_offset: plume_base,
-                        width_scale: 1.62,
-                        length_scale: 1.10,
-                        phase,
-                    },
-                    Mesh3d(art.thruster_plume.clone()),
-                    MeshMaterial3d(art.thruster_plume_outer.clone()),
-                    Transform::from_translation(plume_base)
-                        .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
-                        .with_scale(Vec3::new(1.62, 10.5, 1.62)),
+        .with_children(|ship_root| {
+            ship_root
+                .spawn((
+                    Transform::from_scale(Vec3::splat(SHIP_VISUAL_SCALE)),
                     Visibility::Inherited,
-                    NotShadowCaster,
-                ));
-                root.spawn((
-                    ThrusterMesh {
-                        slot,
-                        base_offset: plume_base,
-                        width_scale: 0.80,
-                        length_scale: 0.72,
-                        phase: phase + 0.9,
-                    },
-                    Mesh3d(art.thruster_plume.clone()),
-                    MeshMaterial3d(art.thruster_plume_inner.clone()),
-                    Transform::from_translation(plume_base)
-                        .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
-                        .with_scale(Vec3::new(0.80, 6.8, 0.80)),
-                    Visibility::Inherited,
-                    NotShadowCaster,
-                ));
-            }
-
-            for idx in 0..DAMAGE_SMOKE_COUNT {
-                root.spawn((
-                    DamageSmoke { slot, idx },
-                    Mesh3d(art.sphere.clone()),
-                    MeshMaterial3d(art.damage_smoke_mat.clone()),
-                    Transform::IDENTITY,
-                    Visibility::Hidden,
-                    NotShadowCaster,
-                ));
-            }
-            for idx in 0..DAMAGE_SPARK_COUNT {
-                root.spawn((
-                    DamageSpark { slot, idx },
-                    Mesh3d(art.starburst.clone()),
-                    MeshMaterial3d(art.damage_spark_mat.clone()),
-                    Transform::IDENTITY,
-                    Visibility::Hidden,
-                    NotShadowCaster,
-                ));
-            }
-
-            let dish_scale_mult = if is_evolved { 1.44 } else { 1.14 };
-            for dish in 0..DISH_COUNT {
-                if !hull.dish_mounted(dish) {
-                    continue;
-                }
-                let r = hull.dish_radii[dish] * dish_scale_mult;
-                root.spawn((
-                    DishMesh { slot, dish },
-                    Mesh3d(art.parabolic_dish.clone()),
-                    MeshMaterial3d(art.dish_crystal.clone()),
-                    Transform::from_translation(DISH_POSITIONS[dish]).with_scale(Vec3::splat(r)),
-                    Visibility::Inherited,
-                    NotShadowCaster,
                 ))
-                .with_children(|dish_node| {
-                    dish_node.spawn((
-                        Mesh3d(art.collar_ring.clone()),
+                .with_children(|root| {
+                    let spine_radius = if is_evolved { 1.32 } else { 0.96 };
+                    let spine_length = if is_evolved { 23.5 } else { 22.0 };
+                    root.spawn((
+                        Mesh3d(art.cylinder.clone()),
                         MeshMaterial3d(frame_mat.clone()),
-                        Transform::from_xyz(0.0, 0.0, 0.34)
-                            .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
-                            .with_scale(Vec3::splat(0.38)),
+                        Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2))
+                            .with_scale(Vec3::new(spine_radius, spine_length, spine_radius)),
                         NotShadowCaster,
                     ));
-                    dish_node.spawn((
-                        DishCoreMesh { slot, dish },
+
+                    root.spawn((
+                        CoreMesh(slot),
                         Mesh3d(art.sphere.clone()),
-                        MeshMaterial3d(art.dish_core_idle.clone()),
-                        Transform::from_xyz(0.0, 0.0, -0.10).with_scale(Vec3::splat(0.22)),
+                        MeshMaterial3d(art.core_intact.clone()),
+                        Transform::from_scale(Vec3::splat(CORE_RADIUS * 0.84)),
                         NotShadowCaster,
                     ));
-                });
-            }
 
-            for (output, &pos) in OUTPUT_POSITIONS.iter().enumerate() {
-                root.spawn((
-                    OutputMesh { slot, output },
-                    Mesh3d(art.sphere.clone()),
-                    MeshMaterial3d(art.pod_idle.clone()),
-                    Transform::from_translation(pos).with_scale(Vec3::splat(OUTPUT_RADIUS * 0.76)),
-                    Visibility::Inherited,
-                    NotShadowCaster,
-                ))
-                .with_children(|pod_node| {
-                    pod_node.spawn((
+                    root.spawn((
                         Mesh3d(art.collar_ring.clone()),
                         MeshMaterial3d(frame_mat.clone()),
                         Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2))
-                            .with_scale(Vec3::splat(1.24)),
+                            .with_scale(Vec3::splat(CORE_RADIUS * 1.08)),
                         NotShadowCaster,
                     ));
+
+                    if is_evolved {
+                        let dome_r = 7.8 + (hull.hidden_pods.len().min(6) as f32) * 0.38;
+                        let gimbal_r = dome_r * 1.035;
+
+                        root.spawn((
+                            Mesh3d(art.gimbal_ring.clone()),
+                            MeshMaterial3d(art.brass_metal.clone()),
+                            Transform::from_rotation(Quat::from_euler(
+                                EulerRot::XYZ,
+                                0.28,
+                                0.0,
+                                0.22,
+                            ))
+                            .with_scale(Vec3::splat(CORE_RADIUS * 1.48)),
+                            NotShadowCaster,
+                        ));
+
+                        root.spawn((
+                            Mesh3d(art.cylinder.clone()),
+                            MeshMaterial3d(art.brass_metal.clone()),
+                            Transform::from_xyz(0.0, 0.4, 0.0)
+                                .with_rotation(Quat::from_rotation_z(FRAC_PI_2))
+                                .with_scale(Vec3::new(0.82, 11.2, 0.82)),
+                            NotShadowCaster,
+                        ));
+
+                        for collar_z in [-7.8_f32, 7.6] {
+                            root.spawn((
+                                Mesh3d(art.collar_ring.clone()),
+                                MeshMaterial3d(art.brass_metal.clone()),
+                                Transform::from_xyz(0.0, 0.0, collar_z)
+                                    .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
+                                    .with_scale(Vec3::splat(2.15)),
+                                NotShadowCaster,
+                            ));
+                        }
+
+                        for side in [-1.0_f32, 1.0] {
+                            let lobe_center = Vec3::new(side * 5.6, 0.4, 0.0);
+                            root.spawn((
+                                Mesh3d(art.geodesic_dome.clone()),
+                                MeshMaterial3d(glass.clone()),
+                                Transform::from_translation(lobe_center)
+                                    .with_rotation(Quat::from_rotation_y(side * 0.35))
+                                    .with_scale(Vec3::splat(dome_r)),
+                                NotShadowCaster,
+                            ));
+
+                            root.spawn((
+                                LeaderTrimMesh {
+                                    slot,
+                                    is_evolved: true,
+                                },
+                                Mesh3d(art.gimbal_ring.clone()),
+                                MeshMaterial3d(art.brass_metal.clone()),
+                                Transform::from_translation(lobe_center)
+                                    .with_rotation(Quat::from_euler(
+                                        EulerRot::XYZ,
+                                        0.28,
+                                        0.0,
+                                        side * 0.20,
+                                    ))
+                                    .with_scale(Vec3::splat(gimbal_r)),
+                                NotShadowCaster,
+                            ));
+
+                            root.spawn((
+                                LeaderTrimMesh {
+                                    slot,
+                                    is_evolved: true,
+                                },
+                                Mesh3d(art.gimbal_ring.clone()),
+                                MeshMaterial3d(art.brass_metal.clone()),
+                                Transform::from_translation(lobe_center)
+                                    .with_rotation(Quat::from_euler(
+                                        EulerRot::XYZ,
+                                        FRAC_PI_2 - 0.14,
+                                        side * 0.36,
+                                        0.0,
+                                    ))
+                                    .with_scale(Vec3::splat(gimbal_r * 0.992)),
+                                NotShadowCaster,
+                            ));
+                        }
+
+                        let barrel_y = -1.6;
+                        let barrel_breech_z = -2.2;
+                        let barrel_len = barrel_breech_z - MUZZLE_LOCAL.z;
+                        root.spawn((
+                            Mesh3d(art.cannon_barrel.clone()),
+                            MeshMaterial3d(art.brass_metal.clone()),
+                            Transform::from_xyz(0.0, barrel_y, barrel_breech_z)
+                                .with_scale(Vec3::new(1.32, 1.32, barrel_len)),
+                            NotShadowCaster,
+                        ));
+                        root.spawn((
+                            Mesh3d(art.collar_ring.clone()),
+                            MeshMaterial3d(art.steel_metal.clone()),
+                            Transform::from_xyz(0.0, barrel_y, -4.4)
+                                .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
+                                .with_scale(Vec3::splat(1.38)),
+                            NotShadowCaster,
+                        ));
+                        root.spawn((
+                            Mesh3d(art.collar_ring.clone()),
+                            MeshMaterial3d(art.muzzle_glow.clone()),
+                            Transform::from_xyz(0.0, barrel_y, MUZZLE_LOCAL.z + 0.35)
+                                .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
+                                .with_scale(Vec3::splat(0.92)),
+                            NotShadowCaster,
+                        ));
+                        root.spawn((
+                            MuzzleFlash { slot },
+                            Mesh3d(art.starburst.clone()),
+                            MeshMaterial3d(art.muzzle_flash_mat.clone()),
+                            Transform::from_xyz(0.0, barrel_y, MUZZLE_LOCAL.z - 0.9)
+                                .with_scale(Vec3::splat(5.5)),
+                            Visibility::Hidden,
+                            NotShadowCaster,
+                        ));
+
+                        for (side_idx, side) in [-1.0_f32, 1.0].into_iter().enumerate() {
+                            let nozzle_pos =
+                                Vec3::new(side * 3.15, -0.35, OUTPUT_POSITIONS[2].z + 0.85);
+                            let nozzle_rot = Quat::from_rotation_y(-side * 0.08);
+                            root.spawn((
+                                Mesh3d(art.thruster_nozzle.clone()),
+                                MeshMaterial3d(art.steel_metal.clone()),
+                                Transform::from_translation(nozzle_pos)
+                                    .with_rotation(nozzle_rot)
+                                    .with_scale(Vec3::splat(1.78)),
+                                NotShadowCaster,
+                            ));
+                            root.spawn((
+                                Mesh3d(art.collar_ring.clone()),
+                                MeshMaterial3d(art.brass_metal.clone()),
+                                Transform::from_translation(nozzle_pos - Vec3::Z * 0.82)
+                                    .with_rotation(nozzle_rot * Quat::from_rotation_x(FRAC_PI_2))
+                                    .with_scale(Vec3::splat(1.22)),
+                                NotShadowCaster,
+                            ));
+
+                            let plume_base = nozzle_pos + Vec3::Z * 0.65;
+                            let phase = slot as f32 * 1.3 + side_idx as f32 * 2.1;
+                            root.spawn((
+                                ThrusterMesh {
+                                    slot,
+                                    base_offset: plume_base,
+                                    width_scale: 2.15,
+                                    length_scale: 1.78,
+                                    phase,
+                                },
+                                Mesh3d(art.thruster_plume.clone()),
+                                MeshMaterial3d(art.thruster_plume_outer.clone()),
+                                Transform::from_translation(plume_base)
+                                    .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
+                                    .with_scale(Vec3::new(2.15, 16.5, 2.15)),
+                                Visibility::Inherited,
+                                NotShadowCaster,
+                            ));
+                            root.spawn((
+                                ThrusterMesh {
+                                    slot,
+                                    base_offset: plume_base,
+                                    width_scale: 1.12,
+                                    length_scale: 1.18,
+                                    phase: phase + 0.9,
+                                },
+                                Mesh3d(art.thruster_plume.clone()),
+                                MeshMaterial3d(art.thruster_plume_inner.clone()),
+                                Transform::from_translation(plume_base)
+                                    .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
+                                    .with_scale(Vec3::new(1.12, 11.4, 1.12)),
+                                Visibility::Inherited,
+                                NotShadowCaster,
+                            ));
+                        }
+                    } else {
+                        let dome_r = 6.8;
+                        root.spawn((
+                            Mesh3d(art.geodesic_dome.clone()),
+                            MeshMaterial3d(glass),
+                            Transform::from_scale(Vec3::splat(dome_r)),
+                            NotShadowCaster,
+                        ));
+
+                        root.spawn((
+                            LeaderTrimMesh {
+                                slot,
+                                is_evolved: false,
+                            },
+                            Mesh3d(art.gimbal_ring.clone()),
+                            MeshMaterial3d(art.steel_metal.clone()),
+                            Transform::from_rotation(Quat::from_rotation_x(0.14))
+                                .with_scale(Vec3::splat(dome_r * 1.04)),
+                            NotShadowCaster,
+                        ));
+
+                        let barrel_breech_z = -2.2;
+                        let barrel_len = barrel_breech_z - MUZZLE_LOCAL.z;
+                        root.spawn((
+                            Mesh3d(art.cannon_barrel.clone()),
+                            MeshMaterial3d(art.steel_metal.clone()),
+                            Transform::from_xyz(0.0, -0.5, barrel_breech_z)
+                                .with_scale(Vec3::new(0.84, 0.84, barrel_len)),
+                            NotShadowCaster,
+                        ));
+                        root.spawn((
+                            MuzzleFlash { slot },
+                            Mesh3d(art.starburst.clone()),
+                            MeshMaterial3d(art.muzzle_flash_mat.clone()),
+                            Transform::from_xyz(0.0, -0.5, MUZZLE_LOCAL.z - 0.8)
+                                .with_scale(Vec3::splat(4.5)),
+                            Visibility::Hidden,
+                            NotShadowCaster,
+                        ));
+
+                        let nozzle_pos =
+                            Vec3::new(0.0, 0.0, OUTPUT_POSITIONS[2].z + OUTPUT_RADIUS + 0.55);
+                        root.spawn((
+                            Mesh3d(art.thruster_nozzle.clone()),
+                            MeshMaterial3d(art.steel_metal.clone()),
+                            Transform::from_translation(nozzle_pos).with_scale(Vec3::splat(1.58)),
+                            NotShadowCaster,
+                        ));
+
+                        let plume_base = nozzle_pos + Vec3::Z * 0.58;
+                        let phase = slot as f32 * 1.3;
+                        root.spawn((
+                            ThrusterMesh {
+                                slot,
+                                base_offset: plume_base,
+                                width_scale: 1.82,
+                                length_scale: 1.48,
+                                phase,
+                            },
+                            Mesh3d(art.thruster_plume.clone()),
+                            MeshMaterial3d(art.thruster_plume_outer.clone()),
+                            Transform::from_translation(plume_base)
+                                .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
+                                .with_scale(Vec3::new(1.82, 14.0, 1.82)),
+                            Visibility::Inherited,
+                            NotShadowCaster,
+                        ));
+                        root.spawn((
+                            ThrusterMesh {
+                                slot,
+                                base_offset: plume_base,
+                                width_scale: 0.94,
+                                length_scale: 0.98,
+                                phase: phase + 0.9,
+                            },
+                            Mesh3d(art.thruster_plume.clone()),
+                            MeshMaterial3d(art.thruster_plume_inner.clone()),
+                            Transform::from_translation(plume_base)
+                                .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
+                                .with_scale(Vec3::new(0.94, 9.2, 0.94)),
+                            Visibility::Inherited,
+                            NotShadowCaster,
+                        ));
+                    }
+
+                    for idx in 0..DAMAGE_SMOKE_COUNT {
+                        root.spawn((
+                            DamageSmoke { slot, idx },
+                            Mesh3d(art.sphere.clone()),
+                            MeshMaterial3d(art.damage_smoke_mat.clone()),
+                            Transform::IDENTITY,
+                            Visibility::Hidden,
+                            NotShadowCaster,
+                        ));
+                    }
+                    for idx in 0..DAMAGE_SPARK_COUNT {
+                        root.spawn((
+                            DamageSpark { slot, idx },
+                            Mesh3d(art.starburst.clone()),
+                            MeshMaterial3d(art.damage_spark_mat.clone()),
+                            Transform::IDENTITY,
+                            Visibility::Hidden,
+                            NotShadowCaster,
+                        ));
+                    }
+
+                    let dish_scale_mult = if is_evolved { 1.44 } else { 1.14 };
+                    for dish in 0..DISH_COUNT {
+                        if !hull.dish_mounted(dish) {
+                            continue;
+                        }
+                        let r = hull.dish_radii[dish] * dish_scale_mult;
+                        root.spawn((
+                            DishMesh { slot, dish },
+                            Mesh3d(art.parabolic_dish.clone()),
+                            MeshMaterial3d(art.dish_crystal.clone()),
+                            Transform::from_translation(DISH_POSITIONS[dish])
+                                .with_scale(Vec3::splat(r)),
+                            Visibility::Inherited,
+                            NotShadowCaster,
+                        ))
+                        .with_children(|dish_node| {
+                            dish_node.spawn((
+                                Mesh3d(art.collar_ring.clone()),
+                                MeshMaterial3d(frame_mat.clone()),
+                                Transform::from_xyz(0.0, 0.0, 0.34)
+                                    .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
+                                    .with_scale(Vec3::splat(0.38)),
+                                NotShadowCaster,
+                            ));
+                            dish_node.spawn((
+                                DishCoreMesh { slot, dish },
+                                Mesh3d(art.sphere.clone()),
+                                MeshMaterial3d(art.dish_core_idle.clone()),
+                                Transform::from_xyz(0.0, 0.0, -0.10).with_scale(Vec3::splat(0.22)),
+                                NotShadowCaster,
+                            ));
+                        });
+                    }
+
+                    for (output, &pos) in OUTPUT_POSITIONS.iter().enumerate() {
+                        root.spawn((
+                            OutputMesh { slot, output },
+                            Mesh3d(art.sphere.clone()),
+                            MeshMaterial3d(art.pod_idle.clone()),
+                            Transform::from_translation(pos)
+                                .with_scale(Vec3::splat(OUTPUT_RADIUS * 0.84)),
+                            Visibility::Inherited,
+                            NotShadowCaster,
+                        ))
+                        .with_children(|pod_node| {
+                            pod_node.spawn((
+                                Mesh3d(art.collar_ring.clone()),
+                                MeshMaterial3d(frame_mat.clone()),
+                                Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2))
+                                    .with_scale(Vec3::splat(1.24)),
+                                NotShadowCaster,
+                            ));
+                        });
+                    }
+
+                    for (hidden, pod) in hull.hidden_pods.iter().enumerate() {
+                        root.spawn((
+                            HiddenPodMesh { slot, hidden },
+                            Mesh3d(art.sphere.clone()),
+                            MeshMaterial3d(art.pod_idle.clone()),
+                            Transform::from_translation(pod.local_pos)
+                                .with_scale(Vec3::splat(HIDDEN_RADIUS * 0.86)),
+                            Visibility::Inherited,
+                            NotShadowCaster,
+                        ))
+                        .with_children(|pod_node| {
+                            pod_node.spawn((
+                                Mesh3d(art.collar_ring.clone()),
+                                MeshMaterial3d(art.brass_metal.clone()),
+                                Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2))
+                                    .with_scale(Vec3::splat(1.26)),
+                                NotShadowCaster,
+                            ));
+                        });
+                    }
+
+                    for (index, strut) in hull.synapses.iter().enumerate() {
+                        let from_pos = hull.endpoint_pos(strut.from);
+                        let to_pos = hull.endpoint_pos(strut.to);
+                        let mat = if strut.is_forward_jumper {
+                            art.strut_forward.clone()
+                        } else if strut.weight >= 0.0 {
+                            art.strut_pos.clone()
+                        } else {
+                            art.strut_neg.clone()
+                        };
+                        let radius = strut_radius(strut.weight);
+                        root.spawn((
+                            StrutMesh {
+                                slot,
+                                index,
+                                from: strut.from,
+                                to: strut.to,
+                            },
+                            Mesh3d(art.cylinder.clone()),
+                            MeshMaterial3d(mat),
+                            cylinder_between(from_pos, to_pos, radius),
+                            Visibility::Inherited,
+                            NotShadowCaster,
+                        ));
+                    }
+
+                    for (g_idx, link) in hull.gyros.iter().enumerate() {
+                        let center = hull.source_pos(link.source);
+                        let r = match link.source {
+                            SourcePod::Output(_) => OUTPUT_RADIUS * 1.45,
+                            SourcePod::Hidden(_) => HIDDEN_RADIUS * 1.4,
+                        };
+                        root.spawn((
+                            GyroMesh {
+                                slot,
+                                source: link.source,
+                                phase: g_idx as f32 * 1.1,
+                            },
+                            Mesh3d(art.gyro_torus.clone()),
+                            MeshMaterial3d(art.gyro_gold.clone()),
+                            Transform::from_translation(center).with_scale(Vec3::splat(r)),
+                            Visibility::Inherited,
+                            NotShadowCaster,
+                        ));
+                    }
                 });
-            }
-
-            for (hidden, pod) in hull.hidden_pods.iter().enumerate() {
-                root.spawn((
-                    HiddenPodMesh { slot, hidden },
-                    Mesh3d(art.sphere.clone()),
-                    MeshMaterial3d(art.pod_idle.clone()),
-                    Transform::from_translation(pod.local_pos)
-                        .with_scale(Vec3::splat(HIDDEN_RADIUS * 0.76)),
-                    Visibility::Inherited,
-                    NotShadowCaster,
-                ))
-                .with_children(|pod_node| {
-                    pod_node.spawn((
-                        Mesh3d(art.collar_ring.clone()),
-                        MeshMaterial3d(art.brass_metal.clone()),
-                        Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2))
-                            .with_scale(Vec3::splat(1.26)),
-                        NotShadowCaster,
-                    ));
-                });
-            }
-
-            for (index, strut) in hull.synapses.iter().enumerate() {
-                let from_pos = hull.endpoint_pos(strut.from);
-                let to_pos = hull.endpoint_pos(strut.to);
-                let mat = if strut.is_forward_jumper {
-                    art.strut_forward.clone()
-                } else if strut.weight >= 0.0 {
-                    art.strut_pos.clone()
-                } else {
-                    art.strut_neg.clone()
-                };
-                let radius = strut_radius(strut.weight);
-                root.spawn((
-                    StrutMesh {
-                        slot,
-                        index,
-                        from: strut.from,
-                        to: strut.to,
-                    },
-                    Mesh3d(art.cylinder.clone()),
-                    MeshMaterial3d(mat),
-                    cylinder_between(from_pos, to_pos, radius),
-                    Visibility::Inherited,
-                    NotShadowCaster,
-                ));
-            }
-
-            for (g_idx, link) in hull.gyros.iter().enumerate() {
-                let center = hull.source_pos(link.source);
-                let r = match link.source {
-                    SourcePod::Output(_) => OUTPUT_RADIUS * 1.45,
-                    SourcePod::Hidden(_) => HIDDEN_RADIUS * 1.4,
-                };
-                root.spawn((
-                    GyroMesh {
-                        slot,
-                        source: link.source,
-                        phase: g_idx as f32 * 1.1,
-                    },
-                    Mesh3d(art.gyro_torus.clone()),
-                    MeshMaterial3d(art.gyro_gold.clone()),
-                    Transform::from_translation(center).with_scale(Vec3::splat(r)),
-                    Visibility::Inherited,
-                    NotShadowCaster,
-                ));
-            }
         });
 }
 
@@ -2136,12 +2226,24 @@ fn sync_cores(
     mut cores: Query<(&CoreMesh, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
     let nebula = &game.world;
+    let top = game.top(0, RING_COLORS.len());
+    let mut leader_slots: [Option<usize>; 3] = [None; 3];
+    for (rank, &specimen) in top.iter().take(3).enumerate() {
+        let slot = game.actor(0, specimen);
+        if nebula.ships.get(slot).is_some_and(Ship::is_alive) {
+            leader_slots[rank] = Some(slot);
+        }
+    }
     for (core, mut mat) in &mut cores {
         let Some(ship) = nebula.ships.get(core.0) else {
             continue;
         };
+        let is_evolved_leader =
+            !ship.hull.hidden_pods.is_empty() && leader_slots.contains(&Some(core.0));
         let want = if ship.core_hits > 0 {
             &art.core_damaged
+        } else if is_evolved_leader {
+            &art.core_leader
         } else {
             &art.core_intact
         };
@@ -2220,7 +2322,7 @@ fn sync_dish_cores(
 fn sync_leader_trim(
     game: Res<Game<Nebula>>,
     art: Res<Art>,
-    mut trims: Query<(&LeaderTrimMesh, &mut MeshMaterial3d<StandardMaterial>)>,
+    mut trims: Query<(&LeaderTrimMesh, &mut MeshMaterial3d<MetallicBrassMaterial>)>,
 ) {
     let top = game.top(0, RING_COLORS.len());
     let mut leader_slots: [Option<usize>; 3] = [None; 3];
@@ -2500,14 +2602,14 @@ fn sync_damage_smoke(
                 0.8 + side_angle.sin() * (0.9 + 1.8 * t),
                 0.0,
             );
-            let pos = drift_dir * (3.2 + 21.0 * t) + swirl;
-            let envelope = (t * PI).sin().max(0.05);
-            let radius = (1.5 + 3.8 * t) * envelope * (0.78 + 0.28 * severity);
+            let pos = drift_dir * (2.6 + 22.0 * t) + swirl * 0.72;
+            let envelope = (t * 4.5).min(1.0) * ((1.0 - t) * 3.2).min(1.0);
+            let radius = (1.3 + 2.6 * t) * envelope.max(0.12) * (0.82 + 0.22 * severity);
             let rot = Quat::from_euler(EulerRot::XYZ, t * 2.8, t * 2.1 + puff.idx as f32, t * 1.4);
             tf.set_if_neq(
                 Transform::from_translation(pos)
                     .with_rotation(rot)
-                    .with_scale(Vec3::new(radius * 0.88, radius * 0.72, radius * 1.32)),
+                    .with_scale(Vec3::new(radius * 0.96, radius * 0.76, radius * 1.32)),
             );
         }
     }
@@ -2547,9 +2649,9 @@ fn sync_damage_sparks(
             0.5 + hash_signed(seed + 2) * (1.4 + 3.2 * t),
             0.0,
         );
-        let pos = drift_dir * (2.4 + 22.0 * t) + spread;
-        let fade = (1.0 - t).max(0.15);
-        let size = (1.05 + hash_unit(seed + 4) * 1.15) * fade;
+        let pos = drift_dir * (2.2 + 20.0 * t) + spread;
+        let fade = (1.0 - t).max(0.22);
+        let ember_r = (0.32 + hash_unit(seed + 4) * 0.23) * (0.65 + 0.35 * fade);
         let rot = Quat::from_euler(
             EulerRot::XYZ,
             hash_unit(seed + 5) * TAU + t * 4.0,
@@ -2559,7 +2661,7 @@ fn sync_damage_sparks(
         tf.set_if_neq(
             Transform::from_translation(pos)
                 .with_rotation(rot)
-                .with_scale(Vec3::new(size * 0.65, size * 1.55, size * 0.65)),
+                .with_scale(Vec3::new(ember_r * 1.2, ember_r * 2.6, ember_r * 1.2)),
         );
         vis.set_if_neq(Visibility::Inherited);
     }
@@ -2654,12 +2756,17 @@ fn sync_vfx_flashes(
         }
         let frac = 1.0 - age as f32 / flash_cap as f32;
         let max_r = match ev.kind {
-            EventKind::Absorb => 6.2,
-            EventKind::Vital => 8.4,
-            EventKind::Core => 10.2,
-            EventKind::Destroy => 15.2,
+            EventKind::Absorb => 7.4,
+            EventKind::Vital => 11.2,
+            EventKind::Core => 13.8,
+            EventKind::Destroy => 18.8,
         };
-        let snap = if age <= 1 { 1.0 } else { frac.powf(1.65) };
+        let snap = match age {
+            0..=1 => 1.0,
+            2 => 0.88,
+            3 => 0.74,
+            _ => frac.powf(1.25),
+        };
         let radius = max_r * snap;
         let rot = Quat::from_euler(
             EulerRot::XYZ,
@@ -2868,8 +2975,20 @@ fn sync_vfx_sparks(
         );
         let want = match ev.kind {
             EventKind::Absorb => &art.spark_absorb,
-            EventKind::Vital => &art.spark_vital,
-            EventKind::Core | EventKind::Destroy => &art.spark_core,
+            EventKind::Vital => {
+                if (ev.id as usize + spark.spark).is_multiple_of(2) {
+                    &art.spark_ember
+                } else {
+                    &art.spark_vital
+                }
+            }
+            EventKind::Core | EventKind::Destroy => {
+                if (ev.id as usize + spark.spark).is_multiple_of(2) {
+                    &art.spark_ember
+                } else {
+                    &art.spark_core
+                }
+            }
         };
         if mat.0 != *want {
             mat.0 = want.clone();
@@ -2878,36 +2997,121 @@ fn sync_vfx_sparks(
     }
 }
 
+fn sync_vfx_smoke(
+    game: Res<Game<Nebula>>,
+    mut puffs: Query<(&BurstSmoke, &mut Transform, &mut Visibility)>,
+) {
+    let nebula = &game.world;
+    let recent = recent_combat_events(nebula);
+    for (puff, mut tf, mut vis) in &mut puffs {
+        let Some(&ev) = recent.get(puff.burst) else {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        if !matches!(
+            ev.kind,
+            EventKind::Vital | EventKind::Core | EventKind::Destroy
+        ) {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        }
+        let age = nebula.tick.saturating_sub(ev.tick);
+        if age >= BURST_SMOKE_LIFETIME {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        }
+        let progress = age as f32 / BURST_SMOKE_LIFETIME as f32;
+        let seed = ev.id.wrapping_mul(73).wrapping_add(puff.puff as u64 * 29);
+        let dir = fib_sphere_direction(ev.id.wrapping_add(19), puff.puff, SMOKE_PUFFS_PER_BURST);
+        let drift_speed = if ev.kind == EventKind::Destroy {
+            0.62
+        } else {
+            0.44
+        };
+        let pos = ev.pos
+            + dir * (1.8 + age as f32 * drift_speed * (0.45 + 0.72 * hash_unit(seed)))
+            + Vec3::Y * (age as f32 * 0.22 + hash_signed(seed + 5) * 1.6);
+        let base_r = if ev.kind == EventKind::Destroy {
+            1.8 + 3.6 * progress.sqrt()
+        } else {
+            1.4 + 2.8 * progress.sqrt()
+        };
+        let tail_fade = ((1.0 - progress) * 4.2).min(1.0);
+        let radius = base_r * (0.68 + 0.56 * hash_unit(seed + 1)) * tail_fade.max(0.16);
+        let rot = Quat::from_euler(
+            EulerRot::XYZ,
+            hash_unit(seed + 2) * TAU + progress * 1.4,
+            hash_unit(seed + 3) * TAU - progress * 1.1,
+            hash_unit(seed + 4) * TAU,
+        );
+        tf.set_if_neq(
+            Transform::from_translation(pos)
+                .with_rotation(rot)
+                .with_scale(Vec3::new(radius * 1.28, radius * 0.78, radius * 1.04)),
+        );
+        vis.set_if_neq(Visibility::Inherited);
+    }
+}
+
 fn lightning_arc_endpoints(nebula: &Nebula, ev: &CombatEvent, arc: usize) -> (Vec3, Vec3) {
-    let destroy_mult = if ev.kind == EventKind::Destroy {
-        1.55
+    let main_len = if ev.kind == EventKind::Destroy {
+        24.0
     } else {
-        1.0
+        18.0
     };
-    if arc == 0
-        && let Some((attacker_slot, _)) = nebula
-            .ships
-            .get(ev.victim_slot)
-            .and_then(|ship| ship.last_attacker)
+    let primary_dir = if let Some((attacker_slot, _)) = nebula
+        .ships
+        .get(ev.victim_slot)
+        .and_then(|ship| ship.last_attacker)
         && let Some(attacker) = nebula.ships.get(attacker_slot)
     {
         let diff = attacker.pos - ev.pos;
         let dist = vec_len(diff);
-        if dist > 10.0 && dist < 180.0 {
-            return (ev.pos, ev.pos + (diff / dist) * dist.min(62.0));
+        if dist > 6.0 && dist < 180.0 {
+            Some((diff / dist, dist.clamp(12.0, main_len)))
+        } else {
+            None
         }
+    } else {
+        None
+    };
+
+    if arc == 0 {
+        if let Some((dir, len)) = primary_dir {
+            return (ev.pos, ev.pos + dir * len);
+        }
+        let dir = fib_sphere_direction(ev.id.wrapping_mul(11), 0, LIGHTNING_ARCS_PER_EVENT);
+        return (ev.pos, ev.pos + dir * main_len);
     }
-    let dir = fib_sphere_direction(
-        ev.id.wrapping_mul(11).wrapping_add(arc as u64 * 5),
+
+    if arc == 1 {
+        let dir = fib_sphere_direction(
+            ev.id.wrapping_mul(11).wrapping_add(17),
+            1,
+            LIGHTNING_ARCS_PER_EVENT,
+        );
+        let len = (14.0 + 8.0 * hash_unit(ev.id.wrapping_add(31))).min(main_len);
+        return (ev.pos, ev.pos + dir * len);
+    }
+
+    let parent_arc = arc - 2;
+    let (p_start, p_end) = lightning_arc_endpoints(nebula, ev, parent_arc);
+    let fork_t = 0.30 + 0.25 * hash_unit(ev.id.wrapping_add(arc as u64 * 41));
+    let fork_origin = p_start.lerp(p_end, fork_t);
+    let branch_dir = fib_sphere_direction(
+        ev.id.wrapping_mul(23).wrapping_add(arc as u64 * 13),
         arc,
         LIGHTNING_ARCS_PER_EVENT,
     );
-    let len = if arc == 0 {
-        42.0 * destroy_mult
+    let branch_len = 8.0 + 5.5 * hash_unit(ev.id.wrapping_add(arc as u64 * 59));
+    let target = fork_origin + branch_dir * branch_len;
+    let offset = target - ev.pos;
+    let clamped = if vec_len(offset) > 24.0 {
+        ev.pos + unit_or_zero(offset) * 24.0
     } else {
-        (24.0 + 16.0 * hash_unit(ev.id.wrapping_add(arc as u64 * 31))) * destroy_mult
+        target
     };
-    (ev.pos, ev.pos + dir * len)
+    (fork_origin, clamped)
 }
 
 fn lightning_vertex(start: Vec3, end: Vec3, k: usize, seed: u64) -> Vec3 {
@@ -2925,7 +3129,7 @@ fn lightning_vertex(start: Vec3, end: Vec3, k: usize, seed: u64) -> Vec3 {
     let up_ref = if axis.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
     let u = axis.cross(up_ref).normalize();
     let v = axis.cross(u).normalize();
-    let amp = (t * PI).sin() * len * 0.22;
+    let amp = (t * PI).sin() * len * 0.24;
     let ju = hash_signed(seed.wrapping_add(k as u64 * 19)) * amp;
     let jv = hash_signed(seed.wrapping_add(k as u64 * 47 + 3)) * amp;
     base + u * ju + v * jv
@@ -2971,14 +3175,13 @@ fn sync_vfx_lightning(
         let p0 = lightning_vertex(start, end, seg.seg, seed);
         let p1 = lightning_vertex(start, end, seg.seg + 1, seed);
         let t_mid = (seg.seg as f32 + 0.5) / LIGHTNING_SEGMENTS_PER_ARC as f32;
-        let age_fade = 1.0 - 0.35 * (age as f32 / (LIGHTNING_LIFETIME + 1) as f32);
-        let base_r = match (seg.arc, ev.kind) {
-            (0, EventKind::Destroy) => 0.72,
-            (0, _) => 0.62,
-            (_, EventKind::Destroy) => 0.56,
-            _ => 0.44,
+        let age_fade = 1.0 - 0.32 * (age as f32 / (LIGHTNING_LIFETIME + 1) as f32);
+        let (r_root, r_tip) = if seg.arc < 2 {
+            (0.16, 0.08)
+        } else {
+            (0.09, 0.04)
         };
-        let radius = (base_r * (1.0 - 0.36 * t_mid) * age_fade).max(0.22);
+        let radius = ((r_root + (r_tip - r_root) * t_mid) * age_fade).max(0.035);
         tf.set_if_neq(cylinder_between(p0, p1, radius));
 
         if mat.0 != art.lightning_magenta {
@@ -3028,7 +3231,7 @@ fn sync_trails(
         }
         let point_count = trail.points.len();
         let (p_head, p_tail) = if seg.seg == 0 && point_count >= 1 {
-            let live_head = ship.pos - ship.basis().forward * 7.5;
+            let live_head = ship.pos - ship.basis().forward * (11.5 * SHIP_VISUAL_SCALE);
             let prev = trail.points[point_count - 1];
             if live_head.distance_squared(prev) > TRAIL_TELEPORT_DIST_SQ {
                 vis.set_if_neq(Visibility::Hidden);
@@ -3050,9 +3253,20 @@ fn sync_trails(
 
         let frac_from_head = seg.seg as f32 / TRAIL_SEGMENTS as f32;
         let is_leader = leader_slots.contains(&Some(seg.slot));
-        let base_width = if is_leader { 0.34 } else { 0.24 };
-        let width = (base_width * (1.0 - frac_from_head).powf(1.25)).max(0.04);
+        let is_evolved = !ship.hull.hidden_pods.is_empty()
+            || !ship.hull.gyros.is_empty()
+            || !ship.hull.forward_links.is_empty();
+        let base_width = if is_leader {
+            0.44
+        } else if is_evolved {
+            0.38
+        } else {
+            0.28
+        };
+        let head_taper = if seg.seg == 0 { 0.65 } else { 1.0 };
+        let width = (base_width * head_taper * (1.0 - frac_from_head).powf(0.95)).max(0.06);
         let mut segment_tf = cylinder_between(p_tail, p_head, width);
+        segment_tf.scale.y *= 1.05;
         segment_tf.scale.z *= 0.72;
         tf.set_if_neq(segment_tf);
 
@@ -3063,8 +3277,10 @@ fn sync_trails(
             &art.trail_silver[tier]
         } else if leader_slots[2] == Some(seg.slot) {
             &art.trail_bronze[tier]
-        } else {
+        } else if is_evolved {
             &art.trail_standard[tier]
+        } else {
+            &art.trail_starter[tier]
         };
         if mat.0 != *want {
             mat.0 = want.clone();
@@ -3244,13 +3460,42 @@ fn sync_interactive_camera(
 
 fn hero_target_ship(game: &Game<Nebula>) -> Option<&Ship> {
     let nebula = &game.world;
+    let active_lightning: Vec<Vec3> = nebula
+        .events
+        .iter()
+        .rev()
+        .filter(|ev| {
+            matches!(
+                ev.kind,
+                EventKind::Vital | EventKind::Core | EventKind::Destroy
+            ) && nebula.tick.saturating_sub(ev.tick) <= LIGHTNING_LIFETIME
+        })
+        .take(MAX_LIGHTNING_EVENTS)
+        .map(|ev| ev.pos)
+        .collect();
+    let clear_of_lightning = |pos: Vec3| {
+        active_lightning
+            .iter()
+            .all(|&ev_pos| ev_pos.distance_squared(pos) > 25.0 * 25.0)
+    };
     nebula
         .ships
         .iter()
         .enumerate()
-        .filter(|(_, ship)| ship.is_alive() && !ship.hull.hidden_pods.is_empty())
+        .filter(|(_, ship)| {
+            ship.is_alive() && !ship.hull.hidden_pods.is_empty() && clear_of_lightning(ship.pos)
+        })
         .max_by_key(|&(slot, ship)| (nebula.score(slot), hull_complexity(&ship.hull)))
         .map(|(_, ship)| ship)
+        .or_else(|| {
+            nebula
+                .ships
+                .iter()
+                .enumerate()
+                .filter(|(_, ship)| ship.is_alive() && !ship.hull.hidden_pods.is_empty())
+                .max_by_key(|&(slot, ship)| (nebula.score(slot), hull_complexity(&ship.hull)))
+                .map(|(_, ship)| ship)
+        })
         .or_else(|| {
             game.top(0, RING_COLORS.len())
                 .into_iter()
@@ -3350,20 +3595,33 @@ fn sync_bench_camera(
 
 fn sync_rings(
     game: Res<Game<Nebula>>,
+    art: Res<Art>,
     cameras: Query<&Transform, (With<Camera3d>, Without<TopRing>)>,
-    mut rings: Query<(&TopRing, &mut Transform, &mut Visibility)>,
+    mut rings: Query<(&TopRing, &mut Mesh3d, &mut Transform, &mut Visibility)>,
 ) {
     let eye = cameras.iter().next().map_or(EYE, |tf| tf.translation);
     let top = game.top(0, RING_COLORS.len());
-    for (ring, mut tf, mut vis) in &mut rings {
+    for (ring, mut mesh, mut tf, mut vis) in &mut rings {
         let wearer = top
             .get(ring.0)
             .map(|&specimen| &game.world.ships[game.actor(0, specimen)])
             .filter(|ship| ship.is_alive());
         match wearer {
             Some(ship) => {
-                let target =
-                    billboard_ring_transform_from(ship.pos, ship.hull.bounding_radius * 1.16, eye);
+                let cam_dist = eye.distance(ship.pos);
+                let want_mesh = if cam_dist < 120.0 {
+                    &art.ring_torus_closeup
+                } else {
+                    &art.ring_torus
+                };
+                if mesh.0 != *want_mesh {
+                    mesh.0 = want_mesh.clone();
+                }
+                let target = billboard_ring_transform_from(
+                    ship.pos,
+                    ship.hull.bounding_radius * SHIP_VISUAL_SCALE * 1.14,
+                    eye,
+                );
                 tf.set_if_neq(target);
                 vis.set_if_neq(Visibility::Inherited);
             }
