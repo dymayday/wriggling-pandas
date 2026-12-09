@@ -291,31 +291,32 @@ fn cliff_crag_offset(theta: f32, depth_t: f32) -> f32 {
     let buttress_5 = ops::sin_cos(theta * 5.0 + 0.35).0;
     let buttress_9 = ops::sin_cos(theta * 9.0 - 0.85 + depth_t * 1.4).1;
     let buttress_13 = ops::sin_cos(theta * 13.0 + 0.65 - depth_t * 1.8).0;
-    let facet_21 = ops::sin_cos(theta * 21.0 + depth_t * 3.4).0;
-    let facet_33 = ops::sin_cos(theta * 33.0 - depth_t * 4.2).1;
-    let env = smooth01(depth_t / 0.12) * (1.0 - 0.22 * depth_t);
-    (5.8 * buttress_5 + 4.8 * buttress_9 + 3.4 * buttress_13 + 2.5 * facet_21 + 1.4 * facet_33)
+    let facet_19 = ops::sin_cos(theta * 19.0 + depth_t * 2.8).0;
+    let facet_31 = ops::sin_cos(theta * 31.0 - depth_t * 3.8).1;
+    let env = smooth01(depth_t / 0.10) * (1.0 - 0.16 * depth_t);
+    (7.2 * buttress_5 + 5.8 * buttress_9 + 4.2 * buttress_13 + 3.2 * facet_19 + 1.8 * facet_31)
         * env
 }
 
 pub(crate) fn sculpted_island_cliff_mesh(waterfall_degs: &[f32]) -> Mesh {
     let segments = 160_u32;
-    let strata: [(f32, f32); 15] = [
-        (-0.04, 238.5),
-        (-1.25, 241.8),
-        (-2.90, 242.2),
-        (-4.55, 238.2),
-        (-5.65, 240.0),
-        (-9.80, 238.4),
-        (-13.35, 233.6),
-        (-14.65, 236.2),
-        (-20.40, 233.5),
-        (-22.00, 229.4),
-        (-28.80, 226.2),
-        (-36.80, 210.5),
-        (-44.60, 174.0),
-        (-50.40, 114.0),
-        (-53.60, 44.0),
+    let strata: [(f32, f32); 16] = [
+        (-0.04, 238.8),
+        (-1.45, 242.3),
+        (-3.05, 242.7),
+        (-4.50, 237.2),
+        (-5.45, 238.0),
+        (-11.10, 241.4),
+        (-12.40, 235.8),
+        (-18.60, 239.6),
+        (-20.10, 234.6),
+        (-28.60, 240.8),
+        (-30.60, 231.5),
+        (-40.20, 225.5),
+        (-49.60, 194.0),
+        (-58.20, 141.0),
+        (-64.50, 76.0),
+        (-67.60, 26.0),
     ];
 
     let stride = segments + 1;
@@ -324,7 +325,7 @@ pub(crate) fn sculpted_island_cliff_mesh(waterfall_degs: &[f32]) -> Mesh {
     let mut indices: Vec<u32> = Vec::new();
 
     for (s_idx, &(y_base, r_base)) in strata.iter().enumerate() {
-        let depth_t = ((-y_base) / 54.5).clamp(0.0, 1.0);
+        let depth_t = ((-y_base) / 68.0).clamp(0.0, 1.0);
         for seg in 0..=segments {
             let theta = TAU * seg as f32 / segments as f32;
             let (sin_a, cos_a) = ops::sin_cos(theta);
@@ -337,85 +338,87 @@ pub(crate) fn sculpted_island_cliff_mesh(waterfall_degs: &[f32]) -> Mesh {
             } else {
                 0.0
             };
-            let block_f = theta / TAU * 44.0 + course_shift;
-            let block_idx = (block_f.floor() as i32).rem_euclid(44);
+            let block_count = if s_idx >= 8 { 32.0 } else { 40.0 };
+            let block_f = theta / TAU * block_count + course_shift;
+            let block_idx = (block_f.floor() as i32).rem_euclid(block_count as i32);
             let block_frac = block_f - block_f.floor();
-            let vert_seam = 1.0 - smooth01(block_frac.min(1.0 - block_frac) / 0.16);
+            let vert_seam = 1.0 - smooth01(block_frac.min(1.0 - block_frac) / 0.15);
             let block_hash = stone_hash(s_idx as i32 * 7 + 3, block_idx);
-            let block_jut = (block_hash - 0.45) * 2.4 * (1.0 - 0.85 * vert_seam);
+            let facet_tilt = (block_frac - 0.5) * (if block_idx % 2 == 0 { 2.8 } else { -2.8 });
+            let block_jut = ((block_hash - 0.44) * 3.6 + facet_tilt) * (1.0 - 0.82 * vert_seam);
 
             let (r, y, relief) = if s_idx == 0 {
                 (r_base - 1.6 * notch, y_base, 0.0)
             } else if s_idx == 1 {
-                let jut = (2.6 * prom + 1.3).max(0.4) * (1.0 - notch);
+                let jut = (2.8 * prom + 1.4).max(0.4) * (1.0 - notch);
                 let r_lip = r_base + jut - 2.6 * notch;
                 let y_lip = y_base - 0.22 * prom.abs() * (1.0 - notch);
                 (r_lip, y_lip, prom * 2.2)
             } else if s_idx == 2 {
-                let jut = (4.2 * prom + 1.6).max(-0.6) * (1.0 - notch);
+                let jut = (4.4 * prom + 1.7).max(-0.5) * (1.0 - notch);
                 let r_lip = r_base + jut - 3.8 * notch;
-                let y_lip = y_base - 0.26 * ops::sin_cos(theta * 11.0 + 0.7).0 * (1.0 - notch);
+                let y_lip = y_base - 0.24 * ops::sin_cos(theta * 11.0 + 0.7).0 * (1.0 - notch);
                 (r_lip, y_lip, jut)
             } else if s_idx == 3 {
-                let jut = (2.8 * prom + 0.6) * (1.0 - notch);
-                (r_base + jut - 3.6 * notch, y_base - 0.18 * prom, jut)
+                let jut = (2.6 * prom + 0.5) * (1.0 - notch);
+                (r_base + jut - 3.6 * notch, y_base - 0.16 * prom, jut)
             } else {
-                let crag = cliff_crag_offset(theta, depth_t) * 0.82;
+                let crag = cliff_crag_offset(theta, depth_t) * 0.94;
                 let spire_wave = if s_idx >= 11 {
-                    8.6 * (0.65 * ops::sin_cos(theta * 7.0 + 0.6).0
+                    11.4 * (0.65 * ops::sin_cos(theta * 7.0 + 0.6).0
                         + 0.45 * ops::sin_cos(theta * 12.0 - 1.1).1)
-                        * smooth01((depth_t - 0.50) / 0.50)
+                        * smooth01((depth_t - 0.42) / 0.52)
                 } else {
                     0.0
                 };
-                let chiseled = if (4..=10).contains(&s_idx) {
-                    block_jut - 1.85 * vert_seam
+                let chiseled = if (4..=12).contains(&s_idx) {
+                    block_jut - 2.15 * vert_seam
                 } else {
-                    0.0
+                    0.55 * block_jut
                 };
-                let notch_cut = notch * (1.0 - smooth01(depth_t / 0.36)) * 3.8;
-                let y_jag = if (11..=12).contains(&s_idx) {
-                    0.65 * ops::sin_cos(theta * 7.0 + 0.6).0
-                } else if s_idx == 14 {
+                let notch_cut = notch * (1.0 - smooth01(depth_t / 0.34)) * 4.0;
+                let y_jag = if (11..=14).contains(&s_idx) {
+                    0.62 * ops::sin_cos(theta * 7.0 + 0.6).0
+                } else if s_idx == 15 {
                     0.0
                 } else {
-                    0.22 * ops::sin_cos(theta * 13.0 + s_idx as f32).1
+                    0.15 * ops::sin_cos(theta * 13.0 + s_idx as f32).1
                 };
                 (
-                    (r_base + crag + spire_wave + chiseled - notch_cut).max(8.0),
-                    (y_base - y_jag).clamp(-54.6, -0.5),
+                    (r_base + crag + spire_wave + chiseled - notch_cut).max(10.0),
+                    (y_base - y_jag).clamp(-67.9, -0.5),
                     crag + spire_wave + chiseled,
                 )
             };
 
             let col = if s_idx <= 1 {
                 if rock_exposed && s_idx == 1 {
-                    let stone_c = Vec3::new(0.56, 0.31, 0.16).lerp(
-                        Vec3::new(0.70, 0.42, 0.21),
+                    let stone_c = Vec3::new(0.62, 0.35, 0.18).lerp(
+                        Vec3::new(0.78, 0.48, 0.23),
                         (0.5 + 0.25 * relief).clamp(0.0, 1.0),
                     );
                     [stone_c.x, stone_c.y, stone_c.z, 1.0]
                 } else {
-                    let c = Vec3::new(0.11, 0.44, 0.072).lerp(
-                        Vec3::new(0.24, 0.60, 0.095),
+                    let c = Vec3::new(0.055, 0.30, 0.048).lerp(
+                        Vec3::new(0.15, 0.48, 0.072),
                         (0.45 + 0.30 * relief).clamp(0.0, 1.0),
                     );
                     [c.x, c.y, c.z, 1.0]
                 }
             } else if s_idx <= 3 {
-                let moss_overhang = Vec3::new(0.020, 0.155, 0.036);
-                let damp_earth = Vec3::new(0.042, 0.068, 0.024);
+                let moss_overhang = Vec3::new(0.012, 0.118, 0.026);
+                let damp_earth = Vec3::new(0.026, 0.046, 0.018);
                 let c = if s_idx == 2 {
-                    moss_overhang.lerp(damp_earth, 0.28)
+                    moss_overhang.lerp(damp_earth, 0.24)
                 } else {
-                    damp_earth.lerp(moss_overhang, 0.22)
+                    damp_earth.lerp(moss_overhang, 0.18)
                 };
                 [c.x, c.y, c.z, 1.0]
-            } else if s_idx <= 6 {
-                let ochre_limestone = Vec3::new(0.78, 0.44, 0.18);
-                let terracotta_block = Vec3::new(0.62, 0.24, 0.11);
-                let amber_sandstone = Vec3::new(0.70, 0.34, 0.14);
-                let crevice_shadow = Vec3::new(0.095, 0.038, 0.028);
+            } else if s_idx <= 7 {
+                let ochre_limestone = Vec3::new(0.92, 0.54, 0.22);
+                let terracotta_block = Vec3::new(0.72, 0.30, 0.13);
+                let amber_sandstone = Vec3::new(0.84, 0.44, 0.17);
+                let crevice_shadow = Vec3::new(0.11, 0.044, 0.030);
                 let block_tone = if block_hash < 0.38 {
                     ochre_limestone
                 } else if block_hash < 0.74 {
@@ -423,28 +426,27 @@ pub(crate) fn sculpted_island_cliff_mesh(waterfall_degs: &[f32]) -> Mesh {
                 } else {
                     amber_sandstone
                 };
-                let horiz_crevice = if s_idx == 6 { 0.84 } else { 0.0 };
-                let seam_dark = (vert_seam * 0.86).max(horiz_crevice);
-                let ao = (1.0 + relief * 0.026).clamp(0.68, 1.16);
+                let horiz_crevice = if s_idx == 6 { 0.80 } else { 0.0 };
+                let seam_dark = (vert_seam * 0.82).max(horiz_crevice);
+                let ao = (1.0 + relief * 0.024).clamp(0.74, 1.20);
                 let c = (block_tone * ao).lerp(crevice_shadow, seam_dark);
                 [c.x, c.y, c.z, 1.0]
             } else {
-                let lower_t = ((s_idx - 7) as f32 / 7.0).clamp(0.0, 1.0);
-                let slate_blue_shelf = Vec3::new(0.185, 0.245, 0.425);
-                let cool_slate_granite = Vec3::new(0.135, 0.185, 0.345);
-                let stormy_charcoal_blue = Vec3::new(0.068, 0.096, 0.195);
-                let slate_crevice = Vec3::new(0.016, 0.026, 0.068);
-                let block_var = 0.88 + 0.24 * block_hash;
-                let strata_base = if s_idx == 7 {
+                let lower_t = ((s_idx - 8) as f32 / 7.0).clamp(0.0, 1.0);
+                let slate_blue_shelf = Vec3::new(0.36, 0.52, 0.86);
+                let cool_slate_granite = Vec3::new(0.26, 0.39, 0.70);
+                let deep_indigo_crag = Vec3::new(0.125, 0.195, 0.425);
+                let slate_crevice = Vec3::new(0.020, 0.034, 0.105);
+                let block_var = 0.84 + 0.34 * block_hash;
+                let strata_base = if s_idx <= 9 {
                     slate_blue_shelf * block_var
                 } else {
-                    cool_slate_granite.lerp(stormy_charcoal_blue, smooth01(lower_t * 1.15))
-                        * block_var
+                    cool_slate_granite.lerp(deep_indigo_crag, smooth01(lower_t * 1.08)) * block_var
                 };
-                let shelf_shadow = if s_idx == 9 { 0.76 } else { 0.0 };
+                let shelf_shadow = if s_idx == 8 || s_idx == 10 { 0.76 } else { 0.0 };
                 let seam_dark =
-                    (vert_seam * if s_idx <= 11 { 0.76 } else { 0.38 }).max(shelf_shadow);
-                let crevice_ao = (1.0 + relief * 0.036).clamp(0.58, 1.22);
+                    (vert_seam * if s_idx <= 12 { 0.78 } else { 0.46 }).max(shelf_shadow);
+                let crevice_ao = (1.0 + relief * 0.036).clamp(0.66, 1.28);
                 let c = (strata_base * crevice_ao).lerp(slate_crevice, seam_dark);
                 [c.x, c.y, c.z, 1.0]
             };
@@ -475,8 +477,8 @@ pub(crate) fn sculpted_island_cliff_mesh(waterfall_degs: &[f32]) -> Mesh {
     }
 
     let apex_idx = positions.len() as u32;
-    positions.push([0.0, -55.5, 0.0]);
-    colors.push([0.014, 0.022, 0.062, 1.0]);
+    positions.push([0.0, -68.6, 0.0]);
+    colors.push([0.042, 0.068, 0.175, 1.0]);
     let last_row = (strata.len() as u32 - 1) * stride;
     for seg in 0..segments {
         let v0 = last_row + seg;
@@ -491,7 +493,50 @@ pub(crate) fn sculpted_island_cliff_mesh(waterfall_degs: &[f32]) -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
     .with_inserted_indices(Indices::U32(indices));
-    faceted_colored(base)
+    let mut flat = faceted_colored(base);
+
+    let sun_key = Vec3::new(-0.54, 0.68, 0.49).normalize();
+    let azure_fill = Vec3::new(0.56, 0.26, 0.78).normalize();
+    let azure_front = Vec3::new(-0.18, 0.22, 0.95).normalize();
+    let mut lit_colors: Vec<[f32; 4]> = Vec::new();
+    if let (
+        Some(VertexAttributeValues::Float32x3(f_pos)),
+        Some(VertexAttributeValues::Float32x3(f_nrm)),
+        Some(VertexAttributeValues::Float32x4(f_col)),
+    ) = (
+        flat.attribute(Mesh::ATTRIBUTE_POSITION),
+        flat.attribute(Mesh::ATTRIBUTE_NORMAL),
+        flat.attribute(Mesh::ATTRIBUTE_COLOR),
+    ) {
+        lit_colors.reserve(f_pos.len());
+        for ((p, n), c) in f_pos.iter().zip(f_nrm.iter()).zip(f_col.iter()) {
+            let py = p[1];
+            let nv = Vec3::from_array(*n).normalize_or_zero();
+            let base_c = Vec3::new(c[0], c[1], c[2]);
+            let key_hit = nv.dot(sun_key).clamp(0.0, 1.0);
+            let az_hit = nv.dot(azure_fill).clamp(0.0, 1.0);
+            let front_az = nv.dot(azure_front).clamp(0.0, 1.0);
+            let up_catch = (nv.y + 0.38).clamp(0.0, 1.0);
+            let out = if py > -4.4 {
+                base_c * (0.88 + 0.28 * key_hit)
+            } else if py >= -19.0 {
+                base_c * (0.82 + 0.48 * key_hit)
+                    + Vec3::new(0.16, 0.085, 0.022) * key_hit.powf(1.35)
+                    + Vec3::new(0.045, 0.055, 0.095) * az_hit
+            } else {
+                base_c * (0.86 + 0.48 * az_hit + 0.36 * front_az + 0.24 * key_hit)
+                    + Vec3::new(0.18, 0.30, 0.56) * az_hit.powf(1.25)
+                    + Vec3::new(0.14, 0.24, 0.46) * front_az.powf(1.30)
+                    + Vec3::new(0.10, 0.16, 0.30) * up_catch
+                    + Vec3::new(0.10, 0.12, 0.18) * key_hit.powf(1.35)
+            };
+            lit_colors.push([out.x, out.y, out.z, c[3]]);
+        }
+    }
+    if !lit_colors.is_empty() {
+        flat.insert_attribute(Mesh::ATTRIBUTE_COLOR, lit_colors);
+    }
+    flat
 }
 
 pub(crate) fn sub_islet_crag_mesh(seed: f32) -> Mesh {
@@ -640,21 +685,21 @@ pub(crate) fn init_environment_art(
             ..default()
         }),
         moss_turf: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(54, 154, 40),
+            base_color: Color::srgb_u8(44, 134, 42),
             perceptual_roughness: 0.82,
-            reflectance: 0.22,
+            reflectance: 0.20,
             ..default()
         }),
         sun_clover: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(112, 206, 46),
+            base_color: Color::srgb_u8(112, 196, 52),
             perceptual_roughness: 0.74,
-            reflectance: 0.26,
+            reflectance: 0.24,
             ..default()
         }),
         shade_canopy: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(24, 118, 44),
-            perceptual_roughness: 0.80,
-            reflectance: 0.20,
+            base_color: Color::srgb_u8(22, 102, 38),
+            perceptual_roughness: 0.82,
+            reflectance: 0.18,
             ..default()
         }),
         orchard_bark: materials.add(StandardMaterial {
@@ -974,18 +1019,21 @@ pub(crate) fn spawn_plaza_embankments_and_cliffs<F>(
     ));
 
     let cliff_stone = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(84, 100, 136),
-        perceptual_roughness: 0.86,
+        base_color: Color::srgb_u8(108, 142, 198),
+        emissive: LinearRgba::rgb(0.035, 0.055, 0.115),
+        perceptual_roughness: 0.78,
         ..default()
     });
     let warm_cliff_rock = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(198, 104, 58),
-        perceptual_roughness: 0.84,
+        base_color: Color::srgb_u8(224, 128, 64),
+        emissive: LinearRgba::rgb(0.075, 0.032, 0.012),
+        perceptual_roughness: 0.78,
         ..default()
     });
     let deep_crag = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(38, 48, 74),
-        perceptual_roughness: 0.90,
+        base_color: Color::srgb_u8(58, 82, 136),
+        emissive: LinearRgba::rgb(0.020, 0.034, 0.082),
+        perceptual_roughness: 0.84,
         ..default()
     });
 
@@ -1178,15 +1226,15 @@ fn spawn_irregular_rim_outcrops_and_vines(
         }
         let (s, c) = ops::sin_cos(deg.to_radians());
         let is_lower_shelf = k % 2 == 1;
-        let r = if is_lower_shelf { 231.5 } else { 236.2 };
+        let r = if is_lower_shelf { 233.2 } else { 238.4 };
         let y = if is_lower_shelf {
-            -17.8 - (k % 3) as f32 * 3.0
+            -24.2 - (k % 3) as f32 * 3.8
         } else {
-            -9.4 - (k % 3) as f32 * 1.8
+            -11.2 - (k % 3) as f32 * 2.4
         };
         let pos = Vec3::new(r * c, y, -r * s);
         let yaw = ops::atan2(c, -s);
-        let w = 8.4 + (k % 3) as f32 * 2.8;
+        let w = 9.8 + (k % 3) as f32 * 3.2;
         commands
             .spawn((
                 Transform::from_translation(pos).with_rotation(Quat::from_rotation_y(yaw)),
@@ -1355,23 +1403,23 @@ fn spawn_organic_underside_stalactites(
     cliff_stone: &Handle<StandardMaterial>,
 ) {
     let stalactites: [(f32, f32, f32, f32, f32, f32, bool); 17] = [
-        (176.0, 198.0, -37.5, 9.6, 17.5, 0.08, true),
-        (191.5, 168.0, -43.5, 7.2, 13.0, -0.10, false),
-        (206.0, 208.0, -35.0, 11.4, 21.0, 0.06, true),
-        (213.0, 188.0, -40.5, 6.4, 12.5, -0.12, false),
-        (231.0, 195.0, -38.5, 10.2, 19.5, -0.07, true),
-        (239.0, 152.0, -46.0, 8.5, 14.0, 0.09, true),
-        (257.5, 204.0, -36.5, 12.2, 22.5, 0.05, true),
-        (264.5, 182.0, -41.5, 6.8, 13.5, -0.11, false),
-        (282.0, 192.0, -39.0, 9.8, 18.0, 0.08, true),
-        (304.0, 206.0, -36.0, 11.0, 20.5, -0.06, true),
-        (312.0, 174.0, -42.5, 6.5, 12.0, 0.10, false),
-        (329.0, 196.0, -38.0, 8.8, 16.5, -0.08, true),
-        (348.0, 186.0, -40.5, 7.6, 14.0, 0.07, false),
-        (25.0, 178.0, -42.0, 9.0, 15.0, -0.06, true),
-        (74.0, 165.0, -44.0, 8.4, 13.5, 0.08, true),
-        (122.0, 172.0, -43.0, 9.2, 14.5, -0.07, true),
-        (155.0, 190.0, -39.5, 8.2, 15.5, 0.09, false),
+        (176.0, 188.0, -45.5, 11.4, 22.5, 0.08, true),
+        (191.5, 156.0, -53.5, 8.8, 17.5, -0.10, false),
+        (206.0, 198.0, -42.5, 13.2, 25.5, 0.06, true),
+        (213.0, 174.0, -49.5, 8.2, 16.5, -0.12, false),
+        (231.0, 184.0, -46.5, 12.0, 24.0, -0.07, true),
+        (239.0, 136.0, -57.0, 9.8, 18.5, 0.09, false),
+        (257.5, 194.0, -44.0, 13.8, 26.5, 0.05, true),
+        (264.5, 168.0, -51.0, 8.4, 17.0, -0.11, false),
+        (282.0, 182.0, -47.5, 11.6, 22.5, 0.08, true),
+        (304.0, 194.0, -44.5, 12.6, 24.5, -0.06, false),
+        (312.0, 162.0, -52.5, 8.0, 16.0, 0.10, true),
+        (329.0, 184.0, -46.5, 10.4, 20.5, -0.08, false),
+        (348.0, 176.0, -49.5, 9.2, 18.0, 0.07, false),
+        (25.0, 168.0, -51.5, 10.4, 19.0, -0.06, true),
+        (74.0, 154.0, -54.0, 9.8, 17.5, 0.08, true),
+        (122.0, 162.0, -52.5, 10.6, 18.5, -0.07, false),
+        (155.0, 180.0, -48.0, 9.6, 19.5, 0.09, false),
     ];
 
     for (deg, r, y_center, rad, h, tilt, dark) in stalactites {

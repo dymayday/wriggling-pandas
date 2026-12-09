@@ -123,15 +123,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         @if(VERTEX_COLORS) {
             base_col = in.color;
         }
-        let rich_amber_gold = vec3<f32>(6.4, 3.65, 0.16);
-        let hot_sun_gold = vec3<f32>(11.2, 7.15, 0.52);
+        let rich_amber_gold = vec3<f32>(6.2, 3.45, 0.14);
+        let hot_sun_gold = vec3<f32>(9.6, 5.85, 0.34);
         let ray_mix = clamp(0.60 * ray_crisp + 0.45 * ray_fine + 0.24 * ray_broad, 0.0, 1.0);
         let ray_tint = mix(rich_amber_gold, hot_sun_gold, ray_mix);
         let shafts = 0.44 + 0.66 * ray_broad + 0.82 * ray_crisp + 0.56 * ray_fine;
+        let low_soften = 0.76 + 0.24 * smoothstep(0.02, 0.28, uv.y);
         let glow = ray_tint * base_col.rgb * shafts * cascade_wave;
         let peak_cap = 0.170 * clamp(sun_and_bridge.w, 0.24, 1.0);
         let alpha = clamp(
-            base_col.a * edge_feather * center_clear * shafts * sun_and_bridge.w,
+            base_col.a * low_soften * edge_feather * center_clear * shafts * sun_and_bridge.w,
             0.0,
             peak_cap,
         );

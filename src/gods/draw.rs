@@ -744,65 +744,84 @@ fn meadow_color_at(x: f32, z: f32, r_inner: f32, r_outer: f32) -> [f32; 4] {
     let r = x.hypot(z);
     let span = (r_outer - r_inner).max(1.0);
     let radial_t = ((r - r_inner) / span).clamp(0.0, 1.0);
-    let raw_theta = ops::atan2(z, x);
-    let theta = if raw_theta < 0.0 {
-        raw_theta + TAU
-    } else {
-        raw_theta
-    };
+    let arch_theta = ops::atan2(-z, x).rem_euclid(TAU);
 
     let sector_span = TAU / 8.0;
-    let sector_frac = (theta / sector_span).fract();
-    let sector_8 = (theta / sector_span + 0.5).fract() - 0.5;
+    let d_idx = ((arch_theta / sector_span).floor() as usize).min(7);
+    let sector_frac = (arch_theta / sector_span).fract();
+    let sector_8 = (arch_theta / sector_span + 0.5).fract() - 0.5;
     let across_8 = r * (sector_8 * sector_span).abs();
 
-    let mid_ang = (sector_frac - 0.5) * sector_span;
-    let (sin_m, cos_m) = ops::sin_cos(mid_ang);
-    let lx = -r * sin_m;
-    let lz = 198.0 - r * cos_m;
+    let mid_theta = (d_idx as f32 + 0.5) * sector_span;
+    let (sin_m, cos_m) = ops::sin_cos(mid_theta);
+    let lx = x * sin_m + z * cos_m;
+    let lz = 198.0 - (x * cos_m - z * sin_m);
+    let sh_lx = 4.2 * sin_m - 2.8 * cos_m;
+    let sh_lz = -(4.2 * cos_m + 2.8 * sin_m);
 
     let mut canopy_shade = 0.0_f32;
     for &(tx, tz, tr) in &[
-        (-16.0_f32, -14.5_f32, 11.4_f32),
-        (16.5, -11.0, 10.4),
-        (2.0, 12.5, 9.2),
-        (-31.5, 6.5, 8.2),
-        (32.0, 8.5, 8.0),
+        (-16.0_f32, -14.5_f32, 19.4_f32),
+        (16.5, -11.0, 18.2),
+        (2.0, 12.5, 16.2),
+        (-31.5, 6.5, 15.0),
+        (32.0, 8.5, 14.8),
+        (0.0, -6.5, 12.2),
     ] {
-        let d = (lx - tx).hypot(lz - tz);
-        let pool = 1.0 - smoothstep01((d - tr * 0.58) / (tr * 0.52));
+        let d0 = (lx - tx).hypot(lz - tz);
+        let d_sun = (lx - tx - 0.55 * sh_lx).hypot(lz - tz - 0.55 * sh_lz);
+        let d = d0.min(d_sun * 0.96);
+        let pool = 1.0 - smoothstep01((d - tr * 0.54) / (tr * 0.52));
         canopy_shade = canopy_shade.max(pool);
     }
 
+    let left_grove =
+        1.0 - smoothstep01((((lx + 21.0) / 23.0).hypot((lz + 4.0) / 25.0) - 0.50) / 0.60);
+    let right_grove =
+        1.0 - smoothstep01((((lx - 21.5) / 23.0).hypot((lz + 2.0) / 25.0) - 0.50) / 0.60);
+    let grove_understory = left_grove.max(right_grove) * 0.72;
+
     let mut shrub_shade = 0.0_f32;
     for &(sx, sz, sr) in &[
-        (-9.5_f32, 18.0_f32, 5.2_f32),
-        (10.5, 16.5, 5.2),
-        (-20.0, 3.5, 5.2),
-        (19.5, 5.0, 5.2),
-        (-31.0, 33.0, 5.0),
-        (30.5, 32.0, 5.0),
-        (-34.0, 24.5, 4.8),
-        (33.5, 22.5, 4.8),
-        (-29.5, -11.5, 4.6),
-        (30.5, -10.5, 4.6),
+        (-9.5_f32, 18.0_f32, 8.2_f32),
+        (10.5, 16.5, 8.2),
+        (-20.0, 3.5, 8.4),
+        (19.5, 5.0, 8.4),
+        (-31.0, 33.0, 8.0),
+        (30.5, 32.0, 8.0),
+        (-34.0, 24.5, 7.8),
+        (33.5, 22.5, 7.8),
+        (-29.5, -11.5, 7.6),
+        (30.5, -10.5, 7.6),
+        (-11.5, 41.0, 7.0),
+        (12.5, 40.0, 7.0),
+        (-9.8, 2.5, 5.8),
+        (9.6, 3.2, 5.8),
     ] {
-        let d = (lx - sx).hypot(lz - sz);
-        let pool = 1.0 - smoothstep01((d - sr * 0.45) / (sr * 0.65));
+        let d0 = (lx - sx).hypot(lz - sz);
+        let d_sun = (lx - sx - 0.35 * sh_lx).hypot(lz - sz - 0.35 * sh_lz);
+        let d = d0.min(d_sun);
+        let pool = 1.0 - smoothstep01((d - sr * 0.40) / (sr * 0.64));
         shrub_shade = shrub_shade.max(pool);
     }
 
-    let bridgehead_sun = (1.0 - smoothstep01((across_8 - 12.0) / 24.0))
-        * (1.0 - smoothstep01((radial_t - 0.36) / 0.28));
+    let wall_moss = (1.0 - smoothstep01((lx.abs() - 10.5) / 5.5))
+        * (1.0 - smoothstep01(((lz + 24.0).abs() - 2.2) / 4.8))
+        * 0.86;
+
+    let bridgehead_sun = (1.0 - smoothstep01((across_8 - 14.0) / 24.0))
+        * (1.0 - smoothstep01((radial_t - 0.42) / 0.30));
 
     let prom_r = TOTEM_RING_RADIUS - 24.0 * ops::sin_cos(std::f32::consts::PI * sector_frac).0;
     let prom_dist = (r - prom_r).abs();
-    let prom_sun = (1.0 - smoothstep01((prom_dist - 4.5) / 10.0)) * 0.42;
-    let prom_wear = (1.0 - smoothstep01((prom_dist - 2.2) / 3.6)) * 0.54;
+    let prom_sun = (1.0 - smoothstep01((prom_dist - 5.5) / 13.5)) * 0.72;
+    let prom_wear = (1.0 - smoothstep01((prom_dist - 2.2) / 3.6)) * 0.56;
 
-    let cliff_rim_moss = smoothstep01((radial_t - 0.80) / 0.19);
+    let rim_scallop = 0.045 * ops::sin_cos(arch_theta * 11.0 + 0.4).0
+        + 0.030 * ops::sin_cos(arch_theta * 19.0 - 0.7).1;
+    let cliff_rim_moss = smoothstep01((radial_t + rim_scallop - 0.73) / 0.23);
     let canal_verge = if r_inner > 1.0 {
-        smoothstep01((0.10 - radial_t) / 0.10) * (1.0 - bridgehead_sun * 0.78)
+        smoothstep01((0.12 - radial_t) / 0.12) * (1.0 - bridgehead_sun * 0.84)
     } else {
         0.0
     };
@@ -814,30 +833,51 @@ fn meadow_color_at(x: f32, z: f32, r_inner: f32, r_outer: f32) -> [f32; 4] {
     } else {
         0.0
     };
-    let shrine_apron = (1.0 - smoothstep01((shrine_dist - 19.5) / 7.5)) * 0.94;
+    let path_sun = if r <= TOTEM_RING_RADIUS + 8.0 {
+        (1.0 - smoothstep01((across_8 - 6.5) / 15.5)) * 0.76
+    } else {
+        0.0
+    };
+    let shrine_apron = (1.0 - smoothstep01((shrine_dist - 19.5) / 7.2)) * 0.94;
     let shrine_border = (1.0 - ((shrine_dist - 22.5).abs() / 3.0).min(1.0)) * 0.55;
+    let shrine_moss_collar = smoothstep01((shrine_dist - 19.5) / 3.5)
+        * (1.0 - smoothstep01((shrine_dist - 25.5) / 10.5))
+        * (1.0 - path_wear * 0.82)
+        * 0.90;
     let wear = path_wear.max(shrine_apron).max(prom_wear);
 
-    let sunlit_emerald_clearing = Vec3::new(0.285, 0.725, 0.112);
-    let crisp_meadow_emerald = Vec3::new(0.182, 0.615, 0.098);
-    let localized_canopy_moss = Vec3::new(0.028, 0.235, 0.062);
-    let deep_cliff_rim_moss = Vec3::new(0.022, 0.185, 0.052);
+    let dapple =
+        0.5 + 0.5 * ops::sin_cos(x * 0.075 + z * 0.068).0 * ops::sin_cos(x * 0.052 - z * 0.082).1;
+
+    let sunlit_emerald_gold = Vec3::new(0.275, 0.625, 0.068);
+    let warm_clearing_grass = Vec3::new(0.172, 0.482, 0.054);
+    let mid_meadow_turf = Vec3::new(0.094, 0.320, 0.042);
+    let deep_forest_moss = Vec3::new(0.010, 0.082, 0.020);
+    let abyssal_rim_moss = Vec3::new(0.007, 0.062, 0.017);
     let warm_sand_apron = Vec3::new(0.640, 0.460, 0.248);
     let apron_trim_earth = Vec3::new(0.390, 0.265, 0.140);
 
-    let clearing_sun =
-        (0.32 * (1.0 - radial_t * 0.55) + bridgehead_sun * 0.55 + prom_sun).clamp(0.0, 0.92);
-    let localized_shade = (canopy_shade * 0.92).max(shrub_shade * 0.76);
+    let open_sun = (0.36 * (1.0 - radial_t * 0.52)
+        + bridgehead_sun * 0.68
+        + prom_sun
+        + path_sun
+        + 0.18 * dapple)
+        .clamp(0.0, 1.0);
+    let localized_shade = canopy_shade
+        .max(shrub_shade * 0.92)
+        .max(grove_understory)
+        .max(wall_moss)
+        .max(shrine_moss_collar)
+        .clamp(0.0, 1.0);
 
-    let grass = crisp_meadow_emerald
+    let lit_grass = mid_meadow_turf
+        .lerp(warm_clearing_grass, (open_sun * 1.15).clamp(0.0, 1.0))
+        .lerp(sunlit_emerald_gold, open_sun.powf(1.35));
+    let grass = lit_grass
+        .lerp(deep_forest_moss, (localized_shade * 0.96).clamp(0.0, 0.96))
         .lerp(
-            sunlit_emerald_clearing,
-            clearing_sun * (1.0 - localized_shade),
-        )
-        .lerp(localized_canopy_moss, localized_shade)
-        .lerp(
-            deep_cliff_rim_moss,
-            (cliff_rim_moss * 0.88 + canal_verge * 0.36).clamp(0.0, 0.90),
+            abyssal_rim_moss,
+            (cliff_rim_moss * 0.92 + canal_verge * 0.54).clamp(0.0, 0.94),
         );
 
     let earth = warm_sand_apron.lerp(apron_trim_earth, shrine_border);
@@ -1109,10 +1149,10 @@ fn setup(
     art.marble_stone = matte_material(&mut materials, 244, 238, 230, 0.46);
     art.jade_leaf = matte_material(&mut materials, 44, 196, 84, 0.52);
     art.villager_skin = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(255, 220, 184),
-        emissive: LinearRgba::rgb(0.28, 0.17, 0.10),
-        perceptual_roughness: 0.52,
-        reflectance: 0.28,
+        base_color: Color::srgb_u8(255, 198, 150),
+        emissive: LinearRgba::rgb(0.22, 0.09, 0.04),
+        perceptual_roughness: 0.62,
+        reflectance: 0.18,
         ..default()
     });
     art.villager_boot = matte_material(&mut materials, 68, 38, 22, 0.82);
@@ -1234,8 +1274,8 @@ fn spawn_static_archipelago(
 
     let meadow_turf = materials.add(StandardMaterial {
         base_color: Color::WHITE,
-        perceptual_roughness: 0.86,
-        reflectance: 0.22,
+        perceptual_roughness: 0.88,
+        reflectance: 0.16,
         ..default()
     });
     commands.spawn((
@@ -1244,8 +1284,8 @@ fn spawn_static_archipelago(
             ARENA_RADIUS,
             0.0,
             -3.0,
-            76,
-            320,
+            96,
+            360,
         ))),
         MeshMaterial3d(meadow_turf),
     ));
@@ -2871,8 +2911,12 @@ mod tests {
             for deg in (0..360).step_by(5) {
                 let (s, c) = ops::sin_cos((deg as f32).to_radians());
                 let dir = Vec2::new(c, s);
-                for y in [-56.0_f32, 0.0] {
-                    let spot = ground(centre + dir * ARENA_RADIUS) + Vec3::Y * y;
+                for (rad, y) in [
+                    (ARENA_RADIUS, 0.0_f32),
+                    (ARENA_RADIUS, -56.0),
+                    (150.0, -68.0),
+                ] {
+                    let spot = ground(centre + dir * rad) + Vec3::Y * y;
                     let (ndc, _, depth) = project_pixel(&view_from_world, &persp, vp, spot);
                     assert!(depth > persp.near && depth < persp.far);
                     assert!(ndc.x.abs() <= 1.0 && ndc.y.abs() <= 1.0);
@@ -3078,8 +3122,10 @@ mod tests {
         for deg in (0..360).step_by(10) {
             let (s, c) = ops::sin_cos((deg as f32).to_radians());
             let rim = ground(centre + Vec2::new(c, s) * ARENA_RADIUS);
+            let crag = ground(centre + Vec2::new(c, s) * 150.0);
             spots.push(rim);
             spots.push(rim + Vec3::Y * -56.0);
+            spots.push(crag + Vec3::Y * -68.0);
         }
         for rank in 0..8 {
             let (pos, _, scale) = pantheon_throne_pose(rank, 8);
@@ -3238,7 +3284,7 @@ mod tests {
             let geom_n = (pts[1] - pts[0]).cross(pts[2] - pts[0]);
             assert!(geom_n.length() > 1e-6, "degenerate cliff tri {idx}");
             let centroid = (pts[0] + pts[1] + pts[2]) / 3.0;
-            let spine = Vec3::new(0.0, centroid.y.clamp(-52.0, -1.0), 0.0);
+            let spine = Vec3::new(0.0, centroid.y.clamp(-68.0, -1.0), 0.0);
             let outward = centroid - spine;
             assert!(
                 geom_n.dot(outward) > 0.0,
@@ -3770,8 +3816,8 @@ mod tests {
             23.6_f32.to_radians(),
         ));
         let plaza_shrine_lens = Some((
-            Vec3::new(-118.0, 236.0, 545.0),
-            Vec3::new(4.0, -4.0, 74.0),
+            Vec3::new(-112.0, 240.0, 552.0),
+            Vec3::new(0.0, 4.0, 62.0),
             26.5_f32.to_radians(),
         ));
 
@@ -3961,9 +4007,9 @@ mod tests {
                         world.mortals[1].score = 150;
                         world.mortals[2].score = 115;
 
-                        let beam_left = centre + Vec2::new(-58.0, 14.0);
-                        let beam_front = centre + Vec2::new(4.0, -40.0);
-                        let beam_right = centre + Vec2::new(58.0, 18.0);
+                        let beam_left = centre + Vec2::new(-74.0, -14.0);
+                        let beam_upper = centre + Vec2::new(0.0, 56.0);
+                        let beam_right = centre + Vec2::new(74.0, -12.0);
                         world.blessings = vec![
                             BlessingBeam {
                                 pos: beam_left,
@@ -3971,7 +4017,7 @@ mod tests {
                                 remaining: BLESS_BEAM_TICKS - 4,
                             },
                             BlessingBeam {
-                                pos: beam_front,
+                                pos: beam_upper,
                                 deity: 6,
                                 remaining: BLESS_BEAM_TICKS - 3,
                             },
@@ -3985,22 +4031,22 @@ mod tests {
                             world.deities[d].bless_cd = BLESS_COOLDOWN - 3;
                         }
                         world.deities[4].cursor = beam_left;
-                        world.deities[0].cursor = beam_front;
-                        world.deities[6].cursor = beam_right;
+                        world.deities[6].cursor = beam_upper;
+                        world.deities[0].cursor = beam_right;
                         world.smites.clear();
 
                         for (pos, deity, age) in [
                             (beam_left + Vec2::new(-10.0, -8.0), 4, 4),
                             (beam_left + Vec2::new(12.0, 9.0), 4, 9),
                             (beam_left + Vec2::new(4.0, -16.0), 4, 15),
-                            (beam_front + Vec2::new(-12.0, -6.0), 0, 5),
-                            (beam_front + Vec2::new(13.0, -8.0), 0, 10),
-                            (beam_front + Vec2::new(0.0, 12.0), 0, 14),
+                            (beam_upper + Vec2::new(-12.0, -6.0), 6, 5),
+                            (beam_upper + Vec2::new(13.0, -8.0), 6, 10),
+                            (beam_upper + Vec2::new(0.0, 12.0), 6, 14),
                             (beam_right + Vec2::new(-11.0, -9.0), 0, 7),
                             (beam_right + Vec2::new(10.0, 11.0), 0, 12),
-                            (beam_right + Vec2::new(14.0, -12.0), 6, 17),
-                            (centre + Vec2::new(-18.0, 24.0), 1, 22),
-                            (centre + Vec2::new(24.0, -28.0), 7, 17),
+                            (beam_right + Vec2::new(14.0, -12.0), 0, 17),
+                            (centre + Vec2::new(-18.0, -22.0), 1, 22),
+                            (centre + Vec2::new(22.0, -26.0), 7, 17),
                         ] {
                             world.fruits.push(Fruit {
                                 pos,
@@ -4011,18 +4057,18 @@ mod tests {
                         }
 
                         let trail_specs = [
-                            (0, beam_front.lerp(totem_spots[0], 0.34), 0, 0),
-                            (1, beam_left.lerp(totem_spots[4], 0.38), 4, 4),
+                            (0, centre + Vec2::new(-6.0, -44.0), 6, 6),
+                            (1, beam_left.lerp(totem_spots[4], 0.36), 4, 4),
                             (2, beam_right.lerp(totem_spots[0], 0.36), 0, 0),
-                            (3, beam_front.lerp(totem_spots[6], 0.56), 6, 0),
-                            (4, beam_front.lerp(totem_spots[6], 0.78), 6, 6),
+                            (3, centre + Vec2::new(20.0, -34.0), 7, 0),
+                            (4, centre + Vec2::new(-24.0, -32.0), 5, 4),
                             (5, beam_left.lerp(totem_spots[4], 0.62), 4, 4),
-                            (6, beam_left.lerp(totem_spots[5], 0.52), 5, 4),
+                            (6, beam_left.lerp(totem_spots[5], 0.50), 5, 4),
                             (7, beam_right.lerp(totem_spots[0], 0.60), 0, 0),
                             (8, beam_right.lerp(totem_spots[7], 0.50), 7, 0),
-                            (9, centre + radials[7] * 126.0, 7, 7),
+                            (9, beam_upper.lerp(totem_spots[2], 0.42), 2, 6),
                             (10, centre + radials[5] * 126.0, 5, 6),
-                            (11, centre + radials[1] * 124.0, 1, 1),
+                            (11, centre + radials[7] * 124.0, 7, 0),
                         ];
                         for (idx, pos, goal_d, fruit_d) in trail_specs {
                             stage_mortal(
@@ -4075,7 +4121,7 @@ mod tests {
                         world.mortals[8].score = 110;
 
                         world.blessings.clear();
-                        let bolt_pos = centre + Vec2::new(-38.0, -18.0);
+                        let bolt_pos = centre + Vec2::new(-60.0, -14.0);
                         let tele_pos = centre + Vec2::new(56.0, -22.0);
                         world.deities[3].cursor = bolt_pos;
                         world.deities[6].cursor = tele_pos;
@@ -4210,9 +4256,9 @@ mod tests {
                         world.mortals[1].score = 165;
                         world.mortals[2].score = 125;
 
-                        let mosaic_beam = centre + Vec2::new(12.0, -18.0);
-                        let fg_tele = centre + Vec2::new(-48.0, -56.0);
-                        let fg_bolt = centre + Vec2::new(56.0, -44.0);
+                        let mosaic_beam = centre + Vec2::new(42.0, 32.0);
+                        let fg_tele = centre + Vec2::new(46.0, -54.0);
+                        let fg_bolt = centre + Vec2::new(-44.0, -10.0);
                         world.blessings = vec![BlessingBeam {
                             pos: mosaic_beam,
                             deity: 0,

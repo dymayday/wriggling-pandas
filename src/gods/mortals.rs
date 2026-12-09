@@ -392,10 +392,10 @@ pub(crate) fn init_mortal_materials(materials: &mut Assets<StandardMaterial>) ->
             ..default()
         }),
         chibi_face_skin: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(255, 220, 184),
-            emissive: LinearRgba::rgb(0.34, 0.21, 0.12),
-            perceptual_roughness: 0.50,
-            reflectance: 0.30,
+            base_color: Color::srgb_u8(255, 198, 150),
+            emissive: LinearRgba::rgb(0.24, 0.10, 0.04),
+            perceptual_roughness: 0.62,
+            reflectance: 0.18,
             ..default()
         }),
         hood_brim_ivory: materials.add(StandardMaterial {
@@ -406,19 +406,19 @@ pub(crate) fn init_mortal_materials(materials: &mut Assets<StandardMaterial>) ->
             ..default()
         }),
         eye_espresso: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(22, 10, 8),
+            base_color: Color::srgb_u8(8, 3, 2),
             unlit: true,
             ..default()
         }),
         cheek_blush: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(252, 126, 138),
-            emissive: LinearRgba::rgb(0.28, 0.06, 0.08),
-            perceptual_roughness: 0.46,
+            base_color: Color::srgb_u8(242, 86, 104),
+            emissive: LinearRgba::rgb(0.26, 0.04, 0.06),
+            perceptual_roughness: 0.48,
             ..default()
         }),
         happy_mouth_coral: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(236, 74, 72),
-            emissive: LinearRgba::rgb(0.30, 0.05, 0.04),
+            base_color: Color::srgb_u8(224, 54, 58),
+            emissive: LinearRgba::rgb(0.26, 0.04, 0.03),
             perceptual_roughness: 0.46,
             ..default()
         }),
@@ -890,22 +890,22 @@ pub(crate) fn spawn_mortal_slot(commands: &mut Commands, art: &Art, slot: usize)
                             head.spawn((
                                 Mesh3d(art.block.clone()),
                                 MeshMaterial3d(mmat.eye_espresso.clone()),
-                                Transform::from_xyz(side * 1.16, 1.98, -4.06)
-                                    .with_scale(Vec3::new(0.86, 1.08, 0.24)),
+                                Transform::from_xyz(side * 1.18, 2.02, -4.08)
+                                    .with_scale(Vec3::new(1.25, 1.56, 0.26)),
                                 NotShadowCaster,
                             ));
                             head.spawn((
                                 Mesh3d(art.block.clone()),
                                 MeshMaterial3d(mmat.eye_catchlight.clone()),
-                                Transform::from_xyz(side * 1.30, 2.24, -4.16)
-                                    .with_scale(Vec3::new(0.28, 0.28, 0.14)),
+                                Transform::from_xyz(side * 1.38, 2.38, -4.22)
+                                    .with_scale(Vec3::new(0.30, 0.30, 0.14)),
                                 NotShadowCaster,
                             ));
                             head.spawn((
                                 Mesh3d(art.block.clone()),
                                 MeshMaterial3d(mmat.cheek_blush.clone()),
-                                Transform::from_xyz(side * 1.62, 1.18, -4.05)
-                                    .with_scale(Vec3::new(0.78, 0.48, 0.22)),
+                                Transform::from_xyz(side * 1.54, 1.00, -4.07)
+                                    .with_scale(Vec3::new(0.92, 0.54, 0.22)),
                                 NotShadowCaster,
                             ));
                         }
@@ -922,25 +922,25 @@ pub(crate) fn spawn_mortal_slot(commands: &mut Commands, art: &Art, slot: usize)
                             expr.spawn((
                                 Mesh3d(art.block.clone()),
                                 MeshMaterial3d(mmat.eye_espresso.clone()),
-                                Transform::from_xyz(0.0, 0.84, -4.06)
-                                    .with_scale(Vec3::new(0.98, 0.32, 0.22)),
+                                Transform::from_xyz(0.0, 0.70, -4.08)
+                                    .with_scale(Vec3::new(1.14, 0.42, 0.24)),
                                 NotShadowCaster,
                             ));
                             for side in [-1.0_f32, 1.0] {
                                 expr.spawn((
                                     Mesh3d(art.block.clone()),
                                     MeshMaterial3d(mmat.eye_espresso.clone()),
-                                    Transform::from_xyz(side * 0.58, 0.98, -4.06)
-                                        .with_rotation(Quat::from_rotation_z(-side * 0.44))
-                                        .with_scale(Vec3::new(0.48, 0.28, 0.22)),
+                                    Transform::from_xyz(side * 0.68, 0.88, -4.08)
+                                        .with_rotation(Quat::from_rotation_z(-side * 0.48))
+                                        .with_scale(Vec3::new(0.58, 0.38, 0.24)),
                                     NotShadowCaster,
                                 ));
                                 expr.spawn((
                                     Mesh3d(art.block.clone()),
                                     MeshMaterial3d(mmat.hem_chestnut.clone()),
-                                    Transform::from_xyz(side * 1.18, 2.86, -4.06)
+                                    Transform::from_xyz(side * 1.18, 3.06, -4.08)
                                         .with_rotation(Quat::from_rotation_z(-side * 0.10))
-                                        .with_scale(Vec3::new(0.98, 0.26, 0.22)),
+                                        .with_scale(Vec3::new(1.06, 0.28, 0.22)),
                                     NotShadowCaster,
                                 ));
                             }
@@ -958,32 +958,32 @@ pub(crate) fn spawn_mortal_slot(commands: &mut Commands, art: &Art, slot: usize)
                             expr.spawn((
                                 Mesh3d(art.block.clone()),
                                 MeshMaterial3d(mmat.eye_espresso.clone()),
-                                Transform::from_xyz(0.0, 0.96, -4.06)
-                                    .with_scale(Vec3::new(1.42, 0.34, 0.22)),
+                                Transform::from_xyz(0.0, 0.90, -4.08)
+                                    .with_scale(Vec3::new(1.48, 0.40, 0.24)),
                                 NotShadowCaster,
                             ));
                             expr.spawn((
                                 Mesh3d(art.block.clone()),
                                 MeshMaterial3d(mmat.happy_mouth_coral.clone()),
-                                Transform::from_xyz(0.0, 0.72, -4.05)
-                                    .with_scale(Vec3::new(1.18, 0.52, 0.22)),
+                                Transform::from_xyz(0.0, 0.62, -4.07)
+                                    .with_scale(Vec3::new(1.24, 0.56, 0.22)),
                                 NotShadowCaster,
                             ));
                             for side in [-1.0_f32, 1.0] {
                                 expr.spawn((
                                     Mesh3d(art.block.clone()),
                                     MeshMaterial3d(mmat.eye_espresso.clone()),
-                                    Transform::from_xyz(side * 0.76, 1.08, -4.06)
+                                    Transform::from_xyz(side * 0.80, 1.04, -4.08)
                                         .with_rotation(Quat::from_rotation_z(-side * 0.48))
-                                        .with_scale(Vec3::new(0.52, 0.30, 0.22)),
+                                        .with_scale(Vec3::new(0.58, 0.36, 0.24)),
                                     NotShadowCaster,
                                 ));
                                 expr.spawn((
                                     Mesh3d(art.block.clone()),
                                     MeshMaterial3d(mmat.hem_chestnut.clone()),
-                                    Transform::from_xyz(side * 1.18, 2.96, -4.06)
-                                        .with_rotation(Quat::from_rotation_z(side * 0.18))
-                                        .with_scale(Vec3::new(1.04, 0.28, 0.22)),
+                                    Transform::from_xyz(side * 1.18, 3.10, -4.08)
+                                        .with_rotation(Quat::from_rotation_z(side * 0.16))
+                                        .with_scale(Vec3::new(1.10, 0.30, 0.22)),
                                     NotShadowCaster,
                                 ));
                             }
@@ -1001,24 +1001,24 @@ pub(crate) fn spawn_mortal_slot(commands: &mut Commands, art: &Art, slot: usize)
                             expr.spawn((
                                 Mesh3d(art.block.clone()),
                                 MeshMaterial3d(mmat.eye_espresso.clone()),
-                                Transform::from_xyz(0.0, 0.84, -4.06)
-                                    .with_scale(Vec3::new(0.88, 1.08, 0.24)),
+                                Transform::from_xyz(0.0, 0.72, -4.08)
+                                    .with_scale(Vec3::new(0.92, 1.06, 0.24)),
                                 NotShadowCaster,
                             ));
                             expr.spawn((
                                 Mesh3d(art.block.clone()),
                                 MeshMaterial3d(mmat.happy_mouth_coral.clone()),
-                                Transform::from_xyz(0.0, 0.78, -4.12)
-                                    .with_scale(Vec3::new(0.46, 0.50, 0.16)),
+                                Transform::from_xyz(0.0, 0.68, -4.14)
+                                    .with_scale(Vec3::new(0.48, 0.52, 0.16)),
                                 NotShadowCaster,
                             ));
                             for side in [-1.0_f32, 1.0] {
                                 expr.spawn((
                                     Mesh3d(art.block.clone()),
                                     MeshMaterial3d(mmat.eye_espresso.clone()),
-                                    Transform::from_xyz(side * 1.16, 2.98, -4.06)
-                                        .with_rotation(Quat::from_rotation_z(-side * 0.38))
-                                        .with_scale(Vec3::new(1.08, 0.30, 0.22)),
+                                    Transform::from_xyz(side * 1.16, 3.10, -4.08)
+                                        .with_rotation(Quat::from_rotation_z(-side * 0.34))
+                                        .with_scale(Vec3::new(1.12, 0.32, 0.22)),
                                     NotShadowCaster,
                                 ));
                             }
