@@ -13,6 +13,7 @@ const NEBULA_SKY_SHADER: Handle<Shader> = uuid_handle!("8c3f1d90-4a7e-4b2c-9f05-
 const CRYSTAL_SHADER: Handle<Shader> = uuid_handle!("4a91e30c-7b52-4d18-a6e4-91c2b3d4e5f6");
 const PORTAL_VORTEX_SHADER: Handle<Shader> = uuid_handle!("7e24b8f1-1c93-4e0a-8d72-53a4c6e8f012");
 const BOUNDARY_FIELD_SHADER: Handle<Shader> = uuid_handle!("2d68a5c3-9f14-4b7e-b209-84e1d3c5a7b9");
+const GLASS_DOME_SHADER: Handle<Shader> = uuid_handle!("9b4e2f71-6d38-4a9c-8e15-3c7f1a2d8b4e");
 
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 pub struct NebulaSkyMaterial {
@@ -217,6 +218,60 @@ impl Material for BoundaryFieldMaterial {
     }
 }
 
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct GlassDomeMaterial {
+    #[uniform(0)]
+    pub tint_color: LinearRgba,
+    #[uniform(0)]
+    pub rim_color: LinearRgba,
+    #[uniform(0)]
+    pub edge_color: LinearRgba,
+    #[uniform(0)]
+    pub params: Vec4,
+}
+
+impl Default for GlassDomeMaterial {
+    fn default() -> Self {
+        Self {
+            tint_color: LinearRgba::rgb(0.16, 0.56, 1.05),
+            rim_color: LinearRgba::rgb(0.42, 0.96, 1.45),
+            edge_color: LinearRgba::rgb(0.55, 0.92, 1.25),
+            params: Vec4::new(2.35, 0.055, 0.08, 1.18),
+        }
+    }
+}
+
+impl Material for GlassDomeMaterial {
+    fn fragment_shader() -> ShaderRef {
+        GLASS_DOME_SHADER.into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Premultiplied
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn specialize(
+        _pipeline: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        descriptor.primitive.cull_mode = Some(Face::Back);
+        if let Some(depth_stencil) = descriptor.depth_stencil.as_mut() {
+            depth_stencil.depth_write_enabled = Some(false);
+        }
+        Ok(())
+    }
+}
+
 pub fn register_materials(app: &mut App) {
     if app.is_plugin_added::<AssetPlugin>() {
         if let Some(mut shaders) = app.world_mut().get_resource_mut::<Assets<Shader>>() {
@@ -248,17 +303,26 @@ pub fn register_materials(app: &mut App) {
                     "wriggling_pandas/brains/shaders/boundary_field.wgsl",
                 ),
             );
+            let _ = shaders.insert(
+                GLASS_DOME_SHADER.id(),
+                Shader::from_wgsl(
+                    include_str!("shaders/glass_dome.wgsl"),
+                    "wriggling_pandas/brains/shaders/glass_dome.wgsl",
+                ),
+            );
         }
         app.add_plugins((
             MaterialPlugin::<NebulaSkyMaterial>::default(),
             MaterialPlugin::<CrystalMaterial>::default(),
             MaterialPlugin::<PortalVortexMaterial>::default(),
             MaterialPlugin::<BoundaryFieldMaterial>::default(),
+            MaterialPlugin::<GlassDomeMaterial>::default(),
         ));
     } else {
         app.init_resource::<Assets<NebulaSkyMaterial>>()
             .init_resource::<Assets<CrystalMaterial>>()
             .init_resource::<Assets<PortalVortexMaterial>>()
-            .init_resource::<Assets<BoundaryFieldMaterial>>();
+            .init_resource::<Assets<BoundaryFieldMaterial>>()
+            .init_resource::<Assets<GlassDomeMaterial>>();
     }
 }

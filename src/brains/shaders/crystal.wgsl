@@ -100,15 +100,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let rim_tint = vec3<f32>(0.98, 0.36, 1.0);
     let vortex_tint = vec3<f32>(0.14, 0.90, 1.0);
 
-    var color = albedo * (ambient + key_tint * (0.20 * key_wrap + 0.85 * key_ndotl));
-    color += albedo * rim_tint * rim_ndotl * 0.56;
-    color += albedo * vortex_tint * vortex_ndotl * 1.10;
-    color += mat.tip_color.rgb * (vein * 0.22 * (0.22 + 0.78 * grad));
-    color += (key_tint * key_spec + rim_tint * rim_spec) * (0.48 + 0.52 * grad);
-    color += mat.rim_color.rgb * fresnel * rim_strength * (0.36 + 0.64 * grad);
-    color += mat.tip_color.rgb * pow(smoothstep(0.56, 1.0, h), 1.9) * tip_glow;
+    var color = albedo * (ambient + key_tint * (0.24 * key_wrap + 0.90 * key_ndotl));
+    color += albedo * rim_tint * rim_ndotl * 0.64;
+    color += albedo * vortex_tint * vortex_ndotl * 1.18;
+    color += mat.tip_color.rgb * (vein * 0.28 * (0.26 + 0.74 * grad));
+    color += (key_tint * key_spec + rim_tint * rim_spec) * (0.54 + 0.46 * grad);
+    color += mat.rim_color.rgb * fresnel * rim_strength * 1.22 * (0.40 + 0.60 * grad);
+    color += mat.tip_color.rgb * pow(smoothstep(0.50, 1.0, h), 1.8) * tip_glow * 1.24;
 
-    color = min(color, vec3<f32>(1.24));
+    color = min(color, vec3<f32>(1.46));
 
     let fog_t = clamp((dist - 680.0) / (2350.0 - 680.0), 0.0, 1.0);
     let fog_color = vec3<f32>(0.0024, 0.0016, 0.0112);

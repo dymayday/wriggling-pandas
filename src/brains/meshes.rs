@@ -6,10 +6,29 @@ use bevy::prelude::*;
 
 type Vertex = (Vec3, [f32; 2]);
 
+const TRI_BARY: [[f32; 4]; 3] = [
+    [1.0, 0.0, 0.0, 1.0],
+    [0.0, 1.0, 0.0, 1.0],
+    [0.0, 0.0, 1.0, 1.0],
+];
+
+const QUAD_TRI1_BARY: [[f32; 4]; 3] = [
+    [1.0, 1.0, 0.0, 1.0],
+    [0.0, 1.0, 0.0, 1.0],
+    [0.0, 1.0, 1.0, 1.0],
+];
+
+const QUAD_TRI2_BARY: [[f32; 4]; 3] = [
+    [1.0, 1.0, 0.0, 1.0],
+    [0.0, 1.0, 1.0, 1.0],
+    [0.0, 1.0, 0.0, 1.0],
+];
+
 struct FlatMeshBuilder {
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     uvs: Vec<[f32; 2]>,
+    colors: Option<Vec<[f32; 4]>>,
 }
 
 impl FlatMeshBuilder {
@@ -19,16 +38,43 @@ impl FlatMeshBuilder {
             positions: Vec::with_capacity(verts),
             normals: Vec::with_capacity(verts),
             uvs: Vec::with_capacity(verts),
+            colors: None,
         }
     }
 
-    fn push_tri(&mut self, verts: [Vertex; 3], outward: Vec3) {
+    fn with_barycentric_capacity(triangles: usize) -> Self {
+        let verts = triangles * 3;
+        Self {
+            positions: Vec::with_capacity(verts),
+            normals: Vec::with_capacity(verts),
+            uvs: Vec::with_capacity(verts),
+            colors: Some(Vec::with_capacity(verts)),
+        }
+    }
+
+    fn push_tri_bary(&mut self, verts: [Vertex; 3], bary: [[f32; 4]; 3], outward: Vec3) {
         let [(a, uv_a), (b, uv_b), (c, uv_c)] = verts;
         let raw_n = (b - a).cross(c - a);
-        let (p1, p2, u1, u2, n) = if raw_n.dot(outward) >= 0.0 {
-            (b, c, uv_b, uv_c, raw_n.normalize_or_zero())
+        let (p1, p2, u1, u2, c1, c2, n) = if raw_n.dot(outward) >= 0.0 {
+            (
+                b,
+                c,
+                uv_b,
+                uv_c,
+                bary[1],
+                bary[2],
+                raw_n.normalize_or_zero(),
+            )
         } else {
-            (c, b, uv_c, uv_b, (-raw_n).normalize_or_zero())
+            (
+                c,
+                b,
+                uv_c,
+                uv_b,
+                bary[2],
+                bary[1],
+                (-raw_n).normalize_or_zero(),
+            )
         };
         let n_arr = n.to_array();
         self.positions.push(a.to_array());
@@ -40,12 +86,21 @@ impl FlatMeshBuilder {
         self.uvs.push(uv_a);
         self.uvs.push(u1);
         self.uvs.push(u2);
+        if let Some(colors) = &mut self.colors {
+            colors.push(bary[0]);
+            colors.push(c1);
+            colors.push(c2);
+        }
+    }
+
+    fn push_tri(&mut self, verts: [Vertex; 3], outward: Vec3) {
+        self.push_tri_bary(verts, TRI_BARY, outward);
     }
 
     fn push_quad(&mut self, verts: [Vertex; 4], outward: Vec3) {
         let [a, b, c, d] = verts;
-        self.push_tri([a, b, c], outward);
-        self.push_tri([a, c, d], outward);
+        self.push_tri_bary([a, b, c], QUAD_TRI1_BARY, outward);
+        self.push_tri_bary([a, c, d], QUAD_TRI2_BARY, outward);
     }
 
     fn finish(self) -> Mesh {
@@ -56,6 +111,9 @@ impl FlatMeshBuilder {
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.positions);
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals);
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs);
+        if let Some(colors) = self.colors {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+        }
         mesh
     }
 }
@@ -328,6 +386,307 @@ pub fn portal_ring_mesh(segments: usize, major_r: f32, tube_w: f32, tube_h: f32)
     builder.finish()
 }
 
+fn sphere_uv(p: Vec3) -> [f32; 2] {
+    let u = p.z.atan2(p.x) / TAU + 0.5;
+    let v = (p.y * 0.5 + 0.5).clamp(0.0, 1.0);
+    [u, v]
+}
+
+fn subdivided_icosphere_mesh(subdivisions: u32, with_barycentric: bool) -> Mesh {
+    let phi = (1.0 + 5.0_f32.sqrt()) * 0.5;
+    let base_verts = [
+        Vec3::new(-1.0, phi, 0.0).normalize(),
+        Vec3::new(1.0, phi, 0.0).normalize(),
+        Vec3::new(-1.0, -phi, 0.0).normalize(),
+        Vec3::new(1.0, -phi, 0.0).normalize(),
+        Vec3::new(0.0, -1.0, phi).normalize(),
+        Vec3::new(0.0, 1.0, phi).normalize(),
+        Vec3::new(0.0, -1.0, -phi).normalize(),
+        Vec3::new(0.0, 1.0, -phi).normalize(),
+        Vec3::new(phi, 0.0, -1.0).normalize(),
+        Vec3::new(phi, 0.0, 1.0).normalize(),
+        Vec3::new(-phi, 0.0, -1.0).normalize(),
+        Vec3::new(-phi, 0.0, 1.0).normalize(),
+    ];
+    const BASE_FACES: [[usize; 3]; 20] = [
+        [0, 11, 5],
+        [0, 5, 1],
+        [0, 1, 7],
+        [0, 7, 10],
+        [0, 10, 11],
+        [1, 5, 9],
+        [5, 11, 4],
+        [11, 10, 2],
+        [10, 7, 6],
+        [7, 1, 8],
+        [3, 9, 4],
+        [3, 4, 2],
+        [3, 2, 6],
+        [3, 6, 8],
+        [3, 8, 9],
+        [4, 9, 5],
+        [2, 4, 11],
+        [6, 2, 10],
+        [8, 6, 7],
+        [9, 8, 1],
+    ];
+
+    let mut tris: Vec<[Vec3; 3]> = BASE_FACES
+        .iter()
+        .map(|&[i, j, k]| [base_verts[i], base_verts[j], base_verts[k]])
+        .collect();
+
+    for _ in 0..subdivisions {
+        let mut next = Vec::with_capacity(tris.len() * 4);
+        for [a, b, c] in tris {
+            let ab = (a + b).normalize();
+            let bc = (b + c).normalize();
+            let ca = (c + a).normalize();
+            next.push([a, ab, ca]);
+            next.push([b, bc, ab]);
+            next.push([c, ca, bc]);
+            next.push([ab, bc, ca]);
+        }
+        tris = next;
+    }
+
+    let mut builder = if with_barycentric {
+        FlatMeshBuilder::with_barycentric_capacity(tris.len())
+    } else {
+        FlatMeshBuilder::with_triangle_capacity(tris.len())
+    };
+
+    for [a, b, c] in tris {
+        let outward = (a + b + c).normalize_or_zero();
+        builder.push_tri(
+            [(a, sphere_uv(a)), (b, sphere_uv(b)), (c, sphere_uv(c))],
+            outward,
+        );
+    }
+
+    builder.finish()
+}
+
+pub fn geodesic_dome_mesh() -> Mesh {
+    subdivided_icosphere_mesh(1, true)
+}
+
+pub fn crystal_pod_mesh() -> Mesh {
+    subdivided_icosphere_mesh(1, false)
+}
+
+pub fn parabolic_dish_mesh() -> Mesh {
+    const SIDES: usize = 8;
+    const RINGS: [(f32, f32, f32); 7] = [
+        (0.26, 0.20, 0.14),
+        (0.62, 0.02, 0.32),
+        (0.94, -0.32, 0.48),
+        (1.00, -0.36, 0.52),
+        (0.97, -0.25, 0.62),
+        (0.64, 0.10, 0.78),
+        (0.28, 0.29, 0.90),
+    ];
+
+    let hub_front = Vec3::new(0.0, 0.0, 0.24);
+    let hub_back = Vec3::new(0.0, 0.0, 0.34);
+
+    let mut ring_pts = [[Vec3::ZERO; SIDES]; RINGS.len()];
+    let mut dirs = [Vec2::ZERO; SIDES];
+    for i in 0..SIDES {
+        let theta = i as f32 * TAU / SIDES as f32;
+        dirs[i] = Vec2::new(theta.cos(), theta.sin());
+        for (ring_idx, &(r, z, _)) in RINGS.iter().enumerate() {
+            ring_pts[ring_idx][i] = Vec3::new(dirs[i].x * r, dirs[i].y * r, z);
+        }
+    }
+
+    let mut builder = FlatMeshBuilder::with_barycentric_capacity(SIDES * 14);
+
+    for i in 0..SIDES {
+        let next = (i + 1) % SIDES;
+        let u0 = i as f32 / SIDES as f32;
+        let u1 = (i + 1) as f32 / SIDES as f32;
+        let u_mid = 0.5 * (u0 + u1);
+        let mid_dir = (dirs[i] + dirs[next]).normalize_or_zero();
+        let radial = Vec3::new(mid_dir.x, mid_dir.y, 0.0);
+
+        builder.push_tri(
+            [
+                (hub_front, [u_mid, 0.0]),
+                (ring_pts[0][next], [u1, RINGS[0].2]),
+                (ring_pts[0][i], [u0, RINGS[0].2]),
+            ],
+            -Vec3::Z,
+        );
+
+        let band_outwards = [
+            (-radial * 0.35 - Vec3::Z).normalize(),
+            (-radial * 0.58 - Vec3::Z).normalize(),
+            (radial * 0.35 - Vec3::Z).normalize(),
+            radial,
+            (radial * 0.58 + Vec3::Z).normalize(),
+            (radial * 0.35 + Vec3::Z).normalize(),
+        ];
+
+        for (band, outward) in band_outwards.into_iter().enumerate() {
+            let v0 = RINGS[band].2;
+            let v1 = RINGS[band + 1].2;
+            builder.push_quad(
+                [
+                    (ring_pts[band][i], [u0, v0]),
+                    (ring_pts[band][next], [u1, v0]),
+                    (ring_pts[band + 1][next], [u1, v1]),
+                    (ring_pts[band + 1][i], [u0, v1]),
+                ],
+                outward,
+            );
+        }
+
+        builder.push_tri(
+            [
+                (ring_pts[6][i], [u0, RINGS[6].2]),
+                (ring_pts[6][next], [u1, RINGS[6].2]),
+                (hub_back, [u_mid, 1.0]),
+            ],
+            Vec3::Z,
+        );
+    }
+
+    builder.finish()
+}
+
+fn lathe_profile_z(
+    sides: usize,
+    profile: &[(f32, f32)],
+    start_cap: (f32, Vec3),
+    end_cap: (f32, Vec3),
+) -> Mesh {
+    let mut builder = FlatMeshBuilder::with_triangle_capacity(sides * (profile.len() * 2));
+    let mut dirs = Vec::with_capacity(sides);
+    for i in 0..sides {
+        let theta = i as f32 * TAU / sides as f32;
+        dirs.push(Vec2::new(theta.cos(), theta.sin()));
+    }
+
+    let z_min = profile
+        .iter()
+        .map(|&(_, z)| z)
+        .chain([start_cap.0, end_cap.0])
+        .fold(f32::INFINITY, f32::min);
+    let z_max = profile
+        .iter()
+        .map(|&(_, z)| z)
+        .chain([start_cap.0, end_cap.0])
+        .fold(f32::NEG_INFINITY, f32::max);
+    let z_span = (z_max - z_min).max(1e-4);
+    let norm_z = |z: f32| ((z - z_min) / z_span).clamp(0.0, 1.0);
+
+    let ring_point = |dir: Vec2, r: f32, z: f32| Vec3::new(dir.x * r, dir.y * r, z);
+
+    let start_center = Vec3::new(0.0, 0.0, start_cap.0);
+    let end_center = Vec3::new(0.0, 0.0, end_cap.0);
+
+    for i in 0..sides {
+        let next = (i + 1) % sides;
+        let u0 = i as f32 / sides as f32;
+        let u1 = (i + 1) as f32 / sides as f32;
+        let u_mid = 0.5 * (u0 + u1);
+        let d0 = dirs[i];
+        let d1 = dirs[next];
+        let mid_dir = (d0 + d1).normalize_or_zero();
+        let radial = Vec3::new(mid_dir.x, mid_dir.y, 0.0);
+
+        let (r0, z0) = profile[0];
+        builder.push_tri(
+            [
+                (start_center, [u_mid, norm_z(start_cap.0)]),
+                (ring_point(d0, r0, z0), [u0, norm_z(z0)]),
+                (ring_point(d1, r0, z0), [u1, norm_z(z0)]),
+            ],
+            start_cap.1,
+        );
+
+        for seg in 0..(profile.len() - 1) {
+            let (ra, za) = profile[seg];
+            let (rb, zb) = profile[seg + 1];
+            let dr = rb - ra;
+            let dz = zb - za;
+            let p00 = ring_point(d0, ra, za);
+            let p10 = ring_point(d1, ra, za);
+            let p11 = ring_point(d1, rb, zb);
+            let p01 = ring_point(d0, rb, zb);
+            let outward = (radial * dz - Vec3::Z * dr).normalize_or_zero();
+            let outward = if outward.length_squared() < 1e-6 {
+                radial
+            } else {
+                outward
+            };
+            builder.push_quad(
+                [
+                    (p00, [u0, norm_z(za)]),
+                    (p10, [u1, norm_z(za)]),
+                    (p11, [u1, norm_z(zb)]),
+                    (p01, [u0, norm_z(zb)]),
+                ],
+                outward,
+            );
+        }
+
+        let (rl, zl) = profile[profile.len() - 1];
+        builder.push_tri(
+            [
+                (ring_point(d0, rl, zl), [u0, norm_z(zl)]),
+                (ring_point(d1, rl, zl), [u1, norm_z(zl)]),
+                (end_center, [u_mid, norm_z(end_cap.0)]),
+            ],
+            end_cap.1,
+        );
+    }
+
+    builder.finish()
+}
+
+pub fn thruster_nozzle_mesh() -> Mesh {
+    const PROFILE: [(f32, f32); 8] = [
+        (0.54, -0.55),
+        (0.66, -0.36),
+        (0.52, -0.18),
+        (0.78, 0.16),
+        (1.00, 0.50),
+        (0.94, 0.55),
+        (0.82, 0.52),
+        (0.38, -0.04),
+    ];
+    lathe_profile_z(8, &PROFILE, (-0.55, -Vec3::Z), (-0.08, Vec3::Z))
+}
+
+pub fn cannon_barrel_mesh() -> Mesh {
+    const PROFILE: [(f32, f32); 12] = [
+        (0.40, -0.96),
+        (0.62, -1.00),
+        (0.72, -0.93),
+        (0.54, -0.82),
+        (0.74, -0.76),
+        (0.78, -0.69),
+        (0.66, -0.50),
+        (0.88, -0.45),
+        (0.90, -0.38),
+        (0.76, -0.20),
+        (1.00, -0.14),
+        (1.00, 0.00),
+    ];
+    lathe_profile_z(8, &PROFILE, (-0.84, -Vec3::Z), (0.0, Vec3::Z))
+}
+
+pub fn gimbal_ring_mesh(inner_r: f32, outer_r: f32, segments: usize) -> Mesh {
+    let inner = inner_r.min(outer_r).max(0.01);
+    let outer = outer_r.max(inner + 0.01);
+    let major_r = 0.5 * (inner + outer);
+    let tube_w = outer - inner;
+    let tube_h = tube_w * 0.85;
+    portal_ring_mesh(segments.max(12), major_r, tube_w, tube_h)
+}
+
 #[cfg(test)]
 mod tests {
     use bevy::mesh::VertexAttributeValues;
@@ -375,6 +734,28 @@ mod tests {
         }
     }
 
+    fn assert_valid_barycentric_mesh(mesh: &Mesh, min_tris: usize) {
+        assert_valid_flat_mesh(mesh, min_tris);
+        let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+        else {
+            panic!("missing barycentric vertex colors");
+        };
+        let Some(VertexAttributeValues::Float32x3(positions)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("missing positions");
+        };
+        assert_eq!(colors.len(), positions.len());
+        for c in colors {
+            assert!(
+                c.iter()
+                    .all(|v| v.is_finite() && (-1e-4..=1.0001).contains(v))
+            );
+            assert!((c[3] - 1.0).abs() < 1e-5);
+            assert!(c[0] + c[1] + c[2] >= 0.99);
+        }
+    }
+
     #[test]
     fn procedural_crystal_and_portal_meshes_have_valid_flat_normals_and_uvs() {
         let shard = crystal_shard_mesh();
@@ -385,5 +766,26 @@ mod tests {
 
         let ring = portal_ring_mesh(48, 205.0, 22.0, 18.0);
         assert_valid_flat_mesh(&ring, 48 * 16);
+    }
+
+    #[test]
+    fn hero_ship_hardware_and_geodesic_meshes_are_valid() {
+        let dome = geodesic_dome_mesh();
+        assert_valid_barycentric_mesh(&dome, 80);
+
+        let dish = parabolic_dish_mesh();
+        assert_valid_barycentric_mesh(&dish, 80);
+
+        let pod = crystal_pod_mesh();
+        assert_valid_flat_mesh(&pod, 80);
+
+        let nozzle = thruster_nozzle_mesh();
+        assert_valid_flat_mesh(&nozzle, 80);
+
+        let barrel = cannon_barrel_mesh();
+        assert_valid_flat_mesh(&barrel, 120);
+
+        let gimbal = gimbal_ring_mesh(0.92, 1.0, 24);
+        assert_valid_flat_mesh(&gimbal, 24 * 16);
     }
 }

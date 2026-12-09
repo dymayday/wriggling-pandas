@@ -84,11 +84,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let plasma = (spiral1 * 0.68 + spiral2 * 0.44 + filament * 0.36) * (0.35 + 0.65 * turb_a);
     let radial_mix = smoothstep(0.08, 0.86, r);
 
-    var rgb = mix(mat.core_color.rgb, mat.outer_color.rgb, radial_mix) * (0.28 + 1.15 * plasma) * outer_fade;
+    var rgb = mix(mat.core_color.rgb, mat.outer_color.rgb, radial_mix) * (0.28 + 1.12 * plasma) * outer_fade;
     rgb += mat.accent_color.rgb * (spiral2 * 0.55 + filament * 0.45) * smoothstep(0.22, 0.82, r) * outer_fade;
-    rgb += mat.core_color.rgb * (inner_eye * 0.95 + mid_ring * spiral1 * 0.55) * core_boost;
-    rgb += vec3<f32>(0.85, 1.0, 1.0) * core_spark * core_boost * 0.85;
+    rgb += mat.core_color.rgb * (inner_eye * 0.52 + mid_ring * spiral1 * 0.48) * core_boost;
+    rgb += vec3<f32>(0.42, 0.92, 0.98) * core_spark * core_boost * 0.34;
 
-    let final_rgb = rgb * opacity;
+    let final_rgb = min(rgb * opacity, vec3<f32>(0.95, 1.48, 1.65));
     return vec4<f32>(final_rgb, 0.0);
 }
