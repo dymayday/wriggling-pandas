@@ -64,7 +64,6 @@ pub struct Angler {
 }
 
 impl Angler {
-    /// A round's start: a random spot inset by its radius, hungry, level, facing a random yaw.
     pub(super) fn placed(rng: &mut StdRng) -> Self {
         let pos = random_spot(rng, ANGLER_RADIUS);
         let yaw = rng.random_range(0.0..TAU);
@@ -103,9 +102,6 @@ impl Angler {
         (self.state, self.ticks) = (state, 0);
     }
 
-    /// One tick on `tick`: strike, lunge or cruise. A creature marked in `taken` was caught on
-    /// this tick: it neither triggers nor suffers a strike. Returns the creature it catches, which
-    /// it marks.
     pub(super) fn act(
         &mut self,
         creatures: &[Creature],
@@ -377,6 +373,9 @@ mod tests {
         let mut shown = wall_staging();
         let mut hidden = wall_staging();
         hidden.lures_hidden = true;
+        let (seen, unseen) = (shown.senses(0), hidden.senses(0));
+        assert_ne!(seen[..3], unseen[..3]);
+        assert_eq!(seen[3..], unseen[3..]);
         step(&mut shown);
         step(&mut hidden);
         assert_eq!(shown.anglers[0].lunge, hidden.anglers[0].lunge);

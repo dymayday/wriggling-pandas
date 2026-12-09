@@ -4,7 +4,7 @@ use bevy::math::{Vec2, Vec3, ops};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
-use crate::minds::angler::{ANGLERS, Angler};
+use crate::minds::angler::{ANGLER_RADIUS, ANGLERS, Angler};
 use crate::world::{Side, World};
 
 /// The box of water, from the origin: width, height (seabed to ceiling), depth (back to front).
@@ -31,6 +31,12 @@ pub const MIN_MOTES: usize = 8;
 pub const RESPAWN_CLEARANCE: f32 = 250.0;
 /// How many spots are drawn for a creature before the last one is kept.
 pub const START_TRIES: u32 = 100;
+/// How far the glow sense reaches: the gap to a mote or a lure.
+pub const GLOW_RANGE: f32 = 220.0;
+/// How far the angler senses reach: the gap to an angler's body.
+pub const ANGLER_RANGE: f32 = 300.0;
+/// How far ahead the wall sense reaches.
+pub const WALL_RANGE: f32 = 150.0;
 pub const MOTE_POINTS: i32 = 10;
 pub const CATCH_POINTS: i32 = 50;
 
@@ -98,7 +104,40 @@ impl Creature {
     }
 }
 
-/// A random spot in the box inset by `inset`.
+fn nearest(from: Vec3, things: impl Iterator<Item = Vec3>) -> Option<Vec3> {
+    things.min_by(|a, b| {
+        a.distance_squared(from)
+            .total_cmp(&b.distance_squared(from))
+    })
+}
+
+fn pull(f: &Frame, from: Vec3, at: Vec3, radii: f32, range: f32) -> [f32; 3] {
+    let to = at - from;
+    let distance = to.length();
+    let gap = (distance - radii).max(0.0);
+    if gap >= range || distance == 0.0 {
+        return [0.0; 3];
+    }
+    let toward = to / distance * (1.0 - gap / range);
+    [f.right, f.up, f.forward].map(|axis| toward.dot(axis).clamp(-1.0, 1.0))
+}
+
+fn wall_distance(pos: Vec3, forward: Vec3) -> f32 {
+    let (lo, hi) = (Vec3::splat(CREATURE_RADIUS), BOX - CREATURE_RADIUS);
+    (0..3)
+        .filter(|&axis| forward[axis] != 0.0)
+        .map(|axis| {
+            let wall = if forward[axis] > 0.0 {
+                hi[axis]
+            } else {
+                lo[axis]
+            };
+            (wall - pos[axis]) / forward[axis]
+        })
+        .fold(f32::INFINITY, f32::min)
+        .max(0.0)
+}
+
 pub(super) fn random_spot(rng: &mut StdRng, inset: f32) -> Vec3 {
     let hi = BOX - inset;
     Vec3::new(
@@ -108,8 +147,6 @@ pub(super) fn random_spot(rng: &mut StdRng, inset: f32) -> Vec3 {
     )
 }
 
-/// `pos` cut at the walls of the box inset by `inset`, and `vel` without its part into a wall
-/// it was cut at.
 pub(super) fn walled(pos: Vec3, vel: Vec3, inset: f32) -> (Vec3, Vec3) {
     let (lo, hi) = (Vec3::splat(inset), BOX - inset);
     let into_wall =
@@ -256,8 +293,47 @@ impl World for Abyss {
         }
     }
 
-    fn senses(&self, _actor: usize) -> [f32; SENSE_COUNT] {
-        todo!()
+    fn senses(&self, actor: usize) -> [f32; SENSE_COUNT] {
+        let c = &self.creatures[actor];
+        let f = c.frame();
+        let lures = self
+            .anglers
+            .iter()
+            .filter(|_| !self.lures_hidden)
+            .map(Angler::lure);
+        let glow = nearest(c.pos, self.motes.iter().map(|m| m.pos).chain(lures));
+        let [glow_right, glow_up, glow_ahead] = glow.map_or([0.0; 3], |at| {
+            pull(&f, c.pos, at, CREATURE_RADIUS, GLOW_RANGE)
+        });
+        let angler = self.anglers.iter().min_by(|a, b| {
+            let near = |x: &Angler| x.pos.distance_squared(c.pos);
+            near(a).total_cmp(&near(b))
+        });
+        let [angler_right, angler_up, angler_ahead] = angler.map_or([0.0; 3], |a| {
+            pull(
+                &f,
+                c.pos,
+                a.pos,
+                CREATURE_RADIUS + ANGLER_RADIUS,
+                ANGLER_RANGE,
+            )
+        });
+        let hungry = angler.is_some_and(|a| {
+            a.hungry() && a.pos.distance(c.pos) - CREATURE_RADIUS - ANGLER_RADIUS < ANGLER_RANGE
+        });
+        [
+            glow_right,
+            glow_up,
+            glow_ahead,
+            angler_right,
+            angler_up,
+            angler_ahead,
+            if hungry { 1.0 } else { 0.0 },
+            (1.0 - wall_distance(c.pos, f.forward) / WALL_RANGE).clamp(0.0, 1.0),
+            ops::sin(c.pitch),
+            (c.vel.dot(f.forward) / TOP_SPEED).clamp(-1.0, 1.0),
+            1.0,
+        ]
     }
 
     fn advance(&mut self, controls: &[Self::Controls]) {
@@ -288,7 +364,7 @@ impl World for Abyss {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::minds::angler::{ANGLER_RADIUS, ANGLERS, AnglerState};
+    use crate::minds::angler::AnglerState;
     use crate::world::{ROUND_TICKS, WORLD_SIZE};
 
     const PITCHES: [f32; 5] = [-1.2, -0.5, 0.0, 0.5, 1.2];
@@ -693,6 +769,189 @@ mod tests {
                     .iter()
                     .all(|c| inside(c.pos, CREATURE_RADIUS))
             );
+        }
+    }
+
+    fn close(a: [f32; 3], b: [f32; 3]) -> bool {
+        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5)
+    }
+
+    fn glow(senses: &[f32; SENSE_COUNT]) -> [f32; 3] {
+        [senses[0], senses[1], senses[2]]
+    }
+
+    fn body(senses: &[f32; SENSE_COUNT]) -> [f32; 3] {
+        [senses[3], senses[4], senses[5]]
+    }
+
+    fn posed(spot: Vec3, yaw: f32, pitch: f32) -> Abyss {
+        let mut abyss = scene(&[spot]);
+        (abyss.creatures[0].yaw, abyss.creatures[0].pitch) = (yaw, pitch);
+        abyss
+    }
+
+    #[test]
+    fn pulls_point_the_right_way() {
+        let (yaw, pitch) = (0.6, 0.3);
+        let f = frame(yaw, pitch);
+        let c = 1.0 - (100.0 - CREATURE_RADIUS) / GLOW_RANGE;
+        for (dir, want) in [
+            (f.forward, [0.0, 0.0, c]),
+            (f.right, [c, 0.0, 0.0]),
+            (f.up, [0.0, c, 0.0]),
+            (-f.forward, [0.0, 0.0, -c]),
+        ] {
+            let mut abyss = posed(MIDDLE, yaw, pitch);
+            abyss.motes[0].pos = MIDDLE + dir * 100.0;
+            let senses = abyss.senses(0);
+            assert!(close(glow(&senses), want), "{dir} {senses:?}");
+            assert_eq!(body(&senses), [0.0; 3]);
+        }
+        let c = 1.0 - (150.0 - CREATURE_RADIUS - ANGLER_RADIUS) / ANGLER_RANGE;
+        for (dir, want) in [
+            (f.forward, [0.0, 0.0, c]),
+            (f.right, [c, 0.0, 0.0]),
+            (f.up, [0.0, c, 0.0]),
+            (-f.forward, [0.0, 0.0, -c]),
+        ] {
+            let mut abyss = posed(MIDDLE, yaw, pitch);
+            abyss.anglers[0].pos = MIDDLE + dir * 150.0;
+            assert!(close(body(&abyss.senses(0)), want), "{dir}");
+        }
+        let mut abyss = posed(MIDDLE, yaw, pitch);
+        abyss.motes[0].pos = MIDDLE + f.forward * (CREATURE_RADIUS + GLOW_RANGE + 0.1);
+        abyss.anglers[0].pos =
+            MIDDLE + f.right * (CREATURE_RADIUS + ANGLER_RADIUS + ANGLER_RANGE + 0.1);
+        let senses = abyss.senses(0);
+        assert_eq!((glow(&senses), body(&senses)), ([0.0; 3], [0.0; 3]));
+    }
+
+    fn lure_at(abyss: &mut Abyss, at: Vec3) {
+        let a = &mut abyss.anglers[0];
+        a.pos = at;
+        a.pos = at - (a.lure() - a.pos);
+        assert!(a.lure().distance(at) < 1e-3);
+    }
+
+    #[test]
+    fn the_lure_is_a_glow() {
+        let f = frame(0.0, 0.0);
+        let spot = MIDDLE + f.forward * 100.0 + f.up * 20.0;
+        let mut lured = posed(MIDDLE, 0.0, 0.0);
+        lure_at(&mut lured, spot);
+        lured.anglers[0].yaw = 2.0;
+        lure_at(&mut lured, spot);
+        let mut fed = posed(MIDDLE, 0.0, 0.0);
+        fed.motes[0].pos = spot;
+        assert!(glow(&fed.senses(0))[2] > 0.0);
+        assert!(close(glow(&lured.senses(0)), glow(&fed.senses(0))));
+        lured.lures_hidden = true;
+        assert_eq!(glow(&lured.senses(0)), [0.0; 3]);
+    }
+
+    #[test]
+    fn the_nearest_glow_wins() {
+        let f = frame(0.0, 0.0);
+        for (mote, lure, rightward) in [(60.0, 90.0, true), (90.0, 60.0, false)] {
+            let mut abyss = posed(MIDDLE, 0.0, 0.0);
+            abyss.motes[0].pos = MIDDLE + f.right * mote;
+            abyss.anglers[0].yaw = 1.0;
+            lure_at(&mut abyss, MIDDLE - f.right * lure);
+            let right = glow(&abyss.senses(0))[0];
+            assert_eq!(right > 0.0, rightward, "{right}");
+            let nearest = mote.min(lure);
+            assert!((right.abs() - (1.0 - (nearest - CREATURE_RADIUS) / GLOW_RANGE)).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn hungry_sense() {
+        let f = frame(0.0, 0.0);
+        for (state, hungry) in [
+            (AnglerState::Cruising, 1.0),
+            (AnglerState::Lunging, 1.0),
+            (AnglerState::CoolingDown, 0.0),
+            (AnglerState::Digesting, 0.0),
+        ] {
+            let mut abyss = posed(MIDDLE, 0.0, 0.0);
+            abyss.anglers[0].pos = MIDDLE + f.forward * 150.0;
+            abyss.anglers[0].state = state;
+            assert_eq!(abyss.senses(0)[6], hungry, "{state:?}");
+            abyss.anglers[0].pos = MIDDLE + f.forward * 400.0;
+            assert_eq!(abyss.senses(0)[6], 0.0, "{state:?}");
+        }
+        for (cooling, hungry, sense) in [(150.0, 200.0, 0.0), (200.0, 150.0, 1.0)] {
+            let mut abyss = posed(MIDDLE, 0.0, 0.0);
+            abyss.anglers[0].pos = MIDDLE + f.forward * cooling;
+            abyss.anglers[0].state = AnglerState::CoolingDown;
+            abyss.anglers[1].pos = MIDDLE + f.right * hungry;
+            abyss.anglers[1].state = AnglerState::Cruising;
+            let senses = abyss.senses(0);
+            assert_eq!(senses[6], sense);
+            let [right, _, ahead] = body(&senses);
+            assert_eq!(ahead > right, cooling < hungry, "{senses:?}");
+        }
+    }
+
+    #[test]
+    fn wall_ahead() {
+        let wall = BOX.x - CREATURE_RADIUS;
+        let at = |x: f32, yaw: f32| posed(Vec3::new(x, 270.0, 270.0), yaw, 0.0).senses(0)[7];
+        assert_eq!(at(wall, 0.0), 1.0);
+        assert!((at(wall - 75.0, 0.0) - 0.5).abs() < 1e-5);
+        assert_eq!(at(wall - 150.0, 0.0), 0.0);
+        assert_eq!(at(wall - 300.0, 0.0), 0.0);
+        assert_eq!(at(wall, std::f32::consts::PI), 0.0);
+        let floor = posed(
+            Vec3::new(480.0, CREATURE_RADIUS + 30.0, 270.0),
+            0.0,
+            -MAX_PITCH,
+        );
+        let expected = 1.0 - 30.0 / ops::sin(MAX_PITCH) / WALL_RANGE;
+        assert!((floor.senses(0)[7] - expected).abs() < 1e-5);
+    }
+
+    #[test]
+    fn pitch_and_speed() {
+        for pitch in [-MAX_PITCH, -0.3, 0.0, 0.8, MAX_PITCH] {
+            let mut abyss = posed(MIDDLE, 0.4, pitch);
+            let forward = abyss.creatures[0].frame().forward;
+            for (speed, sensed) in [(2.0, 1.0), (0.5, 0.5), (-0.5, -0.5), (-3.0, -1.0)] {
+                abyss.creatures[0].vel = forward * TOP_SPEED * speed;
+                let senses = abyss.senses(0);
+                assert_eq!(senses[8], ops::sin(pitch));
+                assert!((senses[9] - sensed).abs() < 1e-5, "{speed} {senses:?}");
+                assert_eq!(senses[10], 1.0);
+            }
+        }
+    }
+
+    fn in_range(senses: &[f32; SENSE_COUNT]) -> bool {
+        senses.iter().all(|s| s.is_finite() && s.abs() <= 1.0)
+    }
+
+    #[test]
+    fn senses_stay_in_range_and_finite() {
+        for seed in [1, 2, 3] {
+            let mut abyss = Abyss::new(&[12], WORLD_SIZE, seed);
+            for t in 0..2_000 {
+                for i in 0..12 {
+                    assert!(in_range(&abyss.senses(i)), "{seed} {t} {i}");
+                }
+                abyss.advance(&busy(t, 12));
+            }
+        }
+        let mut abyss = posed(MIDDLE, 0.0, 0.0);
+        abyss.motes[0].pos = MIDDLE;
+        abyss.anglers[0].pos = MIDDLE;
+        let senses = abyss.senses(0);
+        assert!(in_range(&senses), "{senses:?}");
+        assert_eq!((glow(&senses), body(&senses)), ([0.0; 3], [0.0; 3]));
+        for corner in [Vec3::splat(CREATURE_RADIUS), BOX - CREATURE_RADIUS] {
+            for pitch in [-MAX_PITCH, 0.0, MAX_PITCH] {
+                let senses = posed(corner, 1.0, pitch).senses(0);
+                assert!(in_range(&senses), "{corner} {senses:?}");
+            }
         }
     }
 }
