@@ -5081,9 +5081,15 @@ mod tests {
         count.0 += 1;
     }
 
-    #[test]
-    #[ignore = "renders deterministic miracle showcase PNGs offscreen; run with --ignored"]
-    fn gods_miracle_showcase_shots() {
+    struct OffscreenRig {
+        app: App,
+        camera_id: Entity,
+        default_transform: Transform,
+        default_projection: PerspectiveProjection,
+        target: RenderTarget,
+    }
+
+    fn offscreen_rig() -> OffscreenRig {
         let mut app = App::new();
         app.add_plugins(
             DefaultPlugins
@@ -5118,16 +5124,114 @@ mod tests {
                 scale_factor: 2.0,
             })
         };
+        let camera_id = app.world_mut().spawn_empty().id();
         {
-            let cam_id = app.world_mut().spawn_empty().id();
             let target_clone = target.clone();
             let mut cmds = app.world_mut().commands();
-            let mut cam = cmds.entity(cam_id);
+            let mut cam = cmds.entity(camera_id);
             camera(&mut cam);
             cam.insert(target_clone);
             app.world_mut().flush();
         }
+        let default_transform = *app.world().get::<Transform>(camera_id).unwrap();
+        let Some(Projection::Perspective(default_projection)) =
+            app.world().get::<Projection>(camera_id).cloned()
+        else {
+            panic!("camera has no perspective projection");
+        };
 
+        OffscreenRig {
+            app,
+            camera_id,
+            default_transform,
+            default_projection,
+            target,
+        }
+    }
+
+    fn apply_rig_camera(rig: &mut OffscreenRig, custom_lens: Option<(Vec3, Vec3, f32)>) {
+        let (transform, projection) = match custom_lens {
+            Some((eye, aim, fov)) => (
+                Transform::from_translation(eye).looking_at(aim, Vec3::Y),
+                Projection::from(PerspectiveProjection {
+                    fov,
+                    ..rig.default_projection.clone()
+                }),
+            ),
+            None => (
+                rig.default_transform,
+                Projection::from(rig.default_projection.clone()),
+            ),
+        };
+        rig.app
+            .world_mut()
+            .entity_mut(rig.camera_id)
+            .insert((transform, projection));
+    }
+
+    fn capture_rig_png(rig: &mut OffscreenRig, path: PathBuf) {
+        for _ in 0..12 {
+            rig.app.update();
+        }
+
+        let _ = std::fs::remove_file(&path);
+        let started = SystemTime::now();
+        let before_captures = rig.app.world().resource::<ShowcaseCaptures>().0;
+        rig.app
+            .world_mut()
+            .commands()
+            .spawn(Screenshot(rig.target.clone()))
+            .observe(save_to_disk(path.clone()))
+            .observe(mark_showcase_capture);
+        rig.app.world_mut().flush();
+
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut done = false;
+        while Instant::now() < deadline {
+            rig.app.update();
+            let captured = rig.app.world().resource::<ShowcaseCaptures>().0 > before_captures;
+            if captured && written_since(&path, started) {
+                done = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(done, "timed out capturing {}", path.display());
+    }
+
+    fn heading_toward(from: Vec2, to: Vec2) -> f32 {
+        let delta = to - from;
+        ops::atan2(delta.x, delta.y)
+    }
+
+    fn stage_mortal(
+        world: &mut Archipelago,
+        idx: usize,
+        pos: Vec2,
+        toward: Vec2,
+        speed: f32,
+        carrying: Option<FruitOrigin>,
+    ) {
+        let m = &mut world.mortals[idx];
+        m.pos = pos;
+        m.heading = heading_toward(pos, toward);
+        m.speed = speed;
+        m.carrying = carrying;
+        m.blessed_ticks = 0;
+        m.dash_ticks = 0;
+        m.dash_cooldown = 0;
+        m.stun_ticks = 0;
+    }
+
+    fn polar_dir(deg: f32) -> Vec2 {
+        let (s, c) = ops::sin_cos(deg.to_radians());
+        Vec2::new(c, s)
+    }
+
+    #[test]
+    #[ignore = "renders deterministic miracle showcase PNGs offscreen; run with --ignored"]
+    fn gods_miracle_showcase_shots() {
+        let mut rig = offscreen_rig();
         let dir = PathBuf::from("tmp/gods-showcase");
         std::fs::create_dir_all(&dir).unwrap();
         let centre = WORLD_SIZE / 2.0;
@@ -5143,7 +5247,7 @@ mod tests {
 
         for (idx, (filename, frozen_tick)) in scenes.into_iter().enumerate() {
             {
-                let world = &mut gods(&mut app).world;
+                let world = &mut gods(&mut rig.app).world;
                 world.tick = frozen_tick;
                 world.deities[4].score = 260;
                 world.deities[3].score = 190;
@@ -5250,33 +5354,527 @@ mod tests {
                 }
             }
 
-            for _ in 0..12 {
-                app.update();
+            let path = dir.join(filename);
+            capture_rig_png(&mut rig, path);
+        }
+    }
+
+    #[test]
+    #[ignore = "renders deterministic 5-shot visual benchmark PNGs offscreen; run with --ignored"]
+    fn gods_visual_benchmark() {
+        let mut rig = offscreen_rig();
+        let dir = std::env::var_os("GODS_BENCH_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("tmp/gods-bench"));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let centre = WORLD_SIZE / 2.0;
+        let radials: [Vec2; 8] = std::array::from_fn(|d| totem_axes(d, 8).1);
+        let tangents: [Vec2; 8] = std::array::from_fn(|d| totem_axes(d, 8).2);
+        let pantheon_lens = Some((
+            Vec3::new(0.0, 96.0, 265.0),
+            Vec3::new(0.0, 146.0, -268.0),
+            42.0_f32.to_radians(),
+        ));
+        let plaza_shrine_lens = Some((
+            Vec3::new(-118.0, 236.0, 545.0),
+            Vec3::new(4.0, -4.0, 74.0),
+            26.5_f32.to_radians(),
+        ));
+
+        type BenchmarkShot = (&'static str, u32, Option<(Vec3, Vec3, f32)>);
+        let shots: [BenchmarkShot; 5] = [
+            ("01-hero-archipelago.png", 164, None),
+            ("02-blessing-miracle.png", 140, None),
+            ("03-smite-strike.png", 224, None),
+            ("04-pantheon-closeup.png", 180, pantheon_lens),
+            ("05-plaza-shrine-closeup.png", 196, plaza_shrine_lens),
+        ];
+
+        for (shot_idx, (filename, frozen_tick, lens_override)) in shots.into_iter().enumerate() {
+            apply_rig_camera(&mut rig, lens_override);
+            {
+                let mut world = Archipelago::new(48, 8, 7);
+                let totem_spots: [Vec2; 8] = std::array::from_fn(|d| world.totems[d].pos);
+                world.tick = frozen_tick;
+                for (d, mana) in [92.0, 68.0, 84.0, 58.0, 88.0, 74.0, 96.0, 64.0]
+                    .into_iter()
+                    .enumerate()
+                {
+                    world.deities[d].mana = mana;
+                    world.deities[d].cursor = centre + radials[d] * 86.0 + tangents[d] * 14.0;
+                }
+
+                match shot_idx {
+                    0 => {
+                        world.deities[6].score = 320;
+                        world.deities[3].score = 245;
+                        world.deities[7].score = 185;
+                        world.mortals[0].score = 210;
+                        world.mortals[1].score = 160;
+                        world.mortals[2].score = 120;
+
+                        let beam_a = centre + Vec2::new(-52.0, 26.0);
+                        let beam_b = centre + Vec2::new(8.0, 54.0);
+                        let beam_c = centre + Vec2::new(56.0, -14.0);
+                        world.blessings = vec![
+                            BlessingBeam {
+                                pos: beam_a,
+                                deity: 4,
+                                remaining: BLESS_BEAM_TICKS - 5,
+                            },
+                            BlessingBeam {
+                                pos: beam_b,
+                                deity: 2,
+                                remaining: 25,
+                            },
+                            BlessingBeam {
+                                pos: beam_c,
+                                deity: 0,
+                                remaining: 19,
+                            },
+                        ];
+                        for (pos, deity, age) in [
+                            (beam_a + Vec2::new(9.0, -7.0), 4, 5),
+                            (beam_a + Vec2::new(-11.0, 8.0), 4, 12),
+                            (beam_b + Vec2::new(-8.0, -9.0), 2, 9),
+                            (beam_c + Vec2::new(-10.0, 7.0), 0, 14),
+                            (centre + Vec2::new(-8.0, -34.0), 6, 18),
+                            (centre + Vec2::new(28.0, -44.0), 7, 11),
+                        ] {
+                            world.fruits.push(Fruit {
+                                pos,
+                                origin: FruitOrigin::Blessed(deity),
+                                spawned_at: frozen_tick - age,
+                                expires_in: Some(360),
+                            });
+                        }
+
+                        let smite_pos = centre + Vec2::new(-54.0, -52.0);
+                        world.smites = vec![SmiteStrike {
+                            pos: smite_pos,
+                            deity: 3,
+                            telegraph_left: 11,
+                            flash_left: SMITE_FLASH_TICKS,
+                            initial_targets: vec![3, 4, 5],
+                        }];
+
+                        stage_mortal(
+                            &mut world,
+                            0,
+                            centre + radials[6] * 124.0,
+                            totem_spots[6],
+                            MORTAL_SPEED * 1.25,
+                            Some(FruitOrigin::Blessed(6)),
+                        );
+                        world.mortals[0].blessed_ticks = 70;
+
+                        stage_mortal(
+                            &mut world,
+                            1,
+                            centre + Vec2::new(16.0, -24.0),
+                            totem_spots[7],
+                            MORTAL_SPEED * 1.25,
+                            Some(FruitOrigin::Blessed(0)),
+                        );
+                        world.mortals[1].blessed_ticks = 55;
+
+                        stage_mortal(
+                            &mut world,
+                            2,
+                            centre + radials[4] * 126.0,
+                            totem_spots[4],
+                            MORTAL_SPEED,
+                            Some(FruitOrigin::Wild),
+                        );
+
+                        for (idx, offset, carry) in [
+                            (3, Vec2::new(-26.0, -18.0), Some(FruitOrigin::Blessed(4))),
+                            (4, Vec2::new(24.0, -20.0), Some(FruitOrigin::Wild)),
+                            (5, Vec2::new(16.0, 26.0), None),
+                        ] {
+                            let pos = smite_pos + offset;
+                            stage_mortal(
+                                &mut world,
+                                idx,
+                                pos,
+                                pos + offset,
+                                MORTAL_SPEED * 2.25,
+                                carry,
+                            );
+                            world.mortals[idx].dash_ticks = 11;
+                            world.mortals[idx].dash_cooldown = 55;
+                        }
+
+                        for (idx, bridge_d, r, side_off, carry, blessed) in [
+                            (6, 0, 125.0, -5.0, Some(FruitOrigin::Blessed(0)), 60),
+                            (7, 0, 162.0, 4.0, Some(FruitOrigin::Wild), 0),
+                            (8, 7, 122.0, 4.0, Some(FruitOrigin::Blessed(7)), 50),
+                            (9, 7, 156.0, -4.0, Some(FruitOrigin::Blessed(0)), 40),
+                            (10, 5, 128.0, -3.5, Some(FruitOrigin::Wild), 0),
+                            (11, 2, 126.0, 3.0, Some(FruitOrigin::Blessed(2)), 45),
+                            (12, 1, 124.0, -3.0, Some(FruitOrigin::Wild), 0),
+                            (13, 6, 168.0, 6.0, Some(FruitOrigin::Blessed(6)), 35),
+                        ] {
+                            let pos =
+                                centre + radials[bridge_d] * r + tangents[bridge_d] * side_off;
+                            stage_mortal(
+                                &mut world,
+                                idx,
+                                pos,
+                                totem_spots[bridge_d],
+                                MORTAL_SPEED,
+                                carry,
+                            );
+                            world.mortals[idx].blessed_ticks = blessed;
+                        }
+
+                        for (idx, deg, carry) in [
+                            (14, 292.0, Some(FruitOrigin::Wild)),
+                            (15, 22.5, Some(FruitOrigin::Blessed(1))),
+                        ] {
+                            let dir = polar_dir(deg);
+                            let pos = centre + dir * 126.0;
+                            stage_mortal(
+                                &mut world,
+                                idx,
+                                pos,
+                                centre + dir * 180.0,
+                                MORTAL_SPEED * 0.55,
+                                carry,
+                            );
+                        }
+
+                        world.totems[6].last_sacrifice_at = Some(frozen_tick - 7);
+                        world.totems[0].last_sacrifice_at = Some(frozen_tick - 14);
+                    }
+                    1 => {
+                        world.deities[6].score = 295;
+                        world.deities[4].score = 230;
+                        world.deities[0].score = 190;
+                        world.mortals[0].score = 195;
+                        world.mortals[1].score = 150;
+                        world.mortals[2].score = 115;
+
+                        let beam_left = centre + Vec2::new(-56.0, 12.0);
+                        let beam_front = centre + Vec2::new(2.0, -44.0);
+                        let beam_right = centre + Vec2::new(58.0, 16.0);
+                        world.blessings = vec![
+                            BlessingBeam {
+                                pos: beam_left,
+                                deity: 4,
+                                remaining: BLESS_BEAM_TICKS - 4,
+                            },
+                            BlessingBeam {
+                                pos: beam_front,
+                                deity: 6,
+                                remaining: 26,
+                            },
+                            BlessingBeam {
+                                pos: beam_right,
+                                deity: 0,
+                                remaining: 18,
+                            },
+                        ];
+                        for d in [0_usize, 4, 6] {
+                            world.deities[d].bless_cd = BLESS_COOLDOWN - 4;
+                        }
+                        world.deities[4].cursor = beam_left;
+                        world.deities[6].cursor = beam_front;
+                        world.deities[0].cursor = beam_right;
+                        world.smites.clear();
+
+                        for (pos, deity, age) in [
+                            (beam_left + Vec2::new(-10.0, -8.0), 4, 4),
+                            (beam_left + Vec2::new(12.0, 9.0), 4, 9),
+                            (beam_left + Vec2::new(4.0, -16.0), 4, 15),
+                            (beam_front + Vec2::new(-12.0, -6.0), 6, 6),
+                            (beam_front + Vec2::new(13.0, -8.0), 6, 11),
+                            (beam_front + Vec2::new(0.0, 12.0), 6, 16),
+                            (beam_right + Vec2::new(-11.0, -9.0), 0, 8),
+                            (beam_right + Vec2::new(10.0, 11.0), 0, 13),
+                            (beam_right + Vec2::new(14.0, -12.0), 0, 19),
+                            (centre + Vec2::new(-18.0, 24.0), 1, 22),
+                            (centre + Vec2::new(24.0, -28.0), 7, 17),
+                        ] {
+                            world.fruits.push(Fruit {
+                                pos,
+                                origin: FruitOrigin::Blessed(deity),
+                                spawned_at: frozen_tick - age,
+                                expires_in: Some(370),
+                            });
+                        }
+
+                        let trail_specs = [
+                            (0, beam_front.lerp(totem_spots[6], 0.34), 6, 6),
+                            (1, beam_left.lerp(totem_spots[4], 0.38), 4, 4),
+                            (2, beam_right.lerp(totem_spots[0], 0.36), 0, 0),
+                            (3, beam_front.lerp(totem_spots[6], 0.56), 6, 6),
+                            (4, beam_front.lerp(totem_spots[6], 0.78), 6, 6),
+                            (5, beam_left.lerp(totem_spots[4], 0.62), 4, 4),
+                            (6, beam_left.lerp(totem_spots[5], 0.52), 5, 4),
+                            (7, beam_right.lerp(totem_spots[0], 0.60), 0, 0),
+                            (8, beam_right.lerp(totem_spots[7], 0.50), 7, 0),
+                            (9, centre + radials[7] * 126.0, 7, 7),
+                            (10, centre + radials[5] * 126.0, 5, 6),
+                            (11, centre + radials[1] * 124.0, 1, 1),
+                        ];
+                        for (idx, pos, goal_d, fruit_d) in trail_specs {
+                            stage_mortal(
+                                &mut world,
+                                idx,
+                                pos,
+                                totem_spots[goal_d],
+                                MORTAL_SPEED * 1.25,
+                                Some(FruitOrigin::Blessed(fruit_d)),
+                            );
+                            world.mortals[idx].blessed_ticks = 78;
+                        }
+
+                        world.totems[6].last_sacrifice_at = Some(frozen_tick - 6);
+                        world.totems[7].last_sacrifice_at = Some(frozen_tick - 13);
+                    }
+                    2 => {
+                        world.deities[3].score = 310;
+                        world.deities[6].score = 255;
+                        world.deities[5].score = 175;
+                        world.mortals[0].score = 185;
+                        world.mortals[1].score = 145;
+                        world.mortals[8].score = 110;
+
+                        world.blessings.clear();
+                        let tele_pos = centre + Vec2::new(-56.0, -24.0);
+                        let bolt_pos = centre + Vec2::new(54.0, -20.0);
+                        world.deities[3].cursor = tele_pos;
+                        world.deities[6].cursor = bolt_pos;
+                        world.deities[3].smite_cd = SMITE_COOLDOWN - 5;
+                        world.deities[6].smite_cd = SMITE_COOLDOWN - 3;
+
+                        world.smites = vec![
+                            SmiteStrike {
+                                pos: tele_pos,
+                                deity: 3,
+                                telegraph_left: 11,
+                                flash_left: SMITE_FLASH_TICKS,
+                                initial_targets: vec![0, 1, 2, 3],
+                            },
+                            SmiteStrike {
+                                pos: bolt_pos,
+                                deity: 6,
+                                telegraph_left: 0,
+                                flash_left: 10,
+                                initial_targets: vec![],
+                            },
+                        ];
+
+                        for (idx, offset, carry) in [
+                            (0, Vec2::new(-28.0, -18.0), Some(FruitOrigin::Blessed(4))),
+                            (1, Vec2::new(26.0, -22.0), Some(FruitOrigin::Blessed(2))),
+                            (2, Vec2::new(-22.0, 25.0), Some(FruitOrigin::Wild)),
+                            (3, Vec2::new(22.0, 24.0), None),
+                        ] {
+                            let pos = tele_pos + offset;
+                            stage_mortal(
+                                &mut world,
+                                idx,
+                                pos,
+                                pos + offset,
+                                MORTAL_SPEED * 2.25,
+                                carry,
+                            );
+                            world.mortals[idx].dash_ticks = 11;
+                            world.mortals[idx].dash_cooldown = 58;
+                        }
+
+                        for (idx, offset) in [
+                            (4, Vec2::new(-18.0, -14.0)),
+                            (5, Vec2::new(20.0, -12.0)),
+                            (6, Vec2::new(-14.0, 18.0)),
+                            (7, Vec2::new(16.0, 19.0)),
+                        ] {
+                            let pos = bolt_pos + offset;
+                            stage_mortal(&mut world, idx, pos, pos + offset, 0.0, None);
+                            world.mortals[idx].stun_ticks = 28;
+                        }
+
+                        stage_mortal(
+                            &mut world,
+                            8,
+                            centre + radials[6] * 126.0,
+                            totem_spots[6],
+                            MORTAL_SPEED,
+                            Some(FruitOrigin::Blessed(6)),
+                        );
+                        world.mortals[8].blessed_ticks = 50;
+                    }
+                    3 => {
+                        world.deities[6].score = 340;
+                        world.deities[3].score = 260;
+                        world.deities[7].score = 195;
+                        for (d, mana) in [100.0, 82.0, 66.0, 92.0, 52.0, 78.0, 100.0, 60.0]
+                            .into_iter()
+                            .enumerate()
+                        {
+                            world.deities[d].mana = mana;
+                            let spread_x = (d as f32 - 3.5) * 28.0;
+                            world.deities[d].cursor = centre + Vec2::new(spread_x, -210.0);
+                        }
+                        world.deities[2].bless_cd = BLESS_COOLDOWN - 4;
+                        world.deities[5].smite_cd = SMITE_COOLDOWN - 4;
+                        world.blessings.clear();
+                        world.smites.clear();
+                    }
+                    _ => {
+                        world.deities[6].score = 330;
+                        world.deities[5].score = 250;
+                        world.deities[7].score = 190;
+                        world.mortals[0].score = 220;
+                        world.mortals[1].score = 165;
+                        world.mortals[2].score = 125;
+
+                        let mosaic_beam = centre + Vec2::new(12.0, -18.0);
+                        let fg_tele = centre + Vec2::new(-48.0, -56.0);
+                        let fg_bolt = centre + Vec2::new(56.0, -44.0);
+                        world.blessings = vec![BlessingBeam {
+                            pos: mosaic_beam,
+                            deity: 0,
+                            remaining: 26,
+                        }];
+                        world.smites = vec![
+                            SmiteStrike {
+                                pos: fg_tele,
+                                deity: 3,
+                                telegraph_left: 10,
+                                flash_left: SMITE_FLASH_TICKS,
+                                initial_targets: vec![3, 4],
+                            },
+                            SmiteStrike {
+                                pos: fg_bolt,
+                                deity: 6,
+                                telegraph_left: 0,
+                                flash_left: 9,
+                                initial_targets: vec![],
+                            },
+                        ];
+
+                        for (pos, deity, age) in [
+                            (mosaic_beam + Vec2::new(-12.0, -10.0), 0, 7),
+                            (mosaic_beam + Vec2::new(14.0, -8.0), 6, 11),
+                            (centre + Vec2::new(-18.0, -82.0), 5, 14),
+                            (centre + Vec2::new(22.0, -86.0), 7, 9),
+                        ] {
+                            world.fruits.push(Fruit {
+                                pos,
+                                origin: FruitOrigin::Blessed(deity),
+                                spawned_at: frozen_tick - age,
+                                expires_in: Some(360),
+                            });
+                        }
+
+                        stage_mortal(
+                            &mut world,
+                            0,
+                            centre + radials[6] * 125.0,
+                            totem_spots[6],
+                            MORTAL_SPEED * 1.25,
+                            Some(FruitOrigin::Blessed(6)),
+                        );
+                        world.mortals[0].blessed_ticks = 72;
+
+                        stage_mortal(
+                            &mut world,
+                            1,
+                            centre + radials[5] * 126.0 + tangents[5] * 3.5,
+                            totem_spots[5],
+                            MORTAL_SPEED * 1.25,
+                            Some(FruitOrigin::Blessed(0)),
+                        );
+                        world.mortals[1].blessed_ticks = 64;
+
+                        stage_mortal(
+                            &mut world,
+                            2,
+                            centre + Vec2::new(-6.0, -48.0),
+                            totem_spots[6],
+                            MORTAL_SPEED,
+                            Some(FruitOrigin::Wild),
+                        );
+
+                        for (idx, offset, carry) in [
+                            (3, Vec2::new(-24.0, -16.0), Some(FruitOrigin::Blessed(5))),
+                            (4, Vec2::new(18.0, -24.0), Some(FruitOrigin::Wild)),
+                            (5, Vec2::new(-16.0, 22.0), None),
+                        ] {
+                            let pos = fg_tele + offset;
+                            stage_mortal(
+                                &mut world,
+                                idx,
+                                pos,
+                                pos + offset,
+                                MORTAL_SPEED * 2.25,
+                                carry,
+                            );
+                            world.mortals[idx].dash_ticks = 11;
+                            world.mortals[idx].dash_cooldown = 56;
+                        }
+
+                        for (idx, offset) in [
+                            (6, Vec2::new(-16.0, -14.0)),
+                            (7, Vec2::new(18.0, -12.0)),
+                            (8, Vec2::new(6.0, 18.0)),
+                        ] {
+                            let pos = fg_bolt + offset;
+                            stage_mortal(&mut world, idx, pos, pos + offset, 0.0, None);
+                            world.mortals[idx].stun_ticks = 28;
+                        }
+
+                        for (idx, bridge_d, r, side_off, carry, blessed) in [
+                            (9, 6, 162.0, -5.0, Some(FruitOrigin::Wild), 0),
+                            (10, 6, 174.0, 7.0, Some(FruitOrigin::Blessed(6)), 55),
+                            (11, 7, 124.0, -3.5, Some(FruitOrigin::Blessed(7)), 60),
+                            (12, 7, 158.0, 4.5, Some(FruitOrigin::Wild), 0),
+                            (13, 5, 160.0, -4.0, Some(FruitOrigin::Blessed(5)), 48),
+                            (14, 4, 125.0, -3.0, Some(FruitOrigin::Wild), 0),
+                        ] {
+                            let pos =
+                                centre + radials[bridge_d] * r + tangents[bridge_d] * side_off;
+                            stage_mortal(
+                                &mut world,
+                                idx,
+                                pos,
+                                totem_spots[bridge_d],
+                                MORTAL_SPEED,
+                                carry,
+                            );
+                            world.mortals[idx].blessed_ticks = blessed;
+                        }
+
+                        for (idx, deg, carry) in [
+                            (15, 248.0, Some(FruitOrigin::Wild)),
+                            (16, 292.0, Some(FruitOrigin::Blessed(7))),
+                        ] {
+                            let dir = polar_dir(deg);
+                            let pos = centre + dir * 126.0;
+                            stage_mortal(
+                                &mut world,
+                                idx,
+                                pos,
+                                centre + dir * 182.0,
+                                MORTAL_SPEED * 0.55,
+                                carry,
+                            );
+                        }
+
+                        world.totems[6].last_sacrifice_at = Some(frozen_tick - 7);
+                        world.totems[5].last_sacrifice_at = Some(frozen_tick - 15);
+                    }
+                }
+
+                gods(&mut rig.app).world = world;
             }
 
             let path = dir.join(filename);
-            let _ = std::fs::remove_file(&path);
-            let started = SystemTime::now();
-            let before_captures = app.world().resource::<ShowcaseCaptures>().0;
-            app.world_mut()
-                .commands()
-                .spawn(Screenshot(target.clone()))
-                .observe(save_to_disk(path.clone()))
-                .observe(mark_showcase_capture);
-            app.world_mut().flush();
-
-            let deadline = Instant::now() + Duration::from_secs(15);
-            let mut done = false;
-            while Instant::now() < deadline {
-                app.update();
-                let captured = app.world().resource::<ShowcaseCaptures>().0 > before_captures;
-                if captured && written_since(&path, started) {
-                    done = true;
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            assert!(done, "timed out capturing {}", path.display());
+            capture_rig_png(&mut rig, path);
         }
     }
 }
