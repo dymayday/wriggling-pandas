@@ -334,28 +334,38 @@ fn build_cumulus_cluster(
 }
 
 fn build_wispy_high_cluster(rng: &mut StdRng, heart: Vec3, width: f32) -> Vec<(Vec3, Quat, Vec3)> {
-    let mut puffs = Vec::with_capacity(7);
+    let mut puffs = Vec::with_capacity(9);
     let yaw = rng.random_range(-0.18..0.18);
     puffs.push((
         heart,
         Quat::from_rotation_y(yaw),
-        Vec3::new(width * 1.35, width * 0.34, width * 0.62),
+        Vec3::new(width * 1.32, width * 0.46, width * 0.68),
+    ));
+    puffs.push((
+        heart + Vec3::new(-width * 0.18, width * 0.24, width * 0.06),
+        Quat::from_rotation_y(yaw + 0.08),
+        Vec3::new(width * 0.78, width * 0.44, width * 0.56),
+    ));
+    puffs.push((
+        heart + Vec3::new(width * 0.34, width * 0.20, -width * 0.04),
+        Quat::from_rotation_y(yaw - 0.12),
+        Vec3::new(width * 0.66, width * 0.38, width * 0.52),
     ));
     for side in [-1.0_f32, 1.0] {
         puffs.push((
-            heart + Vec3::new(side * width * 0.92, -width * 0.06, side * width * 0.12),
+            heart + Vec3::new(side * width * 0.92, -width * 0.05, side * width * 0.12),
             Quat::from_rotation_y(yaw + side * 0.12),
-            Vec3::new(width * 1.05, width * 0.28, width * 0.52),
+            Vec3::new(width * 1.04, width * 0.36, width * 0.56),
         ));
         puffs.push((
-            heart + Vec3::new(side * width * 1.72, -width * 0.12, -side * width * 0.10),
+            heart + Vec3::new(side * width * 1.68, -width * 0.13, -side * width * 0.10),
             Quat::from_rotation_y(yaw - side * 0.10),
-            Vec3::new(width * 0.76, width * 0.21, width * 0.42),
+            Vec3::new(width * 0.76, width * 0.25, width * 0.44),
         ));
         puffs.push((
-            heart + Vec3::new(side * width * 0.42, width * 0.14, 0.0),
+            heart + Vec3::new(side * width * 0.52, width * 0.15, 0.0),
             Quat::from_rotation_y(yaw),
-            Vec3::new(width * 0.68, width * 0.26, width * 0.48),
+            Vec3::new(width * 0.68, width * 0.34, width * 0.50),
         ));
     }
     puffs
@@ -453,7 +463,10 @@ fn spawn_cumulus_cloud_sea(
 
     for &(heart, width) in &[
         (Vec3::new(610.0, 66.0, -1360.0), 34.0),
-        (Vec3::new(430.0, 108.0, -1420.0), 26.0),
+        (Vec3::new(435.0, 106.0, -1430.0), 26.0),
+        (Vec3::new(265.0, 96.0, -1560.0), 24.0),
+        (Vec3::new(-275.0, 92.0, -1550.0), 24.0),
+        (Vec3::new(-535.0, 14.0, -1420.0), 28.0),
         (Vec3::new(-685.0, -34.0, -1360.0), 30.0),
     ] {
         let puffs = build_wispy_high_cluster(&mut rng, heart, width);

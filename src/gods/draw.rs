@@ -14,15 +14,31 @@ use bevy::render::render_resource::Face;
 use crate::app::Simulation;
 use crate::game::Game;
 use crate::gods::archipelago::{
-    ARENA_RADIUS, Archipelago, BLESS_BEAM_TICKS, BLESS_COOLDOWN, BLESS_RADIUS, FruitOrigin,
-    MAX_MANA, MORTAL_RADIUS, MORTAL_SPEED, OUTER_RING_INNER, PLAZA_RADIUS, SMITE_COOLDOWN,
-    SMITE_FLASH_TICKS, SMITE_RADIUS, SMITE_TELEGRAPH_TICKS, TOTEM_RADIUS, Terrain, bridge_arch_y,
-    bridge_half_width, surface_y, terrain_at, totem_axes,
+    ARENA_RADIUS, Archipelago, BLESS_BEAM_TICKS, BLESS_RADIUS, FruitOrigin, MORTAL_RADIUS,
+    OUTER_RING_INNER, PLAZA_RADIUS, SMITE_FLASH_TICKS, SMITE_RADIUS, SMITE_TELEGRAPH_TICKS,
+    TOTEM_RADIUS, TOTEM_RING_RADIUS, bridge_arch_y, bridge_half_width, surface_y, totem_axes,
 };
 use crate::gods::environment::{
-    EnvironmentArt, SharedEnvKit, arched_stone_bridge_mesh, init_environment_art,
-    spawn_arched_stone_bridge, spawn_outer_ring_walkways_and_orchards, spawn_pantheon_sky_bridge,
+    EnvironmentArt, PANTHEON_ARC_BASE_Y, PANTHEON_ARC_RISE_Y, SharedEnvKit,
+    arched_stone_bridge_mesh, init_environment_art, spawn_arched_stone_bridge,
+    spawn_outer_ring_walkways_and_orchards, spawn_pantheon_sky_bridge,
     spawn_plaza_embankments_and_cliffs,
+};
+use crate::gods::mortals::{
+    MortalMaterials, MortalMeshes, MortalSprite, init_mortal_materials, init_mortal_meshes,
+    spawn_mortal_slot, sync_mortal_bless_rings, sync_mortal_bodies, sync_mortal_canal_rings,
+    sync_mortal_cargo_fruits, sync_mortal_cargo_pips, sync_mortal_cargo_rings,
+    sync_mortal_cargo_roots, sync_mortal_contact_shadows, sync_mortal_dash_and_panic,
+    sync_mortal_dizzy_stars, sync_mortal_roots, sync_mortal_stun_rigs,
+};
+use crate::gods::pantheon::{
+    PantheonMaterials, PantheonMeshes, init_pantheon_materials, init_pantheon_meshes,
+    spawn_deity_throne, sync_deity_bless_auras, sync_deity_hands, sync_deity_heads,
+    sync_deity_mana_gems, sync_deity_mandalas, sync_deity_smite_auras, sync_deity_thrones,
+};
+use crate::gods::shrines::{
+    ShrineMeshes, init_shrine_meshes, spawn_totem_shrine, sync_totem_cores, sync_totem_poses,
+    sync_totem_pulses,
 };
 use crate::gods::sky::{SkyDomeMaterial, register_sky, spawn_sky_clouds_and_citadel};
 use crate::gods::water::{
@@ -48,21 +64,17 @@ const SHADOW_MIN_DISTANCE: f32 = 620.0;
 const SHADOW_FIRST_BOUND: f32 = 1180.0;
 const SHADOW_MAX_DISTANCE: f32 = 1620.0;
 
-const HALO_OUTER_RADIUS: f32 = 40.0;
-const THRONE_BOB_AMP: f32 = 2.2;
-const THRONE_PEDESTAL_BOTTOM: f32 = -23.5;
+const HALO_OUTER_RADIUS: f32 = 42.0;
+pub(crate) const THRONE_BOB_AMP: f32 = 2.2;
 
-const RIM_KERB_TOP: f32 = 0.32;
-const RIM_KERB_BOTTOM: f32 = -0.16;
 const BRIDGE_KERB_HEIGHT: f32 = 0.35;
-const _: () = assert!(RIM_KERB_TOP - RIM_KERB_BOTTOM <= 0.50);
 const _: () = assert!(BRIDGE_KERB_HEIGHT <= 0.50);
 
 const RETICLE_MAX_VISIBLE_RADIUS: f32 = 11.2;
 const BLESS_MAX_VISIBLE_RADIUS: f32 = BLESS_RADIUS;
 const SMITE_OWNER_RING_RADIUS: f32 = 53.2;
 const SMITE_MAX_VISIBLE_RADIUS: f32 = 60.0;
-const SACRIFICE_PULSE_TICKS: u32 = 26;
+pub(crate) const SACRIFICE_PULSE_TICKS: u32 = 26;
 const BLESS_CONE_HEIGHT: f32 = 168.0;
 const BLESS_CONE_TOP_RADIUS: f32 = 6.5;
 const BLESS_CONE_PEAK_ALPHA: f32 = 0.132;
@@ -114,6 +126,7 @@ pub fn plugin(app: &mut App) {
                     sync_deity_hands,
                     sync_deity_bless_auras,
                     sync_deity_smite_auras,
+                    sync_deity_mandalas,
                     sync_deity_mana_gems,
                     sync_sector_cohort_pips,
                     sync_totem_poses,
@@ -129,6 +142,7 @@ pub fn plugin(app: &mut App) {
                     sync_mortal_contact_shadows,
                     sync_mortal_canal_rings,
                     sync_mortal_bless_rings,
+                    sync_mortal_dash_and_panic,
                     sync_mortal_cargo_roots,
                     sync_mortal_cargo_fruits,
                     sync_mortal_cargo_rings,
@@ -212,24 +226,24 @@ struct SpawnedLayout {
 }
 
 #[derive(Clone, Default)]
-struct DeityPalette {
-    primary: Handle<StandardMaterial>,
-    primary_unlit: Handle<StandardMaterial>,
-    glow_unlit: Handle<StandardMaterial>,
-    eye_emissive: Handle<StandardMaterial>,
-    trim: Handle<StandardMaterial>,
-    reticle: Handle<StandardMaterial>,
-    delivery_outer: Handle<StandardMaterial>,
+pub(crate) struct DeityPalette {
+    pub(crate) primary: Handle<StandardMaterial>,
+    pub(crate) primary_unlit: Handle<StandardMaterial>,
+    pub(crate) glow_unlit: Handle<StandardMaterial>,
+    pub(crate) eye_emissive: Handle<StandardMaterial>,
+    pub(crate) trim: Handle<StandardMaterial>,
+    pub(crate) reticle: Handle<StandardMaterial>,
+    pub(crate) delivery_outer: Handle<StandardMaterial>,
 }
 
 #[derive(Resource, Default)]
-struct Art {
-    block: Handle<Mesh>,
-    cylinder: Handle<Mesh>,
-    cone: Handle<Mesh>,
-    ico1: Handle<Mesh>,
-    octahedron: Handle<Mesh>,
-    crescent: Handle<Mesh>,
+pub(crate) struct Art {
+    pub(crate) block: Handle<Mesh>,
+    pub(crate) cylinder: Handle<Mesh>,
+    pub(crate) cone: Handle<Mesh>,
+    pub(crate) ico1: Handle<Mesh>,
+    pub(crate) octahedron: Handle<Mesh>,
+    pub(crate) crescent: Handle<Mesh>,
     unit_annulus: Handle<Mesh>,
     unit_shock_annulus: Handle<Mesh>,
     blessing_cone: Handle<Mesh>,
@@ -243,50 +257,42 @@ struct Art {
     smite_owner_ring: Handle<Mesh>,
     smite_beacon_bar: Handle<Mesh>,
     reticle_ring: Handle<Mesh>,
-    totem_inner_ring: Handle<Mesh>,
-    totem_outer_ring: Handle<Mesh>,
-    totem_plinth: Handle<Mesh>,
-    totem_pulse_torus: Handle<Mesh>,
-    throne_spire: Handle<Mesh>,
-    throne_deck: Handle<Mesh>,
-    throne_trim: Handle<Mesh>,
-    mask_jaw: Handle<Mesh>,
-    sea_ring: Handle<Mesh>,
-    justice_halo: Handle<Mesh>,
-    mortal_robe: Handle<Mesh>,
-    mortal_hood: Handle<Mesh>,
-    mortal_basket: Handle<Mesh>,
-    mortal_canal_ring: Handle<Mesh>,
-    mortal_bless_ring: Handle<Mesh>,
-    mortal_cargo_ring: Handle<Mesh>,
+    pub(crate) totem_inner_ring: Handle<Mesh>,
+    pub(crate) totem_pulse_torus: Handle<Mesh>,
+    pub(crate) throne_spire: Handle<Mesh>,
+    pub(crate) throne_deck: Handle<Mesh>,
+    pub(crate) throne_trim: Handle<Mesh>,
+    pub(crate) sea_ring: Handle<Mesh>,
+    pub(crate) justice_halo: Handle<Mesh>,
+    pub(crate) mortal_canal_ring: Handle<Mesh>,
+    pub(crate) mortal_bless_ring: Handle<Mesh>,
+    pub(crate) mortal_cargo_ring: Handle<Mesh>,
     fruit_ground_ring: Handle<Mesh>,
     bolt_core_cyl: Handle<Mesh>,
     bolt_plasma_cyl: Handle<Mesh>,
     bolt_sheath_cyl: Handle<Mesh>,
 
-    temple_stone: Handle<StandardMaterial>,
-    sandstone: Handle<StandardMaterial>,
-    dark_obsidian: Handle<StandardMaterial>,
-    cedar_wood: Handle<StandardMaterial>,
-    woven_basket: Handle<StandardMaterial>,
-    gold_metal: Handle<StandardMaterial>,
-    gold_unlit: Handle<StandardMaterial>,
-    bless_spark_mat: Handle<StandardMaterial>,
-    silver_metal: Handle<StandardMaterial>,
-    marble_stone: Handle<StandardMaterial>,
-    jade_leaf: Handle<StandardMaterial>,
-    cream_robe: Handle<StandardMaterial>,
-    villager_skin: Handle<StandardMaterial>,
-    villager_boot: Handle<StandardMaterial>,
-    eye_dark: Handle<StandardMaterial>,
-    wild_fruit: Handle<StandardMaterial>,
-    wild_leaf: Handle<StandardMaterial>,
-    canal_ripple_mat: Handle<StandardMaterial>,
+    pub(crate) temple_stone: Handle<StandardMaterial>,
+    pub(crate) sandstone: Handle<StandardMaterial>,
+    pub(crate) dark_obsidian: Handle<StandardMaterial>,
+    pub(crate) cedar_wood: Handle<StandardMaterial>,
+    pub(crate) woven_basket: Handle<StandardMaterial>,
+    pub(crate) gold_metal: Handle<StandardMaterial>,
+    pub(crate) gold_unlit: Handle<StandardMaterial>,
+    pub(crate) bless_spark_mat: Handle<StandardMaterial>,
+    pub(crate) silver_metal: Handle<StandardMaterial>,
+    pub(crate) marble_stone: Handle<StandardMaterial>,
+    pub(crate) jade_leaf: Handle<StandardMaterial>,
+    pub(crate) villager_skin: Handle<StandardMaterial>,
+    pub(crate) villager_boot: Handle<StandardMaterial>,
+    pub(crate) eye_dark: Handle<StandardMaterial>,
+    pub(crate) wild_fruit: Handle<StandardMaterial>,
+    pub(crate) wild_leaf: Handle<StandardMaterial>,
+    pub(crate) canal_ripple_mat: Handle<StandardMaterial>,
     bless_pool_mat: Handle<StandardMaterial>,
     bless_ring_mat: Handle<StandardMaterial>,
-    bless_aura_mat: Handle<StandardMaterial>,
-    mortal_bless_mat: Handle<StandardMaterial>,
-    smite_danger_mat: Handle<StandardMaterial>,
+    pub(crate) mortal_bless_mat: Handle<StandardMaterial>,
+    pub(crate) smite_danger_mat: Handle<StandardMaterial>,
     smite_wash_mat: Handle<StandardMaterial>,
     smite_countdown_mat: Handle<StandardMaterial>,
     smite_shockwave_mat: Handle<StandardMaterial>,
@@ -294,15 +300,19 @@ struct Art {
     smite_plasma_mat: Handle<StandardMaterial>,
     smite_sheath_mat: Handle<StandardMaterial>,
     smite_impact_mat: Handle<StandardMaterial>,
-    smite_wrath_aura: Handle<StandardMaterial>,
-    stun_star_mat: Handle<StandardMaterial>,
-    pip_odd_mat: Handle<StandardMaterial>,
-    pip_even_mat: Handle<StandardMaterial>,
+    pub(crate) stun_star_mat: Handle<StandardMaterial>,
+    pub(crate) pip_odd_mat: Handle<StandardMaterial>,
+    pub(crate) pip_even_mat: Handle<StandardMaterial>,
     bless_outer_cone_mat: Handle<WaterSurfaceMaterial>,
     bless_inner_cone_mat: Handle<WaterSurfaceMaterial>,
-    env: Option<EnvironmentArt>,
+    pub(crate) env: Option<EnvironmentArt>,
+    pub(crate) pantheon_meshes: Option<PantheonMeshes>,
+    pub(crate) pantheon_mats: Option<PantheonMaterials>,
+    pub(crate) shrine_meshes: Option<ShrineMeshes>,
+    pub(crate) mortal_meshes: Option<MortalMeshes>,
+    pub(crate) mortal_mats: Option<MortalMaterials>,
 
-    palettes: Vec<DeityPalette>,
+    pub(crate) palettes: Vec<DeityPalette>,
 }
 
 impl Art {
@@ -376,7 +386,7 @@ impl Art {
         }
     }
 
-    fn cohort_pip_material(&self, deity: usize) -> Handle<StandardMaterial> {
+    pub(crate) fn cohort_pip_material(&self, deity: usize) -> Handle<StandardMaterial> {
         if (deity / 8) % 2 == 1 {
             self.pip_odd_mat.clone()
         } else {
@@ -407,53 +417,12 @@ impl Art {
 struct CanalWater;
 
 #[derive(Component)]
-struct MortalContactShadow(usize);
-
-#[derive(Component)]
-struct SectorEntity;
+pub(crate) struct SectorEntity;
 
 #[derive(Component)]
 struct BridgeSprite {
     deity: usize,
     half_width: f32,
-}
-
-#[derive(Component)]
-struct TotemSprite(usize);
-
-#[derive(Component)]
-struct TotemCore(usize);
-
-#[derive(Component)]
-struct TotemPulse(usize);
-
-#[derive(Component)]
-struct DeityThrone(usize);
-
-#[derive(Component)]
-struct DeityHead(usize);
-
-#[derive(Component)]
-struct DeityHand {
-    deity: usize,
-    side: i8,
-}
-
-#[derive(Component)]
-struct DeityHandBlessAura {
-    deity: usize,
-}
-
-#[derive(Component)]
-struct DeityHandSmiteAura {
-    deity: usize,
-}
-
-#[derive(Component)]
-struct DeityManaGem {
-    deity: usize,
-    slot: usize,
-    total: usize,
 }
 
 #[derive(Component)]
@@ -463,42 +432,9 @@ struct CursorReticle(usize);
 struct CursorCompass(usize);
 
 #[derive(Component)]
-struct SectorCohortPip {
-    deity: usize,
+pub(crate) struct SectorCohortPip {
+    pub(crate) deity: usize,
 }
-
-#[derive(Component)]
-struct MortalSprite(usize);
-
-#[derive(Component)]
-struct MortalBody(usize);
-
-#[derive(Component)]
-struct MortalCanalRing(usize);
-
-#[derive(Component)]
-struct MortalBlessRing(usize);
-
-#[derive(Component)]
-struct MortalCargo(usize);
-
-#[derive(Component)]
-struct MortalCargoFruit(usize);
-
-#[derive(Component)]
-struct MortalCargoRing(usize);
-
-#[derive(Component)]
-struct MortalCargoPip {
-    mortal: usize,
-    slot: usize,
-}
-
-#[derive(Component)]
-struct MortalStunRig(usize);
-
-#[derive(Component)]
-struct MortalDizzyStar(usize);
 
 #[derive(Component)]
 struct FruitSprite(usize);
@@ -585,15 +521,15 @@ fn along(way: Vec2) -> Vec3 {
     Vec3::new(way.x, 0.0, -way.y)
 }
 
-fn ground(pos: Vec2) -> Vec3 {
+pub(crate) fn ground(pos: Vec2) -> Vec3 {
     along(pos - WORLD_SIZE / 2.0)
 }
 
-fn facing(heading: f32) -> Quat {
+pub(crate) fn facing(heading: f32) -> Quat {
     Quat::from_rotation_y(-heading)
 }
 
-fn faceted(mesh: Mesh) -> Mesh {
+pub(crate) fn faceted(mesh: Mesh) -> Mesh {
     let mut flat = mesh.with_duplicated_vertices();
     flat.compute_flat_normals();
     flat
@@ -773,7 +709,7 @@ fn pantheon_slot_order(deity_count: usize) -> Vec<usize> {
     order
 }
 
-fn pantheon_ranks(deity_count: usize) -> Vec<usize> {
+pub(crate) fn pantheon_ranks(deity_count: usize) -> Vec<usize> {
     let order = pantheon_slot_order(deity_count);
     let mut ranks = vec![0; deity_count];
     for (rank, deity) in order.into_iter().enumerate() {
@@ -782,7 +718,7 @@ fn pantheon_ranks(deity_count: usize) -> Vec<usize> {
     ranks
 }
 
-fn pantheon_throne_pose(rank: usize, deity_count: usize) -> (Vec3, Quat, f32) {
+pub(crate) fn pantheon_throne_pose(rank: usize, deity_count: usize) -> (Vec3, Quat, f32) {
     let n = deity_count.max(1) as f32;
     let u = -1.0 + 2.0 * (rank as f32 + 0.5) / n;
     let half_span = (60.0 + (deity_count.saturating_sub(8) as f32) * 0.35)
@@ -792,7 +728,7 @@ fn pantheon_throne_pose(rank: usize, deity_count: usize) -> (Vec3, Quat, f32) {
     let (sin_a, cos_a) = ops::sin_cos(ang);
     let x = 328.0 * sin_a;
     let z = -62.0 - 260.0 * cos_a;
-    let y_base = 86.0 + 36.0 * ops::powf(cos_a.max(0.0), 1.35);
+    let y_base = PANTHEON_ARC_BASE_Y + PANTHEON_ARC_RISE_Y * ops::powf(cos_a.max(0.0), 1.35);
     let pod_scale = 8.0 / deity_count.max(8) as f32;
     let rot = Quat::from_rotation_y(-0.18 * ang);
     (Vec3::new(x, y_base, z), rot, pod_scale)
@@ -843,26 +779,49 @@ fn meadow_color_at(x: f32, z: f32, r_inner: f32, r_outer: f32) -> [f32; 4] {
     let r = x.hypot(z);
     let span = (r_outer - r_inner).max(1.0);
     let radial_t = ((r - r_inner) / span).clamp(0.0, 1.0);
-    let theta = ops::atan2(z, x);
-    let patch_a = ops::sin_cos(x * 0.056 + z * 0.042).0 * ops::sin_cos(x * 0.034 - z * 0.058).1;
-    let patch_b = ops::sin_cos(theta * 8.0).1 * 0.5 + 0.5;
-    let patch_c = ops::sin_cos(x * 0.115 - z * 0.092 + 1.1).0;
-    let dapple = ops::sin_cos(x * 0.21 + z * 0.19).0 * 0.5 + 0.5;
-    let sunlit_mix = (0.48 + 0.44 * patch_a + 0.22 * patch_b + 0.18 * patch_c).clamp(0.0, 1.0);
-    let edge_shade = smoothstep01((radial_t - 0.68) / 0.32)
+    let raw_theta = ops::atan2(z, x);
+    let theta = if raw_theta < 0.0 {
+        raw_theta + TAU
+    } else {
+        raw_theta
+    };
+
+    let patch_a = ops::sin_cos(x * 0.052 + z * 0.044).0 * ops::sin_cos(x * 0.036 - z * 0.062).1;
+    let patch_b = ops::sin_cos(theta * 5.0 + 0.6).1 * 0.5 + 0.5;
+    let patch_c = ops::sin_cos(x * 0.118 - z * 0.094 + 1.1).0;
+    let dapple = ops::sin_cos(x * 0.22 + z * 0.19).0 * 0.5 + 0.5;
+    let sunlit_mix = (0.46 + 0.54 * patch_a + 0.28 * patch_b + 0.22 * patch_c).clamp(0.0, 1.0);
+
+    let edge_shade = 0.72 * smoothstep01((radial_t - 0.74) / 0.26)
         + (if r_inner > 1.0 {
-            0.55 * smoothstep01((0.18 - radial_t) / 0.18)
+            0.52 * smoothstep01((0.16 - radial_t) / 0.16)
         } else {
             0.0
         });
-    let golden_meadow = Vec3::new(0.285, 0.615, 0.072);
-    let rich_emerald = Vec3::new(0.062, 0.365, 0.068);
-    let cool_clover = Vec3::new(0.038, 0.285, 0.092);
-    let deep_moss = Vec3::new(0.024, 0.185, 0.054);
+
+    let sector_8 = (theta / (TAU / 8.0) + 0.5).fract() - 0.5;
+    let across_8 = r * (sector_8 * (TAU / 8.0)).abs();
+    let shrine_dx = r - TOTEM_RING_RADIUS;
+    let shrine_dist = shrine_dx.hypot(across_8);
+    let path_wear = if r <= TOTEM_RING_RADIUS + 4.0 {
+        (1.0 - smoothstep01(across_8 / 9.5)) * 0.52
+    } else {
+        0.0
+    };
+    let shrine_apron = (1.0 - smoothstep01((shrine_dist - 15.0) / 11.0)) * 0.68;
+    let wear = path_wear.max(shrine_apron);
+
+    let golden_meadow = Vec3::new(0.355, 0.685, 0.082);
+    let rich_emerald = Vec3::new(0.048, 0.345, 0.064);
+    let cool_clover = Vec3::new(0.026, 0.245, 0.082);
+    let deep_moss = Vec3::new(0.020, 0.165, 0.046);
+    let worn_earth = Vec3::new(0.385, 0.365, 0.165);
+
     let base = rich_emerald
-        .lerp(cool_clover, 0.35 * (1.0 - dapple))
+        .lerp(cool_clover, 0.48 * (1.0 - dapple))
         .lerp(golden_meadow, sunlit_mix);
-    let shaded = base.lerp(deep_moss, (edge_shade * 0.78).clamp(0.0, 0.85));
+    let worn = base.lerp(worn_earth, wear);
+    let shaded = worn.lerp(deep_moss, (edge_shade * 0.76).clamp(0.0, 0.82));
     [shaded.x, shaded.y, shaded.z, 1.0]
 }
 
@@ -1060,14 +1019,7 @@ fn setup(
         .build(),
     ));
     art.reticle_ring = meshes.add(Annulus::new(9.6, RETICLE_MAX_VISIBLE_RADIUS));
-    art.totem_inner_ring = meshes.add(Annulus::new(16.8, TOTEM_RADIUS));
-    art.totem_outer_ring = meshes.add(Annulus::new(
-        TOTEM_RADIUS + MORTAL_RADIUS - 0.8,
-        TOTEM_RADIUS + MORTAL_RADIUS,
-    ));
-    art.totem_plinth = meshes.add(faceted(
-        Cylinder::new(10.8, 3.2).mesh().resolution(8).build(),
-    ));
+    art.totem_inner_ring = meshes.add(Annulus::new(TOTEM_RADIUS - 1.45, TOTEM_RADIUS));
     art.totem_pulse_torus = meshes.add(faceted(
         Torus::new(0.90, 1.0)
             .mesh()
@@ -1091,16 +1043,6 @@ fn setup(
     art.throne_trim = meshes.add(faceted(
         Cylinder::new(19.0, 1.4).mesh().resolution(8).build(),
     ));
-    art.mask_jaw = meshes.add(faceted(
-        ConicalFrustum {
-            radius_top: 8.2,
-            radius_bottom: 4.8,
-            height: 6.4,
-        }
-        .mesh()
-        .resolution(6)
-        .build(),
-    ));
     art.sea_ring = meshes.add(faceted(
         Torus::new(9.6, 11.2)
             .mesh()
@@ -1115,30 +1057,9 @@ fn setup(
             .major_resolution(20)
             .build(),
     ));
-    art.mortal_robe = meshes.add(faceted(
-        ConicalFrustum {
-            radius_top: 2.3,
-            radius_bottom: 4.2,
-            height: 7.4,
-        }
-        .mesh()
-        .resolution(10)
-        .build(),
-    ));
-    art.mortal_hood = meshes.add(faceted(Cone::new(3.5, 5.4).mesh().resolution(8).build()));
-    art.mortal_basket = meshes.add(faceted(
-        ConicalFrustum {
-            radius_top: 3.6,
-            radius_bottom: 2.3,
-            height: 2.8,
-        }
-        .mesh()
-        .resolution(8)
-        .build(),
-    ));
     art.mortal_canal_ring = meshes.add(Annulus::new(5.2, 6.8));
     art.mortal_bless_ring = meshes.add(Annulus::new(5.8, 7.6));
-    art.mortal_cargo_ring = meshes.add(Annulus::new(4.35, 5.65));
+    art.mortal_cargo_ring = meshes.add(Annulus::new(4.15, 5.45));
     art.fruit_ground_ring = meshes.add(Annulus::new(5.7, 7.3));
     art.bolt_core_cyl = meshes.add(faceted(
         Cylinder::new(1.88, 1.07).mesh().resolution(8).build(),
@@ -1193,10 +1114,9 @@ fn setup(
     });
     art.marble_stone = matte_material(&mut materials, 242, 236, 228, 0.50);
     art.jade_leaf = matte_material(&mut materials, 54, 198, 88, 0.58);
-    art.cream_robe = matte_material(&mut materials, 246, 238, 224, 0.76);
-    art.villager_skin = matte_material(&mut materials, 222, 170, 130, 0.70);
-    art.villager_boot = matte_material(&mut materials, 108, 68, 42, 0.82);
-    art.eye_dark = matte_material(&mut materials, 30, 24, 26, 0.35);
+    art.villager_skin = matte_material(&mut materials, 228, 174, 134, 0.68);
+    art.villager_boot = matte_material(&mut materials, 74, 42, 26, 0.82);
+    art.eye_dark = matte_material(&mut materials, 28, 22, 24, 0.35);
     art.wild_fruit = materials.add(StandardMaterial {
         base_color: Color::srgb_u8(168, 242, 58),
         perceptual_roughness: 0.28,
@@ -1212,11 +1132,11 @@ fn setup(
         cull_mode: None,
         ..default()
     });
-    art.bless_outer_cone_mat = water_materials.add(WaterSurfaceMaterial::blessing_cone(1.25));
-    art.bless_inner_cone_mat = water_materials.add(WaterSurfaceMaterial::blessing_cone(0.95));
+    art.bless_outer_cone_mat = water_materials.add(WaterSurfaceMaterial::blessing_cone(1.12));
+    art.bless_inner_cone_mat = water_materials.add(WaterSurfaceMaterial::blessing_cone(0.84));
     art.bless_pool_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(255, 224, 82, 76),
-        emissive: LinearRgba::rgb(3.6, 2.45, 0.48),
+        base_color: Color::srgba_u8(255, 224, 82, 32),
+        emissive: LinearRgba::rgb(1.55, 1.08, 0.22),
         alpha_mode: AlphaMode::Blend,
         double_sided: true,
         cull_mode: None,
@@ -1224,15 +1144,7 @@ fn setup(
     });
     art.bless_ring_mat = materials.add(StandardMaterial {
         base_color: Color::srgba_u8(255, 232, 98, 236),
-        emissive: LinearRgba::rgb(3.5, 2.45, 0.56),
-        alpha_mode: AlphaMode::Blend,
-        double_sided: true,
-        cull_mode: None,
-        ..default()
-    });
-    art.bless_aura_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(255, 238, 118, 210),
-        emissive: LinearRgba::rgb(4.4, 3.15, 0.82),
+        emissive: LinearRgba::rgb(3.4, 2.38, 0.54),
         alpha_mode: AlphaMode::Blend,
         double_sided: true,
         cull_mode: None,
@@ -1303,14 +1215,6 @@ fn setup(
         cull_mode: None,
         ..default()
     });
-    art.smite_wrath_aura = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(255, 32, 38, 178),
-        emissive: LinearRgba::rgb(4.2, 0.20, 0.24),
-        alpha_mode: AlphaMode::Blend,
-        double_sided: true,
-        cull_mode: None,
-        ..default()
-    });
     art.stun_star_mat = materials.add(StandardMaterial {
         base_color: Color::srgb_u8(255, 224, 64),
         emissive: LinearRgba::rgb(3.0, 2.3, 0.45),
@@ -1327,6 +1231,11 @@ fn setup(
         ..default()
     });
     art.env = Some(init_environment_art(&mut meshes, &mut materials));
+    art.pantheon_meshes = Some(init_pantheon_meshes(&mut meshes));
+    art.pantheon_mats = Some(init_pantheon_materials(&mut materials));
+    art.shrine_meshes = Some(init_shrine_meshes(&mut meshes, TOTEM_RADIUS));
+    art.mortal_meshes = Some(init_mortal_meshes(&mut meshes));
+    art.mortal_mats = Some(init_mortal_materials(&mut materials));
 
     spawn_static_archipelago(
         &mut commands,
@@ -1390,40 +1299,43 @@ fn spawn_static_archipelago(
             ARENA_RADIUS,
             0.0,
             -3.0,
-            20,
-            96,
+            36,
+            160,
         ))),
         MeshMaterial3d(meadow_turf),
     ));
-    commands.spawn((
-        Mesh3d(meshes.add(annular_prism_mesh(
-            ARENA_RADIUS - 1.8,
-            ARENA_RADIUS,
-            RIM_KERB_TOP * 0.72,
-            RIM_KERB_BOTTOM,
-            72,
-        ))),
-        MeshMaterial3d(art.sandstone.clone()),
-    ));
 
-    for wf in 0..32 {
-        let deg = wf as f32 * 11.25 + 5.6;
-        if (deg.rem_euclid(45.0) - 22.5).abs() > 14.0 {
+    for wf in 0..48 {
+        let deg = wf as f32 * 7.5 + 3.8;
+        if (deg.rem_euclid(45.0) - 22.5).abs() > 15.5 {
             continue;
         }
         let (s, c) = ops::sin_cos(deg.to_radians());
-        let r = 152.0 + (wf % 5) as f32 * 15.5;
-        let flower_mat = if wf % 2 == 0 {
-            env_art.blossom_pink.clone()
-        } else {
-            env_art.blossom_gold.clone()
+        let r = 149.5 + (wf % 6) as f32 * 14.5;
+        let flower_mat = match wf % 4 {
+            0 => env_art.blossom_pink.clone(),
+            1 => env_art.blossom_gold.clone(),
+            2 => env_art.blossom_cyan.clone(),
+            _ => env_art.blossom_ivory.clone(),
         };
+        let cx = r * c;
+        let cz = -r * s;
         commands.spawn((
             Mesh3d(art.ico1.clone()),
-            MeshMaterial3d(flower_mat),
-            Transform::from_xyz(r * c, 0.18, -r * s).with_scale(Vec3::new(0.85, 0.35, 0.85)),
-            NotShadowCaster,
+            MeshMaterial3d(env_art.sun_clover.clone()),
+            Transform::from_xyz(cx, 0.10, cz).with_scale(Vec3::new(1.55, 0.25, 1.45)),
         ));
+        for petal in 0..3 {
+            let pa = petal as f32 * 2.09 + wf as f32 * 0.4;
+            let (sp, cp) = ops::sin_cos(pa);
+            commands.spawn((
+                Mesh3d(art.ico1.clone()),
+                MeshMaterial3d(flower_mat.clone()),
+                Transform::from_xyz(cx + 0.65 * cp, 0.28, cz + 0.65 * sp)
+                    .with_scale(Vec3::new(0.58, 0.36, 0.58)),
+                NotShadowCaster,
+            ));
+        }
     }
 }
 
@@ -1470,16 +1382,16 @@ fn spawn_leader_halos(
 ) {
     let mortal_ground_mesh = meshes.add(
         faceted(
-            Torus::new(1.60 * MORTAL_RADIUS, 2.08 * MORTAL_RADIUS)
+            Torus::new(1.52 * MORTAL_RADIUS, 1.88 * MORTAL_RADIUS)
                 .mesh()
                 .minor_resolution(8)
                 .major_resolution(24)
                 .build(),
         )
-        .scaled_by(Vec3::new(1.0, 0.38, 1.0)),
+        .scaled_by(Vec3::new(1.0, 0.36, 1.0)),
     );
     let mortal_angel_mesh = meshes.add(faceted(
-        Torus::new(4.1, 5.45)
+        Torus::new(4.0, 5.15)
             .mesh()
             .minor_resolution(8)
             .major_resolution(20)
@@ -1487,25 +1399,25 @@ fn spawn_leader_halos(
     ));
     let sky_halo_mesh = meshes.add(
         faceted(
-            Torus::new(30.0, 34.5)
+            Torus::new(36.0, 38.3)
                 .mesh()
                 .minor_resolution(10)
-                .major_resolution(36)
+                .major_resolution(44)
                 .build(),
         )
         .rotated_by(Quat::from_rotation_x(FRAC_PI_2)),
     );
-    let gold_pip_mesh = meshes.add(faceted(Cone::new(2.2, 5.5).mesh().resolution(6).build()));
-    let silver_pip_mesh = meshes.add(faceted(Cone::new(1.8, 4.5).mesh().resolution(6).build()));
+    let gold_pip_mesh = meshes.add(faceted(Cone::new(1.75, 5.5).mesh().resolution(6).build()));
+    let silver_pip_mesh = meshes.add(faceted(Cone::new(1.45, 4.5).mesh().resolution(6).build()));
     let totem_ring_mesh = meshes.add(
         faceted(
-            Torus::new(1.08 * TOTEM_RADIUS, 1.24 * TOTEM_RADIUS)
+            Torus::new(1.10 * TOTEM_RADIUS, 1.21 * TOTEM_RADIUS)
                 .mesh()
                 .minor_resolution(8)
-                .major_resolution(28)
+                .major_resolution(32)
                 .build(),
         )
-        .scaled_by(Vec3::new(1.0, 0.36, 1.0)),
+        .scaled_by(Vec3::new(1.0, 0.34, 1.0)),
     );
 
     for (rank, (r, g, b)) in RING_COLORS.into_iter().enumerate() {
@@ -1713,632 +1625,6 @@ fn sync_vfx_pools(
     layout.deities = d_count;
 }
 
-fn spawn_totem_shrine(
-    commands: &mut Commands,
-    art: &Art,
-    deity: usize,
-    deity_count: usize,
-    pos2: Vec2,
-) {
-    let (_, radial, _) = totem_axes(deity, deity_count);
-    let root_pos = ground(pos2);
-    let inward_yaw = ops::atan2(-radial.x, radial.y);
-    let h_scale = 16.0 / deity_count.max(16) as f32;
-    let palette = &art.palettes[deity];
-    let pips = (deity / 8).min(4);
-    let pip_mat = art.cohort_pip_material(deity);
-    let env_art = art.env.as_ref().expect("environment art initialized");
-
-    commands
-        .spawn((
-            SectorEntity,
-            TotemSprite(deity),
-            Transform::from_translation(root_pos).with_rotation(Quat::from_rotation_y(inward_yaw)),
-            Visibility::default(),
-        ))
-        .with_children(|totem| {
-            totem.spawn((
-                Mesh3d(env_art.contact_shadow.clone()),
-                MeshMaterial3d(env_art.contact_shadow_mat.clone()),
-                Transform::from_xyz(0.0, 0.05, 0.0).with_scale(Vec3::splat(16.4 * h_scale)),
-                NotShadowCaster,
-            ));
-            totem.spawn((
-                Mesh3d(art.totem_inner_ring.clone()),
-                MeshMaterial3d(palette.primary_unlit.clone()),
-                Transform::from_xyz(0.0, 0.22, 0.0)
-                    .with_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
-                NotShadowCaster,
-            ));
-            totem.spawn((
-                Mesh3d(art.totem_outer_ring.clone()),
-                MeshMaterial3d(palette.delivery_outer.clone()),
-                Transform::from_xyz(0.0, 0.18, 0.0)
-                    .with_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
-                NotShadowCaster,
-            ));
-            totem.spawn((
-                TotemPulse(deity),
-                Mesh3d(art.totem_pulse_torus.clone()),
-                MeshMaterial3d(palette.glow_unlit.clone()),
-                Transform::from_xyz(0.0, 1.5, 0.0).with_scale(Vec3::splat(12.0)),
-                Visibility::Hidden,
-                NotShadowCaster,
-            ));
-
-            totem
-                .spawn((
-                    Transform::from_scale(Vec3::new(h_scale, 1.0, h_scale)),
-                    Visibility::default(),
-                ))
-                .with_children(|body| {
-                    body.spawn((
-                        Mesh3d(art.totem_plinth.clone()),
-                        MeshMaterial3d(art.temple_stone.clone()),
-                        Transform::from_xyz(0.0, 1.6, 0.0),
-                    ));
-                    body.spawn((
-                        Mesh3d(art.totem_plinth.clone()),
-                        MeshMaterial3d(palette.trim.clone()),
-                        Transform::from_xyz(0.0, 4.4, 0.0).with_scale(Vec3::new(0.76, 0.82, 0.76)),
-                    ));
-                    body.spawn((
-                        Mesh3d(art.block.clone()),
-                        MeshMaterial3d(art.temple_stone.clone()),
-                        Transform::from_xyz(0.0, 12.6, 0.0).with_scale(Vec3::new(6.4, 14.2, 6.4)),
-                    ));
-                    for z_side in [-3.35_f32, 3.35] {
-                        body.spawn((
-                            Mesh3d(art.block.clone()),
-                            MeshMaterial3d(palette.glow_unlit.clone()),
-                            Transform::from_xyz(0.0, 12.8, z_side)
-                                .with_scale(Vec3::new(1.5, 11.2, 0.35)),
-                            NotShadowCaster,
-                        ));
-                    }
-                    for side in [-1.0_f32, 1.0] {
-                        body.spawn((
-                            Mesh3d(art.block.clone()),
-                            MeshMaterial3d(palette.primary.clone()),
-                            Transform::from_xyz(side * 7.2, 18.8, 0.0)
-                                .with_rotation(Quat::from_rotation_z(side * 0.24))
-                                .with_scale(Vec3::new(8.2, 3.0, 3.6)),
-                        ));
-                        body.spawn((
-                            Mesh3d(art.block.clone()),
-                            MeshMaterial3d(palette.glow_unlit.clone()),
-                            Transform::from_xyz(side * 9.8, 20.6, 0.0)
-                                .with_rotation(Quat::from_rotation_z(side * 0.38))
-                                .with_scale(Vec3::new(3.6, 1.6, 2.0)),
-                            NotShadowCaster,
-                        ));
-                    }
-
-                    for k in 0..pips {
-                        let ang = (k as f32 - (pips - 1) as f32 * 0.5) * 0.52;
-                        let (s, c) = ops::sin_cos(ang);
-                        body.spawn((
-                            SectorCohortPip { deity },
-                            Mesh3d(art.octahedron.clone()),
-                            MeshMaterial3d(pip_mat.clone()),
-                            Transform::from_xyz(5.2 * s, 18.6, 5.2 * c)
-                                .with_scale(Vec3::splat(1.05)),
-                            NotShadowCaster,
-                        ));
-                    }
-
-                    body.spawn((
-                        TotemCore(deity),
-                        Mesh3d(art.octahedron.clone()),
-                        MeshMaterial3d(palette.glow_unlit.clone()),
-                        Transform::from_xyz(0.0, 23.0, 0.0).with_scale(Vec3::new(2.6, 3.6, 2.6)),
-                        NotShadowCaster,
-                    ));
-
-                    spawn_totem_finial(body, art, deity);
-
-                    if deity_count <= 16 {
-                        for side in [-1.0_f32, 1.0] {
-                            body.spawn((
-                                Mesh3d(art.cylinder.clone()),
-                                MeshMaterial3d(art.cedar_wood.clone()),
-                                Transform::from_xyz(side * 12.2, 5.4, 2.4)
-                                    .with_scale(Vec3::new(0.46, 10.8, 0.46)),
-                            ));
-                            body.spawn((
-                                Mesh3d(art.block.clone()),
-                                MeshMaterial3d(palette.primary.clone()),
-                                Transform::from_xyz(side * 12.2, 7.2, 2.8)
-                                    .with_scale(Vec3::new(3.2, 5.0, 0.38)),
-                            ));
-                        }
-                    }
-                });
-        });
-}
-
-fn spawn_totem_finial(body: &mut ChildSpawnerCommands, art: &Art, deity: usize) {
-    let palette = &art.palettes[deity];
-    match deity % 8 {
-        0 => {
-            for rot_z in [0.0_f32, FRAC_PI_4] {
-                body.spawn((
-                    Mesh3d(art.block.clone()),
-                    MeshMaterial3d(palette.primary.clone()),
-                    Transform::from_xyz(0.0, 28.0, 0.0)
-                        .with_rotation(Quat::from_rotation_z(rot_z))
-                        .with_scale(Vec3::new(3.6, 3.6, 1.4)),
-                ));
-            }
-        }
-        1 => {
-            for side in [-1.0_f32, 1.0] {
-                body.spawn((
-                    Mesh3d(art.cone.clone()),
-                    MeshMaterial3d(art.jade_leaf.clone()),
-                    Transform::from_xyz(side * 2.0, 28.0, 0.0)
-                        .with_rotation(Quat::from_rotation_z(-side * 0.42))
-                        .with_scale(Vec3::new(1.5, 4.2, 1.0)),
-                ));
-            }
-        }
-        2 => {
-            for row in 0..3 {
-                body.spawn((
-                    Mesh3d(art.block.clone()),
-                    MeshMaterial3d(palette.primary.clone()),
-                    Transform::from_xyz(0.0, 26.8 + row as f32 * 1.2, 0.0).with_scale(Vec3::new(
-                        5.2 - row as f32 * 0.8,
-                        0.7,
-                        1.2,
-                    )),
-                ));
-            }
-        }
-        3 => {
-            for prong in [-1, 0, 1] {
-                body.spawn((
-                    Mesh3d(art.cone.clone()),
-                    MeshMaterial3d(palette.primary.clone()),
-                    Transform::from_xyz(prong as f32 * 2.1, 28.4, 0.0)
-                        .with_scale(Vec3::new(0.95, 4.2, 0.95)),
-                ));
-            }
-        }
-        4 => {
-            body.spawn((
-                Mesh3d(art.octahedron.clone()),
-                MeshMaterial3d(palette.primary.clone()),
-                Transform::from_xyz(0.0, 28.2, 0.0)
-                    .with_rotation(Quat::from_rotation_z(0.35))
-                    .with_scale(Vec3::new(2.4, 2.8, 1.5)),
-            ));
-        }
-        5 => {
-            body.spawn((
-                Mesh3d(art.block.clone()),
-                MeshMaterial3d(art.gold_metal.clone()),
-                Transform::from_xyz(0.0, 27.6, 0.0).with_scale(Vec3::new(1.0, 3.2, 1.0)),
-            ));
-            body.spawn((
-                Mesh3d(art.block.clone()),
-                MeshMaterial3d(art.gold_metal.clone()),
-                Transform::from_xyz(0.0, 29.2, 0.0).with_scale(Vec3::new(6.6, 0.9, 1.0)),
-            ));
-        }
-        6 => {
-            body.spawn((
-                Mesh3d(art.crescent.clone()),
-                MeshMaterial3d(palette.primary.clone()),
-                Transform::from_xyz(0.0, 28.4, 0.0).with_scale(Vec3::splat(0.34)),
-            ));
-        }
-        _ => {
-            for (dx, dy) in [(0.0, 0.0), (-1.8, 0.0), (1.8, 0.0), (0.0, -1.8), (0.0, 1.8)] {
-                body.spawn((
-                    Mesh3d(art.block.clone()),
-                    MeshMaterial3d(palette.glow_unlit.clone()),
-                    Transform::from_xyz(dx, 28.2 + dy, 0.0).with_scale(Vec3::splat(1.4)),
-                    NotShadowCaster,
-                ));
-            }
-        }
-    }
-}
-
-fn spawn_deity_throne(
-    commands: &mut Commands,
-    art: &Art,
-    deity: usize,
-    rank: usize,
-    deity_count: usize,
-) {
-    let (base_pos, rot, pod_scale) = pantheon_throne_pose(rank, deity_count);
-    let palette = &art.palettes[deity];
-    let pips = (deity / 8).min(4);
-    let pip_mat = art.cohort_pip_material(deity);
-
-    commands
-        .spawn((
-            SectorEntity,
-            DeityThrone(deity),
-            Transform::from_translation(base_pos)
-                .with_rotation(rot)
-                .with_scale(Vec3::splat(pod_scale)),
-            Visibility::default(),
-        ))
-        .with_children(|throne| {
-            throne.spawn((
-                Mesh3d(art.throne_spire.clone()),
-                MeshMaterial3d(art.temple_stone.clone()),
-                Transform::from_xyz(0.0, THRONE_PEDESTAL_BOTTOM + 5.75, 6.5),
-            ));
-            throne.spawn((
-                Mesh3d(art.throne_deck.clone()),
-                MeshMaterial3d(art.marble_stone.clone()),
-                Transform::from_xyz(0.0, -9.0, 6.5),
-            ));
-            throne.spawn((
-                Mesh3d(art.throne_trim.clone()),
-                MeshMaterial3d(art.gold_metal.clone()),
-                Transform::from_xyz(0.0, -6.2, 6.5),
-            ));
-            throne.spawn((
-                Mesh3d(art.block.clone()),
-                MeshMaterial3d(palette.trim.clone()),
-                Transform::from_xyz(0.0, 5.5, 2.2).with_scale(Vec3::new(22.0, 21.0, 2.4)),
-            ));
-            for side in [-1.0_f32, 1.0] {
-                throne.spawn((
-                    Mesh3d(art.block.clone()),
-                    MeshMaterial3d(art.temple_stone.clone()),
-                    Transform::from_xyz(side * 14.2, -2.2, 8.2)
-                        .with_scale(Vec3::new(4.2, 7.6, 8.2)),
-                ));
-                throne.spawn((
-                    Mesh3d(art.octahedron.clone()),
-                    MeshMaterial3d(art.gold_metal.clone()),
-                    Transform::from_xyz(side * 14.2, 2.8, 11.0).with_scale(Vec3::splat(1.8)),
-                ));
-            }
-
-            throne.spawn((
-                Mesh3d(art.block.clone()),
-                MeshMaterial3d(palette.primary.clone()),
-                Transform::from_xyz(0.0, -9.4, 24.4).with_scale(Vec3::new(9.8, 10.2, 1.6)),
-            ));
-            throne.spawn((
-                Mesh3d(art.octahedron.clone()),
-                MeshMaterial3d(palette.glow_unlit.clone()),
-                Transform::from_xyz(0.0, -9.4, 25.5).with_scale(Vec3::new(2.8, 3.4, 1.2)),
-                NotShadowCaster,
-            ));
-
-            throne
-                .spawn((
-                    DeityHead(deity),
-                    Transform::from_xyz(0.0, 7.5, 8.8),
-                    Visibility::default(),
-                ))
-                .with_children(|head| {
-                    spawn_deity_mask_head(head, art, deity, pips, &pip_mat);
-                });
-
-            for side in [-1_i8, 1_i8] {
-                let sx = side as f32;
-                throne
-                    .spawn((
-                        DeityHand { deity, side },
-                        Transform::from_xyz(sx * 13.5, -2.4, 20.5),
-                        Visibility::default(),
-                    ))
-                    .with_children(|hand| {
-                        hand.spawn((
-                            Mesh3d(art.block.clone()),
-                            MeshMaterial3d(palette.primary.clone()),
-                            Transform::from_scale(Vec3::new(5.2, 2.6, 5.6)),
-                        ));
-                        for f in [-1, 0, 1] {
-                            hand.spawn((
-                                Mesh3d(art.block.clone()),
-                                MeshMaterial3d(palette.trim.clone()),
-                                Transform::from_xyz(f as f32 * 1.55, -1.6, 3.2)
-                                    .with_rotation(Quat::from_rotation_x(0.55))
-                                    .with_scale(Vec3::new(1.2, 1.2, 3.8)),
-                            ));
-                        }
-                        hand.spawn((
-                            Mesh3d(art.block.clone()),
-                            MeshMaterial3d(palette.trim.clone()),
-                            Transform::from_xyz(-sx * 2.8, -0.8, 1.2)
-                                .with_rotation(Quat::from_rotation_z(sx * 0.45))
-                                .with_scale(Vec3::new(1.3, 1.3, 3.0)),
-                        ));
-                        hand.spawn((
-                            DeityHandBlessAura { deity },
-                            Mesh3d(art.ico1.clone()),
-                            MeshMaterial3d(art.bless_aura_mat.clone()),
-                            Transform::from_xyz(0.0, 0.2, 0.8).with_scale(Vec3::new(6.8, 4.6, 7.2)),
-                            Visibility::Hidden,
-                            NotShadowCaster,
-                        ));
-                        hand.spawn((
-                            DeityHandSmiteAura { deity },
-                            Mesh3d(art.octahedron.clone()),
-                            MeshMaterial3d(art.smite_wrath_aura.clone()),
-                            Transform::from_xyz(0.0, 0.2, 1.0).with_scale(Vec3::new(7.0, 5.6, 7.6)),
-                            Visibility::Hidden,
-                            NotShadowCaster,
-                        ));
-                    });
-            }
-
-            let gem_total = if deity_count <= 16 { 4 } else { 1 };
-            for slot in 0..gem_total {
-                throne.spawn((
-                    DeityManaGem {
-                        deity,
-                        slot,
-                        total: gem_total,
-                    },
-                    Mesh3d(art.octahedron.clone()),
-                    MeshMaterial3d(palette.glow_unlit.clone()),
-                    Transform::from_xyz(0.0, -3.2, 25.0).with_scale(Vec3::splat(2.4)),
-                    NotShadowCaster,
-                ));
-            }
-        });
-}
-
-fn spawn_deity_mask_head(
-    head: &mut ChildSpawnerCommands,
-    art: &Art,
-    deity: usize,
-    pips: usize,
-    pip_mat: &Handle<StandardMaterial>,
-) {
-    let palette = &art.palettes[deity];
-    let arch = deity % 8;
-    let face_mat = match arch {
-        5 => art.marble_stone.clone(),
-        _ => palette.primary.clone(),
-    };
-
-    head.spawn((
-        Mesh3d(art.ico1.clone()),
-        MeshMaterial3d(face_mat.clone()),
-        Transform::from_xyz(0.0, 1.5, 0.0).with_scale(Vec3::new(10.4, 10.0, 8.4)),
-    ));
-    head.spawn((
-        Mesh3d(art.mask_jaw.clone()),
-        MeshMaterial3d(face_mat),
-        Transform::from_xyz(0.0, -4.4, 0.8),
-    ));
-    head.spawn((
-        Mesh3d(art.block.clone()),
-        MeshMaterial3d(palette.trim.clone()),
-        Transform::from_xyz(0.0, 0.6, 7.6)
-            .with_rotation(Quat::from_rotation_x(-0.18))
-            .with_scale(Vec3::new(2.3, 5.0, 3.0)),
-    ));
-    head.spawn((
-        Mesh3d(art.block.clone()),
-        MeshMaterial3d(palette.trim.clone()),
-        Transform::from_xyz(0.0, 4.4, 6.6).with_scale(Vec3::new(13.6, 2.1, 3.4)),
-    ));
-
-    for k in 0..pips {
-        let x = (k as f32 - (pips - 1) as f32 * 0.5) * 2.8;
-        head.spawn((
-            SectorCohortPip { deity },
-            Mesh3d(art.octahedron.clone()),
-            MeshMaterial3d(pip_mat.clone()),
-            Transform::from_xyz(x, 4.5, 8.7).with_scale(Vec3::splat(1.25)),
-            NotShadowCaster,
-        ));
-    }
-
-    if arch != 5 {
-        for side in [-1.0_f32, 1.0] {
-            let eye_rot = match arch {
-                0 | 4 => Quat::from_rotation_z(-side * 0.24),
-                3 => Quat::from_rotation_z(side * 0.34),
-                _ => Quat::IDENTITY,
-            };
-            head.spawn((
-                Mesh3d(art.block.clone()),
-                MeshMaterial3d(palette.eye_emissive.clone()),
-                Transform::from_xyz(side * 4.1, 2.0, 7.6)
-                    .with_rotation(eye_rot)
-                    .with_scale(Vec3::new(3.35, 1.45, 1.6)),
-                NotShadowCaster,
-            ));
-        }
-    }
-
-    match arch {
-        0 => {
-            for ray in 0..8 {
-                let t = -1.95 + 3.90 * (ray as f32 / 7.0);
-                let (s, c) = ops::sin_cos(t);
-                head.spawn((
-                    Mesh3d(art.cone.clone()),
-                    MeshMaterial3d(palette.primary.clone()),
-                    Transform::from_xyz(13.8 * s, 2.5 + 13.8 * c, -1.2)
-                        .with_rotation(Quat::from_rotation_z(-t))
-                        .with_scale(Vec3::new(2.7, 9.8, 2.2)),
-                ));
-            }
-            head.spawn((
-                Mesh3d(art.octahedron.clone()),
-                MeshMaterial3d(palette.glow_unlit.clone()),
-                Transform::from_xyz(0.0, 7.2, 6.8).with_scale(Vec3::splat(2.4)),
-                NotShadowCaster,
-            ));
-        }
-        1 => {
-            for leaf in 0..6 {
-                let t = -1.35 + 2.70 * (leaf as f32 / 5.0);
-                let (s, c) = ops::sin_cos(t);
-                head.spawn((
-                    Mesh3d(art.ico1.clone()),
-                    MeshMaterial3d(art.jade_leaf.clone()),
-                    Transform::from_xyz(10.6 * s, 2.2 + 9.8 * c, 1.2)
-                        .with_scale(Vec3::new(3.8, 3.4, 3.4)),
-                ));
-            }
-            head.spawn((
-                Mesh3d(art.octahedron.clone()),
-                MeshMaterial3d(palette.glow_unlit.clone()),
-                Transform::from_xyz(0.0, 8.6, 6.2).with_scale(Vec3::new(2.2, 3.6, 2.0)),
-                NotShadowCaster,
-            ));
-        }
-        2 => {
-            for w in [-1_i32, 0, 1] {
-                head.spawn((
-                    Mesh3d(art.cone.clone()),
-                    MeshMaterial3d(art.marble_stone.clone()),
-                    Transform::from_xyz(w as f32 * 3.0, -7.8, 4.2)
-                        .with_rotation(Quat::from_rotation_x(PI))
-                        .with_scale(Vec3::new(2.1, 6.4 - w.unsigned_abs() as f32 * 1.1, 1.9)),
-                ));
-            }
-            head.spawn((
-                Mesh3d(art.sea_ring.clone()),
-                MeshMaterial3d(palette.glow_unlit.clone()),
-                Transform::from_xyz(0.0, 9.0, 0.0).with_rotation(Quat::from_rotation_x(0.28)),
-                NotShadowCaster,
-            ));
-            for prong in [-1_i32, 0, 1] {
-                head.spawn((
-                    Mesh3d(art.cone.clone()),
-                    MeshMaterial3d(palette.primary.clone()),
-                    Transform::from_xyz(prong as f32 * 3.4, 13.4, 3.8).with_scale(Vec3::new(
-                        1.3,
-                        6.4 - prong.unsigned_abs() as f32 * 1.2,
-                        1.3,
-                    )),
-                ));
-            }
-        }
-        3 => {
-            for side in [-1.0_f32, 1.0] {
-                head.spawn((
-                    Mesh3d(art.cone.clone()),
-                    MeshMaterial3d(art.dark_obsidian.clone()),
-                    Transform::from_xyz(side * 11.8, 9.2, 1.5)
-                        .with_rotation(Quat::from_euler(EulerRot::XYZ, 0.22, 0.0, -side * 0.72))
-                        .with_scale(Vec3::new(3.1, 11.2, 3.1)),
-                ));
-                head.spawn((
-                    Mesh3d(art.block.clone()),
-                    MeshMaterial3d(art.dark_obsidian.clone()),
-                    Transform::from_xyz(side * 4.2, 3.8, 8.3)
-                        .with_rotation(Quat::from_rotation_z(-side * 0.36))
-                        .with_scale(Vec3::new(5.0, 1.35, 1.5)),
-                ));
-            }
-            head.spawn((
-                Mesh3d(art.block.clone()),
-                MeshMaterial3d(art.dark_obsidian.clone()),
-                Transform::from_xyz(0.0, -3.4, 6.2).with_scale(Vec3::new(6.8, 2.4, 1.4)),
-            ));
-            for spike in [-1_i32, 0, 1] {
-                head.spawn((
-                    Mesh3d(art.cone.clone()),
-                    MeshMaterial3d(palette.glow_unlit.clone()),
-                    Transform::from_xyz(spike as f32 * 3.2, 13.8, 2.2).with_scale(Vec3::new(
-                        1.95,
-                        7.8 - spike.unsigned_abs() as f32 * 1.4,
-                        1.95,
-                    )),
-                    NotShadowCaster,
-                ));
-            }
-        }
-        4 => {
-            for side in [-1.0_f32, 1.0] {
-                head.spawn((
-                    Mesh3d(art.cone.clone()),
-                    MeshMaterial3d(palette.primary.clone()),
-                    Transform::from_xyz(side * 9.6, 11.2, 1.0)
-                        .with_rotation(Quat::from_rotation_z(-side * 0.78))
-                        .with_scale(Vec3::new(3.4, 11.2, 3.4)),
-                ));
-                head.spawn((
-                    Mesh3d(art.ico1.clone()),
-                    MeshMaterial3d(art.gold_metal.clone()),
-                    Transform::from_xyz(side * 14.8, 13.6, 1.2).with_scale(Vec3::splat(2.1)),
-                ));
-            }
-            head.spawn((
-                Mesh3d(art.octahedron.clone()),
-                MeshMaterial3d(art.gold_unlit.clone()),
-                Transform::from_xyz(0.0, 8.4, 6.4).with_scale(Vec3::splat(2.2)),
-                NotShadowCaster,
-            ));
-        }
-        5 => {
-            head.spawn((
-                Mesh3d(art.block.clone()),
-                MeshMaterial3d(art.silver_metal.clone()),
-                Transform::from_xyz(0.0, 2.0, 6.2).with_scale(Vec3::new(15.2, 3.2, 4.4)),
-            ));
-            head.spawn((
-                Mesh3d(art.justice_halo.clone()),
-                MeshMaterial3d(art.gold_unlit.clone()),
-                Transform::from_xyz(0.0, 11.8, 0.0),
-                NotShadowCaster,
-            ));
-            head.spawn((
-                Mesh3d(art.block.clone()),
-                MeshMaterial3d(art.gold_metal.clone()),
-                Transform::from_xyz(0.0, 13.6, 3.0).with_scale(Vec3::new(1.5, 5.6, 1.5)),
-            ));
-            head.spawn((
-                Mesh3d(art.block.clone()),
-                MeshMaterial3d(art.gold_metal.clone()),
-                Transform::from_xyz(0.0, 15.8, 3.0).with_scale(Vec3::new(11.6, 1.2, 1.4)),
-            ));
-        }
-        6 => {
-            head.spawn((
-                Mesh3d(art.crescent.clone()),
-                MeshMaterial3d(palette.primary.clone()),
-                Transform::from_xyz(0.0, 12.6, 2.2),
-            ));
-            head.spawn((
-                Mesh3d(art.ico1.clone()),
-                MeshMaterial3d(palette.glow_unlit.clone()),
-                Transform::from_xyz(0.0, 12.8, 2.6).with_scale(Vec3::splat(2.4)),
-                NotShadowCaster,
-            ));
-        }
-        _ => {
-            for side in [-1.0_f32, 1.0] {
-                head.spawn((
-                    Mesh3d(art.block.clone()),
-                    MeshMaterial3d(palette.eye_emissive.clone()),
-                    Transform::from_xyz(side * 4.2, 2.0, 8.0).with_scale(Vec3::new(4.3, 1.2, 1.0)),
-                    NotShadowCaster,
-                ));
-            }
-            for gear in 0..5 {
-                let t = -1.25 + 2.50 * (gear as f32 / 4.0);
-                let (s, c) = ops::sin_cos(t);
-                head.spawn((
-                    Mesh3d(art.block.clone()),
-                    MeshMaterial3d(palette.primary.clone()),
-                    Transform::from_xyz(12.2 * s, 3.6 + 11.6 * c, 1.6)
-                        .with_rotation(Quat::from_euler(EulerRot::YXZ, 0.4, 0.35, FRAC_PI_4))
-                        .with_scale(Vec3::splat(3.4)),
-                ));
-            }
-        }
-    }
-}
-
 fn spawn_cursor_reticle(commands: &mut Commands, art: &Art, deity: usize) {
     let palette = &art.palettes[deity];
     let pips = (deity / 8).min(4);
@@ -2389,148 +1675,6 @@ fn spawn_cursor_reticle(commands: &mut Commands, art: &Art, deity: usize) {
                             NotShadowCaster,
                         ));
                     }
-                });
-        });
-}
-
-fn spawn_mortal_slot(commands: &mut Commands, art: &Art, slot: usize) {
-    let env_art = art.env.as_ref().expect("environment art initialized");
-    commands
-        .spawn((
-            MortalSprite(slot),
-            Transform::default(),
-            Visibility::default(),
-        ))
-        .with_children(|mortal| {
-            mortal.spawn((
-                MortalContactShadow(slot),
-                Mesh3d(env_art.contact_shadow.clone()),
-                MeshMaterial3d(env_art.contact_shadow_mat.clone()),
-                Transform::from_xyz(0.0, 0.06, 0.0).with_scale(Vec3::splat(5.8)),
-                NotShadowCaster,
-            ));
-            mortal.spawn((
-                MortalCanalRing(slot),
-                Mesh3d(art.mortal_canal_ring.clone()),
-                MeshMaterial3d(art.canal_ripple_mat.clone()),
-                Transform::from_xyz(0.0, 0.24, 0.0)
-                    .with_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
-                Visibility::Hidden,
-                NotShadowCaster,
-            ));
-            mortal.spawn((
-                MortalBlessRing(slot),
-                Mesh3d(art.mortal_bless_ring.clone()),
-                MeshMaterial3d(art.mortal_bless_mat.clone()),
-                Transform::from_xyz(0.0, 0.42, 0.0)
-                    .with_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
-                Visibility::Hidden,
-                NotShadowCaster,
-            ));
-            mortal
-                .spawn((
-                    MortalStunRig(slot),
-                    Transform::from_xyz(0.0, 14.8, 0.0),
-                    Visibility::Hidden,
-                ))
-                .with_children(|stun| {
-                    for star in 0..3 {
-                        stun.spawn((
-                            MortalDizzyStar(star),
-                            Mesh3d(art.octahedron.clone()),
-                            MeshMaterial3d(art.stun_star_mat.clone()),
-                            Transform::from_scale(Vec3::splat(1.15)),
-                            NotShadowCaster,
-                        ));
-                    }
-                });
-
-            mortal
-                .spawn((
-                    MortalBody(slot),
-                    Transform::default(),
-                    Visibility::default(),
-                ))
-                .with_children(|body| {
-                    for side in [-1.0_f32, 1.0] {
-                        body.spawn((
-                            Mesh3d(art.block.clone()),
-                            MeshMaterial3d(art.villager_boot.clone()),
-                            Transform::from_xyz(side * 1.45, 0.65, -0.25)
-                                .with_scale(Vec3::new(1.5, 1.3, 2.2)),
-                        ));
-                    }
-                    body.spawn((
-                        Mesh3d(art.mortal_robe.clone()),
-                        MeshMaterial3d(art.cream_robe.clone()),
-                        Transform::from_xyz(0.0, 4.6, 0.0),
-                    ));
-                    body.spawn((
-                        Mesh3d(art.ico1.clone()),
-                        MeshMaterial3d(art.villager_skin.clone()),
-                        Transform::from_xyz(0.0, 9.6, -0.45).with_scale(Vec3::new(2.7, 2.6, 2.5)),
-                    ));
-                    body.spawn((
-                        Mesh3d(art.mortal_hood.clone()),
-                        MeshMaterial3d(art.cream_robe.clone()),
-                        Transform::from_xyz(0.0, 11.2, 0.35)
-                            .with_rotation(Quat::from_rotation_x(0.18)),
-                    ));
-                    for side in [-1.0_f32, 1.0] {
-                        body.spawn((
-                            Mesh3d(art.block.clone()),
-                            MeshMaterial3d(art.eye_dark.clone()),
-                            Transform::from_xyz(side * 1.05, 9.7, -2.75)
-                                .with_scale(Vec3::new(0.55, 0.65, 0.35)),
-                        ));
-                    }
-
-                    body.spawn((
-                        MortalCargo(slot),
-                        Transform::from_xyz(0.0, 14.6, -0.2),
-                        Visibility::Hidden,
-                    ))
-                    .with_children(|cargo| {
-                        cargo.spawn((
-                            Mesh3d(art.mortal_basket.clone()),
-                            MeshMaterial3d(art.woven_basket.clone()),
-                            Transform::default(),
-                        ));
-                        cargo.spawn((
-                            MortalCargoFruit(slot),
-                            Mesh3d(art.ico1.clone()),
-                            MeshMaterial3d(art.wild_fruit.clone()),
-                            Transform::from_xyz(0.0, 2.2, 0.0).with_scale(Vec3::splat(2.8)),
-                        ));
-                        cargo
-                            .spawn((
-                                MortalCargoRing(slot),
-                                Mesh3d(art.mortal_cargo_ring.clone()),
-                                MeshMaterial3d(art.gold_unlit.clone()),
-                                Transform::from_xyz(0.0, 2.2, 0.0)
-                                    .with_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
-                                Visibility::Hidden,
-                                NotShadowCaster,
-                            ))
-                            .with_children(|ring| {
-                                for k in 0..4 {
-                                    let ang = k as f32 * FRAC_PI_2;
-                                    let (s, c) = ops::sin_cos(ang);
-                                    ring.spawn((
-                                        MortalCargoPip {
-                                            mortal: slot,
-                                            slot: k,
-                                        },
-                                        Mesh3d(art.octahedron.clone()),
-                                        MeshMaterial3d(art.pip_odd_mat.clone()),
-                                        Transform::from_xyz(4.85 * c, 4.85 * s, 0.0)
-                                            .with_scale(Vec3::splat(0.65)),
-                                        Visibility::Hidden,
-                                        NotShadowCaster,
-                                    ));
-                                }
-                            });
-                    });
                 });
         });
 }
@@ -2861,184 +2005,6 @@ fn sync_waterfall_foam(
     }
 }
 
-fn sync_mortal_contact_shadows(
-    game: Res<Game<Archipelago>>,
-    mut shadows: Query<(&MortalContactShadow, &mut Visibility)>,
-) {
-    let world = &game.world;
-    let d_count = world.deities.len();
-    for (shadow, mut shown) in &mut shadows {
-        let on_land = world
-            .mortals
-            .get(shadow.0)
-            .is_some_and(|m| terrain_at(m.pos, d_count) != Terrain::Canal);
-        shown.set_if_neq(if on_land {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
-    }
-}
-
-fn sync_deity_thrones(
-    game: Res<Game<Archipelago>>,
-    mut thrones: Query<(&DeityThrone, &mut Transform)>,
-) {
-    let world = &game.world;
-    let d_count = world.deities.len();
-    if d_count == 0 {
-        return;
-    }
-    let ranks = pantheon_ranks(d_count);
-    for (throne, mut at) in &mut thrones {
-        let d = throne.0;
-        if d >= d_count {
-            continue;
-        }
-        let (base_pos, rot, pod_scale) = pantheon_throne_pose(ranks[d], d_count);
-        let bob = THRONE_BOB_AMP * ops::sin_cos(world.tick as f32 * 0.045 + d as f32 * 0.9).0;
-        at.set_if_neq(
-            Transform::from_translation(base_pos + Vec3::Y * bob)
-                .with_rotation(rot)
-                .with_scale(Vec3::splat(pod_scale)),
-        );
-    }
-}
-
-fn sync_deity_heads(game: Res<Game<Archipelago>>, mut heads: Query<(&DeityHead, &mut Transform)>) {
-    let world = &game.world;
-    let d_count = world.deities.len();
-    if d_count == 0 {
-        return;
-    }
-    let ranks = pantheon_ranks(d_count);
-    for (head, mut at) in &mut heads {
-        let d = head.0;
-        let Some(deity) = world.deities.get(d) else {
-            continue;
-        };
-        let (base_pos, rot, _) = pantheon_throne_pose(ranks[d], d_count);
-        let local_target = rot.inverse() * (ground(deity.cursor) - base_pos);
-        let horiz = Vec2::new(local_target.x, local_target.z).length().max(1.0);
-        let yaw = ops::atan2(local_target.x, local_target.z).clamp(-0.42, 0.42);
-        let pitch = ops::atan2(-local_target.y, horiz).clamp(0.15, 0.46);
-        at.set_if_neq(
-            Transform::from_xyz(0.0, 7.5, 8.8).with_rotation(Quat::from_euler(
-                EulerRot::YXZ,
-                yaw,
-                pitch,
-                0.0,
-            )),
-        );
-    }
-}
-
-fn sync_deity_hands(game: Res<Game<Archipelago>>, mut hands: Query<(&DeityHand, &mut Transform)>) {
-    let world = &game.world;
-    let tick = world.tick;
-    for (hand, mut at) in &mut hands {
-        let d = hand.deity;
-        let Some(deity) = world.deities.get(d) else {
-            continue;
-        };
-        let sx = hand.side as f32;
-        let blessing = world.blessings.iter().any(|b| b.deity == d)
-            || deity.bless_cd > BLESS_COOLDOWN.saturating_sub(16);
-        let smiting = world.smites.iter().any(|s| s.deity == d)
-            || deity.smite_cd > SMITE_COOLDOWN.saturating_sub(20);
-        let (idle_s, idle_c) = ops::sin_cos(tick as f32 * 0.08 + d as f32 + sx * 0.7);
-        let next =
-            if smiting {
-                let (tr_s, tr_c) = ops::sin_cos(tick as f32 * 1.85 + sx * 1.4);
-                Transform::from_xyz(sx * 14.8 + 0.55 * tr_s, -0.4 + 0.45 * tr_c, 22.0)
-                    .with_rotation(Quat::from_euler(
-                        EulerRot::XYZ,
-                        0.48,
-                        -sx * 0.22,
-                        -sx * 0.28,
-                    ))
-                    .with_scale(Vec3::new(1.12, 1.15, 1.18))
-            } else if blessing {
-                let (sp_s, _) = ops::sin_cos(tick as f32 * 0.42 + sx);
-                Transform::from_xyz(sx * 13.0, 0.6 + 0.5 * sp_s, 21.4)
-                    .with_rotation(Quat::from_euler(EulerRot::XYZ, 0.34, sx * 0.10, sx * 0.08))
-            } else {
-                Transform::from_xyz(sx * 13.5, -2.4 + 0.6 * idle_s, 20.5).with_rotation(
-                    Quat::from_euler(EulerRot::XYZ, 0.18 + 0.05 * idle_c, 0.0, sx * 0.08),
-                )
-            };
-        at.set_if_neq(next);
-    }
-}
-
-fn sync_deity_bless_auras(
-    game: Res<Game<Archipelago>>,
-    mut auras: Query<(&DeityHandBlessAura, &mut Visibility)>,
-) {
-    let world = &game.world;
-    for (aura, mut shown) in &mut auras {
-        let d = aura.deity;
-        let active = world.deities.get(d).is_some_and(|deity| {
-            world.blessings.iter().any(|b| b.deity == d)
-                || deity.bless_cd > BLESS_COOLDOWN.saturating_sub(16)
-        });
-        shown.set_if_neq(if active {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
-    }
-}
-
-fn sync_deity_smite_auras(
-    game: Res<Game<Archipelago>>,
-    mut auras: Query<(&DeityHandSmiteAura, &mut Visibility)>,
-) {
-    let world = &game.world;
-    for (aura, mut shown) in &mut auras {
-        let d = aura.deity;
-        let active = world.deities.get(d).is_some_and(|deity| {
-            world.smites.iter().any(|s| s.deity == d)
-                || deity.smite_cd > SMITE_COOLDOWN.saturating_sub(20)
-        });
-        shown.set_if_neq(if active {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
-    }
-}
-
-fn sync_deity_mana_gems(
-    game: Res<Game<Archipelago>>,
-    mut gems: Query<(&DeityManaGem, &mut Transform)>,
-) {
-    let world = &game.world;
-    let tick = world.tick;
-    for (gem, mut at) in &mut gems {
-        let Some(deity) = world.deities.get(gem.deity) else {
-            continue;
-        };
-        let ratio = (deity.mana / MAX_MANA).clamp(0.0, 1.0);
-        let spin = Quat::from_rotation_y(tick as f32 * 0.06 + gem.slot as f32);
-        let next = if gem.total == 1 {
-            let s = 0.7 + 2.1 * ratio;
-            Transform::from_xyz(0.0, -3.2, 25.4)
-                .with_rotation(spin)
-                .with_scale(Vec3::splat(s))
-        } else {
-            let slot_fill = ((ratio * 4.0) - gem.slot as f32).clamp(0.0, 1.0);
-            let s = 0.45 + 1.85 * slot_fill;
-            let ang = tick as f32 * 0.035 + gem.slot as f32 * FRAC_PI_2;
-            let (sin_g, cos_g) = ops::sin_cos(ang);
-            Transform::from_xyz(21.5 * cos_g, -5.5 + 1.4 * sin_g, 6.5 + 14.5 * sin_g)
-                .with_rotation(spin)
-                .with_scale(Vec3::splat(s))
-        };
-        at.set_if_neq(next);
-    }
-}
-
 fn sync_sector_cohort_pips(
     art: Res<Art>,
     mut pips: Query<(&SectorCohortPip, &mut MeshMaterial3d<StandardMaterial>)>,
@@ -3047,72 +2013,6 @@ fn sync_sector_cohort_pips(
         let target = art.cohort_pip_material(pip.deity);
         if mat.0 != target {
             mat.0 = target;
-        }
-    }
-}
-
-fn sync_totem_poses(
-    game: Res<Game<Archipelago>>,
-    mut totems: Query<(&TotemSprite, &mut Transform)>,
-) {
-    let world = &game.world;
-    let d_count = world.deities.len();
-    for (totem, mut at) in &mut totems {
-        if let Some(t) = world.totems.get(totem.0) {
-            let (_, radial, _) = totem_axes(totem.0, d_count);
-            let inward_yaw = ops::atan2(-radial.x, radial.y);
-            at.set_if_neq(
-                Transform::from_translation(ground(t.pos))
-                    .with_rotation(Quat::from_rotation_y(inward_yaw)),
-            );
-        }
-    }
-}
-
-fn sync_totem_cores(game: Res<Game<Archipelago>>, mut cores: Query<(&TotemCore, &mut Transform)>) {
-    let tick = game.world.tick;
-    for (core, mut at) in &mut cores {
-        let d = core.0;
-        let (bob_s, _) = ops::sin_cos(tick as f32 * 0.07 + d as f32 * 0.8);
-        at.set_if_neq(
-            Transform::from_xyz(0.0, 23.0 + 0.9 * bob_s, 0.0)
-                .with_rotation(Quat::from_rotation_y(tick as f32 * 0.05 + d as f32))
-                .with_scale(Vec3::new(2.6, 3.6, 2.6)),
-        );
-    }
-}
-
-fn sync_totem_pulses(
-    game: Res<Game<Archipelago>>,
-    mut pulses: Query<(&TotemPulse, &mut Transform, &mut Visibility)>,
-) {
-    let world = &game.world;
-    let tick = world.tick;
-    for (pulse, mut at, mut shown) in &mut pulses {
-        let active = world
-            .totems
-            .get(pulse.0)
-            .and_then(|t| t.last_sacrifice_at)
-            .and_then(|sac| {
-                let age = tick.saturating_sub(sac);
-                (age < SACRIFICE_PULSE_TICKS).then_some(age)
-            });
-        match active {
-            Some(age) => {
-                let p = age as f32 / SACRIFICE_PULSE_TICKS as f32;
-                let r = 12.0 + 22.0 * p;
-                let y = 1.5 + 17.5 * p;
-                let thick = (1.0 - p).max(0.08);
-                at.set_if_neq(Transform::from_xyz(0.0, y, 0.0).with_scale(Vec3::new(
-                    r,
-                    r * thick,
-                    r,
-                )));
-                shown.set_if_neq(Visibility::Inherited);
-            }
-            None => {
-                shown.set_if_neq(Visibility::Hidden);
-            }
         }
     }
 }
@@ -3139,257 +2039,6 @@ fn sync_cursor_compasses(
     let tick = game.world.tick;
     for (compass, mut at) in &mut compasses {
         at.rotation = Quat::from_rotation_y(tick as f32 * 0.03 + compass.0 as f32 * 0.4);
-    }
-}
-
-fn sync_mortal_roots(
-    game: Res<Game<Archipelago>>,
-    mut sprites: Query<(&MortalSprite, &mut Transform, &mut Visibility)>,
-) {
-    let world = &game.world;
-    let d_count = world.deities.len();
-    for (sprite, mut at, mut shown) in &mut sprites {
-        match world.mortals.get(sprite.0) {
-            Some(m) => {
-                let g = ground(m.pos);
-                let y = surface_y(m.pos, d_count);
-                at.set_if_neq(Transform::from_xyz(g.x, y, g.z).with_rotation(facing(m.heading)));
-                shown.set_if_neq(Visibility::Inherited);
-            }
-            None => {
-                shown.set_if_neq(Visibility::Hidden);
-            }
-        }
-    }
-}
-
-fn sync_mortal_bodies(
-    game: Res<Game<Archipelago>>,
-    mut bodies: Query<(&MortalBody, &mut Transform)>,
-) {
-    let world = &game.world;
-    let tick = world.tick;
-    for (body, mut at) in &mut bodies {
-        let Some(m) = world.mortals.get(body.0) else {
-            continue;
-        };
-        let (sin_p, cos_p) = ops::sin_cos(tick as f32 * 0.40 + body.0 as f32 * 1.618);
-        let amp = if m.stun_ticks > 0 {
-            0.0
-        } else {
-            (m.speed / MORTAL_SPEED).clamp(0.0, 1.4)
-        };
-        let hop = sin_p.abs() * 1.3 * amp;
-        let roll = cos_p * 0.09 * amp;
-        let next = if m.stun_ticks > 0 {
-            Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, 0.58, 0.0, 0.30))
-        } else if m.dash_ticks > 0 {
-            Transform::from_xyz(0.0, hop, 0.0)
-                .with_rotation(Quat::from_euler(EulerRot::XYZ, -0.62, 0.0, roll))
-                .with_scale(Vec3::new(0.90, 0.92, 1.22))
-        } else {
-            Transform::from_xyz(0.0, hop, 0.0).with_rotation(Quat::from_rotation_z(roll))
-        };
-        at.set_if_neq(next);
-    }
-}
-
-fn sync_mortal_canal_rings(
-    game: Res<Game<Archipelago>>,
-    mut rings: Query<(&MortalCanalRing, &mut Transform, &mut Visibility)>,
-) {
-    let world = &game.world;
-    let d_count = world.deities.len();
-    let tick = world.tick;
-    let water_bob = 0.18 * ops::sin_cos(tick as f32 * 0.065).0;
-    for (ring, mut at, mut shown) in &mut rings {
-        let in_canal = world
-            .mortals
-            .get(ring.0)
-            .is_some_and(|m| terrain_at(m.pos, d_count) == Terrain::Canal);
-        if in_canal {
-            let (s, _) = ops::sin_cos(tick as f32 * 0.22 + ring.0 as f32);
-            let sc = 1.0 + 0.08 * s;
-            at.set_if_neq(
-                Transform::from_xyz(0.0, 0.22 + water_bob, 0.0)
-                    .with_rotation(Quat::from_rotation_x(-FRAC_PI_2))
-                    .with_scale(Vec3::new(sc, sc, 1.0)),
-            );
-            shown.set_if_neq(Visibility::Inherited);
-        } else {
-            shown.set_if_neq(Visibility::Hidden);
-        }
-    }
-}
-
-fn sync_mortal_bless_rings(
-    game: Res<Game<Archipelago>>,
-    mut rings: Query<(&MortalBlessRing, &mut Visibility)>,
-) {
-    let world = &game.world;
-    for (ring, mut shown) in &mut rings {
-        let blessed = world
-            .mortals
-            .get(ring.0)
-            .is_some_and(|m| m.blessed_ticks > 0);
-        shown.set_if_neq(if blessed {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
-    }
-}
-
-fn sync_mortal_cargo_roots(
-    game: Res<Game<Archipelago>>,
-    mut cargos: Query<(&MortalCargo, &mut Visibility)>,
-) {
-    let world = &game.world;
-    for (cargo, mut shown) in &mut cargos {
-        let carrying = world
-            .mortals
-            .get(cargo.0)
-            .is_some_and(|m| m.carrying.is_some());
-        shown.set_if_neq(if carrying {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
-    }
-}
-
-fn sync_mortal_cargo_fruits(
-    game: Res<Game<Archipelago>>,
-    art: Res<Art>,
-    mut fruits: Query<(
-        &MortalCargoFruit,
-        &mut Transform,
-        &mut MeshMaterial3d<StandardMaterial>,
-    )>,
-) {
-    let world = &game.world;
-    for (fruit, mut at, mut mat) in &mut fruits {
-        let Some(m) = world.mortals.get(fruit.0) else {
-            continue;
-        };
-        match m.carrying {
-            Some(FruitOrigin::Wild) => {
-                at.set_if_neq(Transform::from_xyz(0.0, 2.2, 0.0).with_scale(Vec3::splat(2.8)));
-                if mat.0 != art.wild_fruit {
-                    mat.0 = art.wild_fruit.clone();
-                }
-            }
-            Some(FruitOrigin::Blessed(d)) if d < art.palettes.len() => {
-                at.set_if_neq(
-                    Transform::from_xyz(0.0, 2.5, 0.0).with_scale(Vec3::splat(2.8 * 1.28)),
-                );
-                let glow = &art.palettes[d].glow_unlit;
-                if mat.0 != *glow {
-                    mat.0 = glow.clone();
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-fn sync_mortal_cargo_rings(
-    game: Res<Game<Archipelago>>,
-    art: Res<Art>,
-    mut rings: Query<(
-        &MortalCargoRing,
-        &mut Transform,
-        &mut Visibility,
-        &mut MeshMaterial3d<StandardMaterial>,
-    )>,
-) {
-    let world = &game.world;
-    let tick = world.tick;
-    for (ring, mut at, mut shown, mut mat) in &mut rings {
-        let blessed_owner = world.mortals.get(ring.0).and_then(|m| match m.carrying {
-            Some(FruitOrigin::Blessed(d)) if d < art.palettes.len() => Some(d),
-            _ => None,
-        });
-        match blessed_owner {
-            Some(d) => {
-                let spin = tick as f32 * 0.14 + ring.0 as f32;
-                at.set_if_neq(Transform::from_xyz(0.0, 2.5, 0.0).with_rotation(
-                    Quat::from_rotation_y(spin) * Quat::from_rotation_x(-FRAC_PI_2 + 0.32),
-                ));
-                let primary = &art.palettes[d].primary_unlit;
-                if mat.0 != *primary {
-                    mat.0 = primary.clone();
-                }
-                shown.set_if_neq(Visibility::Inherited);
-            }
-            None => {
-                shown.set_if_neq(Visibility::Hidden);
-            }
-        }
-    }
-}
-
-fn sync_mortal_cargo_pips(
-    game: Res<Game<Archipelago>>,
-    art: Res<Art>,
-    mut pips: Query<(
-        &MortalCargoPip,
-        &mut Visibility,
-        &mut MeshMaterial3d<StandardMaterial>,
-    )>,
-) {
-    let world = &game.world;
-    for (pip, mut shown, mut mat) in &mut pips {
-        let owner = world
-            .mortals
-            .get(pip.mortal)
-            .and_then(|m| match m.carrying {
-                Some(FruitOrigin::Blessed(d)) => Some(d),
-                _ => None,
-            });
-        match owner {
-            Some(d) if pip.slot < (d / 8).min(4) => {
-                let target = art.cohort_pip_material(d);
-                if mat.0 != target {
-                    mat.0 = target;
-                }
-                shown.set_if_neq(Visibility::Inherited);
-            }
-            _ => {
-                shown.set_if_neq(Visibility::Hidden);
-            }
-        }
-    }
-}
-
-fn sync_mortal_stun_rigs(
-    game: Res<Game<Archipelago>>,
-    mut stuns: Query<(&MortalStunRig, &mut Visibility)>,
-) {
-    let world = &game.world;
-    for (stun, mut shown) in &mut stuns {
-        let stunned = world.mortals.get(stun.0).is_some_and(|m| m.stun_ticks > 0);
-        shown.set_if_neq(if stunned {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
-    }
-}
-
-fn sync_mortal_dizzy_stars(
-    game: Res<Game<Archipelago>>,
-    mut stars: Query<(&MortalDizzyStar, &mut Transform)>,
-) {
-    let tick = game.world.tick;
-    for (star, mut at) in &mut stars {
-        let ang = tick as f32 * 0.34 + star.0 as f32 * TAU / 3.0;
-        let (s, c) = ops::sin_cos(ang);
-        at.set_if_neq(
-            Transform::from_xyz(4.8 * c, 0.4 * s, 4.8 * s)
-                .with_rotation(Quat::from_rotation_y(-ang))
-                .with_scale(Vec3::splat(1.42)),
-        );
     }
 }
 
@@ -3578,7 +2227,7 @@ fn blessing_beam_axis(beam_pos: Vec2, deity: usize, ranks: &[usize], deity_count
         return Vec3::Y;
     }
     let (throne_pos, throne_rot, pod_scale) = pantheon_throne_pose(ranks[deity], deity_count);
-    let hands_pos = throne_pos + throne_rot * (Vec3::new(0.0, 0.6, 21.4) * pod_scale);
+    let hands_pos = throne_pos + throne_rot * (Vec3::new(0.0, 0.8, 23.2) * pod_scale);
     let delta = hands_pos - ground(beam_pos);
     let horiz = (Vec2::new(delta.x, delta.z) / delta.y.max(60.0) * 0.068).clamp_length_max(0.155);
     Vec3::new(horiz.x, 1.0, horiz.y).normalize()
@@ -3831,7 +2480,7 @@ fn sync_smite_bolts(
             let bob =
                 THRONE_BOB_AMP * ops::sin_cos(tick as f32 * 0.045 + strike.deity as f32 * 0.9).0;
             let claws_world =
-                throne_pos + Vec3::Y * bob + throne_rot * (Vec3::new(0.0, -1.2, 22.0) * pod_scale);
+                throne_pos + Vec3::Y * bob + throne_rot * (Vec3::new(0.0, 1.8, 23.8) * pod_scale);
             start_knee = claws_world - ground(strike.pos);
         }
         let epoch = tick / 2;
@@ -3975,9 +2624,16 @@ mod tests {
 
     use super::*;
     use crate::gods::archipelago::{
-        BLESS_BEAM_TICKS, BLESSED_TICKS, BlessingBeam, CONTROL_COUNT, DASH_TICKS, DEITY_SENSES,
-        Fruit, MORTAL_SENSES, STUN_TICKS, SmiteStrike, TOTEM_RING_RADIUS,
+        BLESS_BEAM_TICKS, BLESS_COOLDOWN, BLESSED_TICKS, BlessingBeam, CONTROL_COUNT, DASH_TICKS,
+        DEITY_SENSES, Fruit, MORTAL_SENSES, MORTAL_SPEED, SMITE_COOLDOWN, STUN_TICKS, SmiteStrike,
+        TOTEM_RING_RADIUS, Terrain, terrain_at,
     };
+    use crate::gods::mortals::{
+        MortalBlessRing, MortalBody, MortalCanalRing, MortalCargo, MortalCargoPip, MortalCargoRing,
+        MortalStunRig,
+    };
+    use crate::gods::pantheon::DeityThrone;
+    use crate::gods::shrines::TotemSprite;
 
     fn test_app() -> App {
         let mut app = App::new();
@@ -5103,6 +3759,100 @@ mod tests {
             assert!(geom_n.z > 0.0, "curtain tri {idx} faces backward");
             for nrm in nrms {
                 assert!(nrm.z > 0.0 && geom_n.dot(*nrm) > 0.0);
+            }
+        }
+
+        let spray = crate::gods::water::waterfall_spray_sheet_mesh(20.5, 15.5, 3.6, 14, 10);
+        for (idx, (pts, nrms)) in mesh_triangles(&spray).iter().enumerate() {
+            let geom_n = (pts[1] - pts[0]).cross(pts[2] - pts[0]);
+            assert!(geom_n.length() > 1e-6, "degenerate spray sheet tri {idx}");
+            assert!(geom_n.z > 0.0, "spray sheet tri {idx} faces backward");
+            for nrm in nrms {
+                assert!(nrm.z > 0.0 && geom_n.dot(*nrm) > 0.0);
+            }
+        }
+
+        for crystalline in [false, true] {
+            let head = crate::gods::pantheon::sculpted_bust_head_mesh(crystalline);
+            for (idx, (pts, nrms)) in mesh_triangles(&head).iter().enumerate() {
+                let geom_n = (pts[1] - pts[0]).cross(pts[2] - pts[0]);
+                assert!(geom_n.length() > 1e-6, "degenerate bust head tri {idx}");
+                let centroid = (pts[0] + pts[1] + pts[2]) / 3.0;
+                let spine = Vec3::new(0.0, centroid.y.clamp(-9.6, 10.9), 0.2);
+                let outward = centroid - spine;
+                assert!(
+                    geom_n.dot(outward) > 0.0,
+                    "bust head tri {idx} inward winding: geom_n={geom_n:?} outward={outward:?}"
+                );
+                for nrm in nrms {
+                    assert!(geom_n.dot(*nrm) > 0.0 && nrm.dot(outward) > 0.0);
+                }
+            }
+        }
+
+        for side_sign in [-1.0_f32, 1.0] {
+            let horn =
+                crate::gods::pantheon::curved_horn_mesh(side_sign, 3.2, 0.35, 13.5, 13.2, 4.2);
+            for (idx, (pts, nrms)) in mesh_triangles(&horn).iter().enumerate() {
+                let geom_n = (pts[1] - pts[0]).cross(pts[2] - pts[0]);
+                assert!(geom_n.length() > 1e-6, "degenerate horn tri {idx}");
+                let centroid = (pts[0] + pts[1] + pts[2]) / 3.0;
+                let mut best_spine = Vec3::ZERO;
+                let mut best_d2 = f32::INFINITY;
+                for s in 0..=40 {
+                    let t = s as f32 / 40.0;
+                    let sp = Vec3::new(
+                        side_sign * (13.5 * (0.72 * t + 0.28 * t * t) - 2.4 * t.powi(3)),
+                        13.2 * (0.35 * t + 0.85 * t * t - 0.20 * t.powi(3)),
+                        4.2 * (t * (1.25 - 0.35 * t)),
+                    );
+                    let d2 = centroid.distance_squared(sp);
+                    if d2 < best_d2 {
+                        best_d2 = d2;
+                        best_spine = sp;
+                    }
+                }
+                let outward = centroid - best_spine;
+                assert!(
+                    geom_n.dot(outward) > 0.0,
+                    "horn tri {idx} inward winding: geom_n={geom_n:?} outward={outward:?}"
+                );
+                for nrm in nrms {
+                    assert!(geom_n.dot(*nrm) > 0.0 && nrm.dot(outward) > 0.0);
+                }
+            }
+        }
+
+        let banner = crate::gods::pantheon::heraldic_banner_mesh(14.2, 13.2, 5.2, 1.35);
+        for (idx, (pts, nrms)) in mesh_triangles(&banner).iter().enumerate() {
+            let geom_n = (pts[1] - pts[0]).cross(pts[2] - pts[0]);
+            assert!(geom_n.length() > 1e-6, "degenerate banner tri {idx}");
+            let centroid = (pts[0] + pts[1] + pts[2]) / 3.0;
+            let core = Vec3::new(0.0, -7.5, 0.0);
+            let outward = centroid - core;
+            assert!(
+                geom_n.dot(outward) > 0.0,
+                "banner tri {idx} inward winding: geom_n={geom_n:?} outward={outward:?}"
+            );
+            for nrm in nrms {
+                assert!(geom_n.dot(*nrm) > 0.0 && nrm.dot(outward) > 0.0);
+            }
+        }
+
+        let hood = crate::gods::mortals::sculpted_pilgrim_hood_mesh();
+        for (idx, (pts, nrms)) in mesh_triangles(&hood).iter().enumerate() {
+            let geom_n = (pts[1] - pts[0]).cross(pts[2] - pts[0]);
+            assert!(geom_n.length() > 1e-6, "degenerate hood tri {idx}");
+            let centroid = (pts[0] + pts[1] + pts[2]) / 3.0;
+            let yc = centroid.y.clamp(0.0, 6.1);
+            let spine = Vec3::new(0.0, yc, 0.25 * yc);
+            let outward = centroid - spine;
+            assert!(
+                geom_n.dot(outward) > 0.0,
+                "hood tri {idx} inward winding: geom_n={geom_n:?} outward={outward:?}"
+            );
+            for nrm in nrms {
+                assert!(geom_n.dot(*nrm) > 0.0 && nrm.dot(outward) > 0.0);
             }
         }
 

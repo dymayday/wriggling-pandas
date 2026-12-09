@@ -51,6 +51,32 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let mode = water_params.y;
     let v_dir = normalize(view.world_position - in.world_position.xyz);
 
+    if mode >= 2.5 {
+        let n = normalize(in.world_normal);
+        let ndotv = abs(dot(n, v_dir));
+        let sil_feather = pow(smoothstep(0.10, 0.90, ndotv), 1.95);
+        var uv = vec2<f32>(0.5, 0.5);
+        @if(VERTEX_UVS_A) {
+            uv = in.uv;
+        }
+        let t = tick * 0.046 + sun_and_bridge.z;
+        let w1 = fbm2(vec2<f32>(uv.x * 5.4 + t * 0.34, uv.y * 4.2 - t * 0.86));
+        let w2 = fbm2(vec2<f32>(uv.x * 10.6 - t * 0.52, uv.y * 7.8 - t * 1.42));
+        let vapor = smoothstep(0.22, 0.84, 0.60 * w1 + 0.40 * w2);
+        let u_fade = smoothstep(0.0, 0.22, min(uv.x, 1.0 - uv.x));
+        let v_fade = smoothstep(0.0, 0.30, uv.y) * smoothstep(1.0, 0.18, uv.y);
+        let sun_lift = clamp(0.55 + 0.45 * n.y, 0.0, 1.0);
+        let sky_mist = vec3<f32>(0.52, 0.78, 0.99);
+        let sunlit_spray = vec3<f32>(1.03, 1.06, 1.10);
+        let mist_col = mix(sky_mist, sunlit_spray, clamp(0.35 * sun_lift + 0.65 * vapor, 0.0, 1.0));
+        let alpha = clamp(
+            sil_feather * u_fade * (0.35 + 0.65 * v_fade) * (0.28 + 0.72 * vapor) * sun_and_bridge.w,
+            0.0,
+            0.32,
+        );
+        return vec4<f32>(mist_col, alpha);
+    }
+
     if mode >= 1.5 {
         let n = normalize(in.world_normal);
         let ndotv = abs(dot(n, v_dir));
@@ -62,7 +88,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             base_col = in.color;
         }
         let glow = vec3<f32>(3.95, 2.88, 0.68) * base_col.rgb * flute;
-        let alpha = clamp(base_col.a * edge_feather * sun_and_bridge.w, 0.0, 0.42);
+        let alpha = clamp(base_col.a * edge_feather * sun_and_bridge.w, 0.0, 0.40);
         return vec4<f32>(glow, alpha);
     }
 
@@ -77,21 +103,22 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let rib = 0.5 + 0.5 * sin(uv.x * 26.0 + s1 * 3.5);
 
         let edge_dist = min(uv.x, 1.0 - uv.x);
-        let edge_alpha = smoothstep(0.0, 0.15, edge_dist);
-        let edge_froth = (1.0 - smoothstep(0.04, 0.24, edge_dist)) * 0.55;
-        let lip_foam = smoothstep(0.24, 0.0, uv.y);
-        let lower_spray = smoothstep(0.52, 0.94, uv.y) * 0.52;
-        let streak_foam = smoothstep(0.44, 0.76, 0.56 * s1 + 0.32 * s2 + 0.12 * rib);
-        let foam = clamp(lip_foam * 0.88 + streak_foam * 0.82 + edge_froth + lower_spray, 0.0, 1.0);
+        let edge_alpha = smoothstep(0.0, 0.17, edge_dist);
+        let edge_froth = (1.0 - smoothstep(0.04, 0.25, edge_dist)) * 0.56;
+        let lip_foam = smoothstep(0.28, 0.0, uv.y);
+        let lower_spray = smoothstep(0.46, 0.92, uv.y) * 0.62;
+        let streak_foam = smoothstep(0.42, 0.74, 0.56 * s1 + 0.32 * s2 + 0.12 * rib);
+        let foam = clamp(lip_foam * 0.95 + streak_foam * 0.84 + edge_froth + lower_spray, 0.0, 1.0);
 
-        let top_aqua = vec3<f32>(0.045, 0.640, 0.840);
-        let deep_cerulean = vec3<f32>(0.095, 0.445, 0.845);
-        let water_core = mix(top_aqua, deep_cerulean, smoothstep(0.15, 0.88, uv.y));
-        let foam_white = vec3<f32>(0.96, 0.99, 1.02);
+        let top_aqua = vec3<f32>(0.055, 0.685, 0.875);
+        let deep_cerulean = vec3<f32>(0.115, 0.505, 0.885);
+        let water_core = mix(top_aqua, deep_cerulean, smoothstep(0.14, 0.86, uv.y));
+        let foam_white = vec3<f32>(0.98, 1.01, 1.05);
         let col = mix(water_core, foam_white, foam);
 
-        let bottom_fade = smoothstep(1.0, 0.68, uv.y);
-        let alpha = clamp(edge_alpha * bottom_fade * sun_and_bridge.w * (0.68 + 0.30 * foam), 0.0, 0.98);
+        let spray_breakup = mix(1.0, 0.35 + 0.65 * s2, smoothstep(0.55, 0.98, uv.y));
+        let bottom_fade = smoothstep(1.0, 0.50, uv.y) * spray_breakup;
+        let alpha = clamp(edge_alpha * bottom_fade * sun_and_bridge.w * (0.64 + 0.34 * foam), 0.0, 0.96);
         return vec4<f32>(col, alpha);
     }
 
@@ -114,50 +141,50 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let across_dist = r * sin(min(rel_ang, 1.5707963));
     let under_bridge = 1.0 - smoothstep(bridge_hw - 1.0, bridge_hw + 3.4, across_dist);
     let pier_dist = abs(across_dist - bridge_hw);
-    let near_pier = (1.0 - smoothstep(0.6, 5.4, bank_dist)) * (1.0 - smoothstep(0.0, 2.8, pier_dist));
+    let near_pier = (1.0 - smoothstep(0.6, 5.8, bank_dist)) * (1.0 - smoothstep(0.0, 3.2, pier_dist));
 
     let t = tick * 0.048;
     let w1 = sin(p.x * 0.19 + p.y * 0.14 + t * 1.35);
     let w2 = cos(p.x * 0.13 - p.y * 0.21 - t * 1.08);
     let w3 = sin(r * 0.46 - t * 1.65 + sin(theta * 8.0));
-    let nx = 0.055 * (w1 * 0.6 + w2 * 0.4) + 0.035 * w3 * (p.x / max(r, 1.0));
-    let nz = 0.055 * (w1 * 0.4 - w2 * 0.6) + 0.035 * w3 * (p.y / max(r, 1.0));
+    let nx = 0.062 * (w1 * 0.6 + w2 * 0.4) + 0.040 * w3 * (p.x / max(r, 1.0));
+    let nz = 0.062 * (w1 * 0.4 - w2 * 0.6) + 0.040 * w3 * (p.y / max(r, 1.0));
     let n_water = normalize(vec3<f32>(nx, 1.0, nz));
 
-    let wall_depth_t = smoothstep(0.0, 6.4, bank_dist);
-    let wall_cobalt = vec3<f32>(0.010, 0.200, 0.595);
-    let mid_cerulean = vec3<f32>(0.018, 0.515, 0.815);
-    let bright_turquoise = vec3<f32>(0.042, 0.765, 0.895);
+    let wall_depth_t = smoothstep(0.0, 6.2, bank_dist);
+    let wall_cobalt = vec3<f32>(0.012, 0.235, 0.640);
+    let mid_cerulean = vec3<f32>(0.024, 0.560, 0.855);
+    let bright_turquoise = vec3<f32>(0.058, 0.810, 0.935);
     var water_col = mix(wall_cobalt, mix(mid_cerulean, bright_turquoise, wall_depth_t), wall_depth_t);
-    water_col = mix(water_col, wall_cobalt * 0.68, under_bridge * 0.72);
+    water_col = mix(water_col, wall_cobalt * 0.64, under_bridge * 0.74);
 
     let caust = caustic_lattice(p * 0.135, t);
     let caust_fine = caustic_lattice(p * 0.24 + vec2<f32>(4.2, -3.1), -t * 0.85);
-    let caust_total = (caust * 0.82 + caust_fine * 0.46) * (0.35 + 0.65 * wall_depth_t) * (1.0 - 0.80 * under_bridge);
-    water_col = water_col + vec3<f32>(0.32, 0.88, 0.94) * caust_total * 0.86;
+    let caust_total = (caust * 0.86 + caust_fine * 0.48) * (0.38 + 0.62 * wall_depth_t) * (1.0 - 0.80 * under_bridge);
+    water_col = water_col + vec3<f32>(0.36, 0.92, 0.98) * caust_total * 0.92;
 
-    let fresnel = pow(1.0 - clamp(dot(n_water, v_dir), 0.0, 1.0), 3.2);
-    let sky_reflect = vec3<f32>(0.32, 0.70, 0.99);
-    water_col = mix(water_col, sky_reflect, fresnel * 0.50 * (1.0 - 0.55 * under_bridge));
+    let fresnel = pow(1.0 - clamp(dot(n_water, v_dir), 0.0, 1.0), 2.65);
+    let sky_reflect = vec3<f32>(0.48, 0.83, 1.06);
+    water_col = mix(water_col, sky_reflect, fresnel * 0.66 * (1.0 - 0.55 * under_bridge));
 
     let sun_dir = normalize(vec3<f32>(-0.58, 0.72, 0.38));
     let half_v = normalize(sun_dir + v_dir);
-    let spec_broad = pow(max(dot(n_water, half_v), 0.0), 30.0);
-    let spec_sparkle = pow(max(dot(n_water, half_v), 0.0), 130.0);
+    let spec_broad = pow(max(dot(n_water, half_v), 0.0), 28.0);
+    let spec_sparkle = pow(max(dot(n_water, half_v), 0.0), 125.0);
     let sun_vis = 1.0 - 0.90 * under_bridge;
-    water_col = water_col + vec3<f32>(0.46, 0.78, 0.90) * spec_broad * 0.38 * sun_vis;
-    water_col = water_col + vec3<f32>(1.20, 1.08, 0.84) * spec_sparkle * 2.25 * sun_vis;
+    water_col = water_col + vec3<f32>(0.52, 0.84, 0.96) * spec_broad * 0.46 * sun_vis;
+    water_col = water_col + vec3<f32>(1.28, 1.14, 0.88) * spec_sparkle * 2.45 * sun_vis;
 
     let foam_n = fbm2(vec2<f32>(theta * 26.0, r * 0.42 - t * 0.85));
-    let lip_width = 1.45 + 1.25 * foam_n;
-    let bank_foam = (1.0 - smoothstep(lip_width * 0.42, lip_width, bank_dist)) * (1.0 - 0.50 * under_bridge);
-    let lap_wave = 3.0 + 1.15 * sin(t * 1.25 + theta * 7.0 + foam_n * 2.4);
-    let lap_ring = (1.0 - smoothstep(0.0, 0.56, abs(bank_dist - lap_wave))) * 0.62 * foam_n * (1.0 - 0.65 * under_bridge);
-    let pier_foam = near_pier * smoothstep(0.22, 0.70, foam_n) * 0.96;
-    let foam = clamp(bank_foam + lap_ring + pier_foam, 0.0, 1.0);
+    let lip_width = 1.85 + 1.38 * foam_n;
+    let bank_foam = (1.0 - smoothstep(lip_width * 0.36, lip_width, bank_dist)) * (1.0 - 0.42 * under_bridge);
+    let lap_wave = 3.2 + 1.18 * sin(t * 1.25 + theta * 7.0 + foam_n * 2.4);
+    let lap_ring = (1.0 - smoothstep(0.0, 0.62, abs(bank_dist - lap_wave))) * 0.72 * foam_n * (1.0 - 0.60 * under_bridge);
+    let pier_foam = near_pier * smoothstep(0.18, 0.68, foam_n) * 1.0;
+    let foam = clamp(bank_foam * 1.08 + lap_ring + pier_foam, 0.0, 1.0);
 
-    let foam_col = vec3<f32>(0.95, 0.99, 1.01);
+    let foam_col = vec3<f32>(0.98, 1.01, 1.05);
     let final_col = mix(water_col, foam_col, foam);
-    let alpha = clamp(0.84 + 0.14 * foam + 0.08 * fresnel + 0.06 * under_bridge, 0.82, 0.99);
+    let alpha = clamp(0.86 + 0.13 * foam + 0.08 * fresnel + 0.06 * under_bridge, 0.84, 0.99);
     return vec4<f32>(final_col, alpha);
 }
