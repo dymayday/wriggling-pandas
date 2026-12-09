@@ -2,6 +2,7 @@ use bevy::prelude::*;
 
 use crate::app::{CustomHud, Panel, Simulation, TICKS_PER_SECOND as APP_TICKS_PER_SECOND};
 use crate::brains::arena::Nebula;
+use crate::brains::draw::CameraRig;
 use crate::game::Game;
 use crate::world::{ROUND_TICKS, World};
 
@@ -58,10 +59,10 @@ struct StatusRowText;
 struct ControlsHintChip;
 
 const EXTRA_CONTROLS: &[&str] = &[
-    "Wheel: zoom",
-    "Drag: orbit",
-    "F: follow top 3",
-    "Z: reset view",
+    "Wheel: zoom / fly dolly",
+    "Drag: orbit   Middle or Shift+Drag: pan",
+    "Right-Drag or V: free-fly (WASD / Q E / Shift)",
+    "F: follow top 3   Z: reset view",
 ];
 
 /// Registers the Glass Brains custom sci-fi glassmorphic HUD.
@@ -323,7 +324,7 @@ fn spawn_brains_hud(mut commands: Commands, asset_server: Option<Res<AssetServer
         ))
         .with_children(|hint| {
             hint.spawn((
-                Text::new("? Controls  ·  Wheel · Drag · F · Z"),
+                Text::new("? Controls  ·  Drag · Pan · V Fly · F · Z"),
                 font_with_size(&font_handle, 12.0),
                 TextColor(HINT_TEXT),
             ));
@@ -391,13 +392,22 @@ fn update_hud_leaders(
 
 fn update_hud_status(
     game: Res<Game<Nebula>>,
+    rig: Option<Res<CameraRig>>,
     mut status_row: Query<&mut Node, With<StatusRow>>,
     mut status_text: Query<&mut Text, With<StatusRowText>>,
 ) {
     let status = match (&game.gen_input, game.fast_forward) {
         (Some(typed), _) => Some(format!("Go to gen: {typed}_")),
         (None, Some(target)) => Some(format!("Fast-forward → gen {target}")),
-        (None, None) => None,
+        (None, None) => match rig.as_deref() {
+            Some(r) if r.is_flying() => {
+                Some("FREE FLY · WASD/QE · Shift boost · V/Esc exit".to_string())
+            }
+            Some(r) => r
+                .follow_rank
+                .map(|rank| format!("FOLLOW #{} · F cycle · Z reset", rank + 1)),
+            None => None,
+        },
     };
 
     let target_display = if status.is_some() {
@@ -598,5 +608,31 @@ mod tests {
             app.world().get::<Visibility>(hint_chip),
             Some(&Visibility::Inherited)
         );
+
+        let mut fly_rig = CameraRig::default();
+        fly_rig.fly_toggled = true;
+        app.insert_resource(fly_rig);
+        app.update();
+        let fly_status = app
+            .world_mut()
+            .query_filtered::<&Text, With<StatusRowText>>()
+            .single(app.world())
+            .unwrap()
+            .0
+            .clone();
+        assert!(fly_status.starts_with("FREE FLY"));
+
+        let mut follow_rig = CameraRig::default();
+        follow_rig.follow_rank = Some(1);
+        app.insert_resource(follow_rig);
+        app.update();
+        let follow_status = app
+            .world_mut()
+            .query_filtered::<&Text, With<StatusRowText>>()
+            .single(app.world())
+            .unwrap()
+            .0
+            .clone();
+        assert!(follow_status.starts_with("FOLLOW #2"));
     }
 }

@@ -119,9 +119,13 @@ The same in every mode:
 In sumo only: the mouse wheel zooms in and out, up to about 4 times closer; holding the left
 mouse button and dragging moves the view over the platform; `Z` shows the whole platform again.
 
-In brains only: the mouse wheel zooms in and out; holding the left mouse button and dragging
-orbits the camera; `F` follows the top 3 leaders; `Z` resets the view. The controls panel starts
-collapsed and opens with `?`.
+In brains only: the mouse wheel zooms from macro close-up out to the crystal canyon (or dollies
+forward/back while free-flying); left-dragging orbits the camera; middle-dragging or
+`Shift` + left-dragging pans the 3D focus anywhere in the world; holding the right mouse button or
+pressing `V` enters Free-Fly observer mode (`WASD` move, `Q`/`E` descend/ascend, `Shift` boosts
+speed, drag looks around, `V` or `Esc` exits Free-Fly; `S` and `E` are suppressed while flying);
+`F` follows the top 3 leaders; `Z` resets the view. The controls panel starts collapsed and opens
+with `?`.
 
 The three best-scoring pandas, bees, bots or brains of the round wear a gold, a silver and a bronze
 ring, and the HUD gives their specimen numbers and scores; one whose score is not above zero

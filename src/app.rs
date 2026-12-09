@@ -51,6 +51,17 @@ const DIGIT_KEYS: [(KeyCode, KeyCode); 10] = [
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Simulation;
 
+/// The `PreUpdate` keyboard handler set. Mode camera systems run before it to update `KeyCapture`.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct AppKeys;
+
+/// Keyboard suppressions requested by a mode's observer camera while free-flying.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyCapture {
+    pub suppress_fly_keys: bool,
+    pub consume_escape: bool,
+}
+
 /// Where saves go. A resource so tests can point it at a temporary directory.
 #[derive(Resource)]
 struct SaveDir(PathBuf);
@@ -104,7 +115,10 @@ fn systems<W: World>(app: &mut App, game: Game<W>, save_dir: PathBuf) {
         .insert_resource(game)
         .insert_resource(SaveDir(save_dir))
         .add_systems(FixedUpdate, tick::<W>.in_set(Simulation))
-        .add_systems(PreUpdate, keys::<W>.after(bevy::input::InputSystems))
+        .add_systems(
+            PreUpdate,
+            keys::<W>.in_set(AppKeys).after(bevy::input::InputSystems),
+        )
         .add_systems(Update, fast_forward::<W>.in_set(Simulation));
 }
 
@@ -656,12 +670,14 @@ fn typed_digit(event: &KeyboardInput) -> Option<char> {
 fn keys<W: World>(
     mut game: ResMut<Game<W>>,
     (mut speed, mut time): (ResMut<Speed>, ResMut<Time<Fixed>>),
-    dir: Res<SaveDir>,
+    (dir, capture): (Res<SaveDir>, Option<Res<KeyCapture>>),
     mut events: MessageReader<KeyboardInput>,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
     mut panels: Query<(&Panel, &mut Visibility)>,
 ) {
+    let fly_captured = capture.as_deref().is_some_and(|c| c.suppress_fly_keys);
+    let escape_captured = capture.as_deref().is_some_and(|c| c.consume_escape);
     let game = &mut *game;
     for event in events.read() {
         if event.state != ButtonState::Pressed {
@@ -714,6 +730,20 @@ fn keys<W: World>(
             continue;
         }
 
+        if fly_captured
+            && matches!(
+                event.key_code,
+                KeyCode::KeyW
+                    | KeyCode::KeyA
+                    | KeyCode::KeyS
+                    | KeyCode::KeyD
+                    | KeyCode::KeyQ
+                    | KeyCode::KeyE
+            )
+        {
+            continue;
+        }
+
         match key.as_str() {
             "l" => match load_last(&dir.0, game) {
                 Ok(path) => info!("Loading Game from '{}'.", path.display()),
@@ -728,6 +758,9 @@ fn keys<W: World>(
                     .observe(save_to_disk("tmp/screenshot.png"));
             }
             "e" => {
+                if fly_captured {
+                    continue;
+                }
                 if game.fast_forward.is_none() {
                     game.fast_forward = Some(game.generation + 1);
                     info!("Finishing round...");
@@ -753,7 +786,12 @@ fn keys<W: World>(
                     }
                 }
             }
-            "s" => save(&dir.0, game),
+            "s" => {
+                if fly_captured {
+                    continue;
+                }
+                save(&dir.0, game);
+            }
             "t" => toggle_panel(&mut panels, Panel::Scores),
             "arrowup" | "arrowdown" | "n" => {
                 speed.0 = match key.as_str() {
@@ -766,7 +804,7 @@ fn keys<W: World>(
             "escape" => {
                 if game.fast_forward.take().is_some() {
                     info!("Fast-forward cancelled.");
-                } else {
+                } else if !escape_captured {
                     exit.write(AppExit::Success);
                 }
             }

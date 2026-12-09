@@ -18,7 +18,7 @@ use bevy::window::PrimaryWindow;
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
-use crate::app::Simulation;
+use crate::app::{AppKeys, KeyCapture, Simulation};
 use crate::brains::arena::{
     ARENA_START_RADIUS, BOLT_RADIUS, BOLT_TTL, BREAK_TICKS, CombatEvent, EventKind, FIRE_COOLDOWN,
     Nebula, Phase, Ship,
@@ -48,14 +48,24 @@ pub const FAR: f32 = 6000.0;
 
 const STARTER_VISUAL_SCALE: f32 = 1.35;
 const EVOLVED_VISUAL_SCALE: f32 = 1.78;
-const MIN_ZOOM: f32 = 0.35;
-const MAX_ZOOM: f32 = 1.65;
+const MIN_ZOOM: f32 = 0.04;
+const MAX_ZOOM: f32 = 2.40;
+const MIN_FOLLOW_ZOOM: f32 = 0.35;
+const MAX_FOLLOW_ZOOM: f32 = 2.40;
 const ZOOM_PER_LINE: f32 = 1.12;
 const ORBIT_SENSITIVITY: f32 = 0.0055;
-const MIN_PITCH: f32 = -1.1;
-const MAX_PITCH: f32 = 1.25;
+const PAN_SENSITIVITY: f32 = 0.00145;
+const MIN_PITCH: f32 = -1.48;
+const MAX_PITCH: f32 = 1.48;
 const FOLLOW_DISTANCE: f32 = 72.0;
 const FOLLOW_DAMPING: f32 = 8.5;
+const FLY_SPEED: f32 = 240.0;
+const FLY_BOOST_MULTIPLIER: f32 = 2.75;
+const FLY_WHEEL_STEP: f32 = 36.0;
+const MAX_OBSERVER_RADIUS: f32 = 1850.0;
+const MAX_FOCUS_RADIUS: f32 = 1500.0;
+const EXIT_FLY_MIN_DIST: f32 = 65.0;
+const EXIT_FLY_MAX_DIST: f32 = 350.0;
 const HERO_OFFSET_FORWARD: f32 = 24.0;
 const HERO_OFFSET_RIGHT: f32 = 62.0;
 const HERO_OFFSET_UP: f32 = 22.0;
@@ -113,6 +123,7 @@ pub fn plugin(app: &mut App) {
         })
         .insert_resource(BenchView::from_env())
         .init_resource::<CameraRig>()
+        .init_resource::<KeyCapture>()
         .init_resource::<Art>()
         .init_resource::<ShipTrails>()
         .init_resource::<CrystalObstacles>()
@@ -120,6 +131,12 @@ pub fn plugin(app: &mut App) {
         .add_message::<CursorMoved>()
         .add_message::<KeyboardInput>()
         .add_systems(Startup, setup)
+        .add_systems(
+            PreUpdate,
+            sync_fly_capture
+                .after(bevy::input::InputSystems)
+                .before(AppKeys),
+        )
         .add_systems(FixedUpdate, record_trails.after(Simulation))
         .add_systems(
             Update,
@@ -236,23 +253,76 @@ fn default_orbit_pitch() -> f32 {
         .asin()
 }
 
+fn clamp_length(v: Vec3, max_len: f32) -> Vec3 {
+    let len = vec_len(v);
+    if len > max_len && len > 1e-6 {
+        v * (max_len / len)
+    } else {
+        v
+    }
+}
+
+fn clamp_outward(old: Vec3, next: Vec3, max_len: f32) -> Vec3 {
+    clamp_length(next, max_len.max(vec_len(old)))
+}
+
+fn is_fly_movement_key(code: KeyCode) -> bool {
+    matches!(
+        code,
+        KeyCode::KeyW
+            | KeyCode::KeyA
+            | KeyCode::KeyS
+            | KeyCode::KeyD
+            | KeyCode::KeyQ
+            | KeyCode::KeyE
+    )
+}
+
+fn look_direction(yaw: f32, pitch: f32) -> Vec3 {
+    let (sin_p, cos_p) = pitch.sin_cos();
+    let (sin_y, cos_y) = yaw.sin_cos();
+    Vec3::new(cos_p * sin_y, sin_p, cos_p * cos_y)
+}
+
+fn yaw_pitch_from_dir(dir: Vec3) -> (f32, f32) {
+    let d = unit_or_zero(dir);
+    let pitch = d.y.clamp(-1.0, 1.0).asin().clamp(MIN_PITCH, MAX_PITCH);
+    let yaw = d.x.atan2(d.z);
+    (yaw, pitch)
+}
+
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct CameraRig {
+    pub focus: Vec3,
     pub zoom: f32,
     pub yaw: f32,
     pub pitch: f32,
     pub follow_rank: Option<usize>,
+    pub fly_toggled: bool,
+    pub fly_holding_rmb: bool,
+    rmb_cancelled: bool,
+    pub fly_eye: Vec3,
+    pub fly_yaw: f32,
+    pub fly_pitch: f32,
     smoothed_eye: Option<Vec3>,
     smoothed_aim: Option<Vec3>,
 }
 
 impl Default for CameraRig {
     fn default() -> Self {
+        let (fly_yaw, fly_pitch) = yaw_pitch_from_dir(AIM - EYE);
         Self {
+            focus: AIM,
             zoom: 1.0,
             yaw: 0.0,
             pitch: default_orbit_pitch(),
             follow_rank: None,
+            fly_toggled: false,
+            fly_holding_rmb: false,
+            rmb_cancelled: false,
+            fly_eye: EYE,
+            fly_yaw,
+            fly_pitch,
             smoothed_eye: None,
             smoothed_aim: None,
         }
@@ -260,12 +330,27 @@ impl Default for CameraRig {
 }
 
 impl CameraRig {
+    pub fn is_flying(&self) -> bool {
+        self.fly_toggled || self.fly_holding_rmb
+    }
+
     fn reset(&mut self) {
         *self = Self::default();
     }
 
     fn apply_zoom_lines(&mut self, lines: f32) {
-        self.zoom = (self.zoom * ZOOM_PER_LINE.powf(-lines)).clamp(MIN_ZOOM, MAX_ZOOM);
+        if self.is_flying() {
+            let fwd = look_direction(self.fly_yaw, self.fly_pitch);
+            let candidate = self.fly_eye + fwd * (lines * FLY_WHEEL_STEP);
+            self.fly_eye = clamp_outward(self.fly_eye, candidate, MAX_OBSERVER_RADIUS);
+            return;
+        }
+        let (min_z, max_z) = if self.follow_rank.is_some() {
+            (MIN_FOLLOW_ZOOM, MAX_FOLLOW_ZOOM)
+        } else {
+            (MIN_ZOOM, MAX_ZOOM)
+        };
+        self.zoom = (self.zoom * ZOOM_PER_LINE.powf(-lines)).clamp(min_z, max_z);
     }
 
     fn apply_orbit_delta(&mut self, delta: Vec2) {
@@ -273,7 +358,94 @@ impl CameraRig {
         self.pitch = (self.pitch + delta.y * ORBIT_SENSITIVITY).clamp(MIN_PITCH, MAX_PITCH);
     }
 
+    fn apply_fly_look_delta(&mut self, delta: Vec2) {
+        self.fly_yaw -= delta.x * ORBIT_SENSITIVITY;
+        self.fly_pitch = (self.fly_pitch - delta.y * ORBIT_SENSITIVITY).clamp(MIN_PITCH, MAX_PITCH);
+    }
+
+    fn apply_fly_move(&mut self, forward_in: f32, right_in: f32, up_in: f32, boost: bool, dt: f32) {
+        let fwd = look_direction(self.fly_yaw, self.fly_pitch);
+        let right = {
+            let cross = fwd.cross(Vec3::Y);
+            if cross.length_squared() > 1e-6 {
+                cross.normalize()
+            } else {
+                Vec3::X
+            }
+        };
+        let mut dir = fwd * forward_in + right * right_in + Vec3::Y * up_in;
+        let len = vec_len(dir);
+        if len > 1.0 {
+            dir /= len;
+        }
+        if len > 1e-5 && dt > 0.0 {
+            let speed = FLY_SPEED * if boost { FLY_BOOST_MULTIPLIER } else { 1.0 };
+            let candidate = self.fly_eye + dir * (speed * dt);
+            self.fly_eye = clamp_outward(self.fly_eye, candidate, MAX_OBSERVER_RADIUS);
+        }
+    }
+
+    fn sync_orbit_from_pose(&mut self, eye: Vec3, focus: Vec3) {
+        self.focus = focus;
+        let offset = eye - focus;
+        let dist = vec_len(offset);
+        if dist > 1e-3 {
+            self.zoom = (dist / default_orbit_distance()).clamp(MIN_ZOOM, MAX_ZOOM);
+            self.pitch = (offset.y / dist)
+                .clamp(-1.0, 1.0)
+                .asin()
+                .clamp(MIN_PITCH, MAX_PITCH);
+            self.yaw = offset.x.atan2(offset.z) - default_orbit_yaw();
+        }
+    }
+
+    fn apply_pan_delta(&mut self, delta: Vec2, cur_eye: Vec3, cur_aim: Vec3) {
+        if self.follow_rank.is_some() {
+            self.follow_rank = None;
+            self.sync_orbit_from_pose(cur_eye, cur_aim);
+        }
+        let fwd = unit_or_zero(cur_aim - cur_eye);
+        let right = {
+            let cross = fwd.cross(Vec3::Y);
+            if cross.length_squared() > 1e-6 {
+                cross.normalize()
+            } else {
+                Vec3::X
+            }
+        };
+        let up = unit_or_zero(right.cross(fwd));
+        let dist = (default_orbit_distance() * self.zoom).max(20.0);
+        let scale = dist * PAN_SENSITIVITY;
+        let candidate = self.focus + (-right * delta.x + up * delta.y) * scale;
+        self.focus = clamp_outward(self.focus, candidate, MAX_FOCUS_RADIUS);
+    }
+
+    fn enter_fly_from(&mut self, cur_eye: Vec3, cur_aim: Vec3) {
+        self.follow_rank = None;
+        self.fly_eye = cur_eye;
+        let (yaw, pitch) = yaw_pitch_from_dir(cur_aim - cur_eye);
+        self.fly_yaw = yaw;
+        self.fly_pitch = pitch;
+        self.smoothed_eye = Some(self.fly_eye);
+        self.smoothed_aim = Some(self.fly_eye + look_direction(yaw, pitch) * 100.0);
+    }
+
+    fn exit_fly(&mut self) {
+        let fwd = look_direction(self.fly_yaw, self.fly_pitch);
+        let orbit_dist =
+            (default_orbit_distance() * self.zoom).clamp(EXIT_FLY_MIN_DIST, EXIT_FLY_MAX_DIST);
+        let focus = self.fly_eye + fwd * orbit_dist;
+        self.sync_orbit_from_pose(self.fly_eye, focus);
+        self.smoothed_eye = Some(self.fly_eye);
+        self.smoothed_aim = Some(self.focus);
+    }
+
     fn cycle_follow(&mut self) {
+        if self.fly_holding_rmb {
+            self.rmb_cancelled = true;
+        }
+        self.fly_toggled = false;
+        self.fly_holding_rmb = false;
         self.follow_rank = match self.follow_rank {
             None => Some(0),
             Some(0) => Some(1),
@@ -287,7 +459,7 @@ impl CameraRig {
         let (sin_p, cos_p) = self.pitch.sin_cos();
         let (sin_y, cos_y) = (default_orbit_yaw() + self.yaw).sin_cos();
         let offset = Vec3::new(cos_p * sin_y, sin_p, cos_p * cos_y) * dist;
-        (AIM + offset, AIM)
+        (self.focus + offset, self.focus)
     }
 
     fn follow_ship<'a>(&self, game: &'a Game<Nebula>) -> Option<&'a Ship> {
@@ -307,6 +479,10 @@ impl CameraRig {
     }
 
     fn desired_pose(&self, game: &Game<Nebula>) -> (Vec3, Vec3) {
+        if self.is_flying() {
+            let fwd = look_direction(self.fly_yaw, self.fly_pitch);
+            return (self.fly_eye, self.fly_eye + fwd * 100.0);
+        }
         if let Some(ship) = self.follow_ship(game) {
             let basis = ship.basis();
             let base_dir =
@@ -317,10 +493,18 @@ impl CameraRig {
                 self.pitch - default_orbit_pitch(),
                 0.0,
             );
-            let offset = orbit_delta * base_dir * (FOLLOW_DISTANCE * self.zoom);
+            let clamped_zoom = self.zoom.clamp(MIN_FOLLOW_ZOOM, MAX_FOLLOW_ZOOM);
+            let offset = orbit_delta * base_dir * (FOLLOW_DISTANCE * clamped_zoom);
             (ship.pos + offset, ship.pos)
         } else {
             self.free_pose()
+        }
+    }
+
+    fn current_pose(&self, game: &Game<Nebula>) -> (Vec3, Vec3) {
+        match (self.smoothed_eye, self.smoothed_aim) {
+            (Some(eye), Some(aim)) if eye.distance_squared(aim) > 1e-4 => (eye, aim),
+            _ => self.desired_pose(game),
         }
     }
 }
@@ -4070,21 +4254,106 @@ fn closest_alive_pair_centroid(ships: &[Ship]) -> Option<Vec3> {
         .or_else(|| alive.first().copied())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DragMode {
+    Orbit,
+    Pan,
+    FlyLook,
+}
+
+#[derive(SystemParam)]
+struct CameraSteerInputs<'w, 's> {
+    wheel: MessageReader<'w, 's, MouseWheel>,
+    cursor_moved: MessageReader<'w, 's, CursorMoved>,
+    keys: MessageReader<'w, 's, KeyboardInput>,
+    buttons: Option<Res<'w, ButtonInput<MouseButton>>>,
+    key_codes: Option<Res<'w, ButtonInput<KeyCode>>>,
+    pixels_per_line: Option<Res<'w, MouseScrollPixelsPerLine>>,
+    time: Res<'w, Time>,
+}
+
+fn sync_fly_capture(
+    view: Res<BenchView>,
+    game: Res<Game<Nebula>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut keys: MessageReader<KeyboardInput>,
+    buttons: Option<Res<ButtonInput<MouseButton>>>,
+    mut rig: ResMut<CameraRig>,
+    mut capture: ResMut<KeyCapture>,
+) {
+    let mut next_capture = KeyCapture::default();
+    if *view != BenchView::Wide || windows.single().is_err() {
+        for _ in keys.read() {}
+        capture.set_if_neq(next_capture);
+        return;
+    }
+
+    let rmb_pressed = buttons
+        .as_deref()
+        .is_some_and(|b| b.pressed(MouseButton::Right));
+
+    let mut next_rig = *rig;
+    if !rmb_pressed {
+        next_rig.rmb_cancelled = false;
+    }
+    let was_flying = next_rig.is_flying();
+    let (cur_eye, cur_aim) = next_rig.current_pose(&game);
+
+    if game.gen_input.is_some() {
+        for _ in keys.read() {}
+        if next_rig.fly_holding_rmb {
+            next_rig.fly_holding_rmb = false;
+            next_rig.rmb_cancelled = rmb_pressed;
+            if !next_rig.fly_toggled {
+                next_rig.exit_fly();
+            }
+        }
+        rig.set_if_neq(next_rig);
+        capture.set_if_neq(next_capture);
+        return;
+    }
+
+    next_rig.fly_holding_rmb = rmb_pressed && !next_rig.rmb_cancelled;
+
+    for key in keys.read() {
+        if key.state != ButtonState::Pressed || key.repeat {
+            continue;
+        }
+        match &key.logical_key {
+            Key::Character(c) if c.eq_ignore_ascii_case("v") => {
+                next_rig.fly_toggled = !next_rig.fly_toggled;
+            }
+            Key::Escape if next_rig.is_flying() && game.fast_forward.is_none() => {
+                next_rig.fly_toggled = false;
+                if next_rig.fly_holding_rmb {
+                    next_rig.fly_holding_rmb = false;
+                    next_rig.rmb_cancelled = true;
+                }
+                next_capture.consume_escape = true;
+            }
+            _ => {}
+        }
+    }
+
+    let now_flying = next_rig.is_flying();
+    if now_flying && !was_flying {
+        next_rig.enter_fly_from(cur_eye, cur_aim);
+    } else if !now_flying && was_flying {
+        next_rig.exit_fly();
+    }
+
+    next_capture.suppress_fly_keys = was_flying || now_flying;
+    rig.set_if_neq(next_rig);
+    capture.set_if_neq(next_capture);
+}
+
 fn steer_camera(
     view: Res<BenchView>,
     game: Res<Game<Nebula>>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    (mut wheel, mut cursor_moved, mut keys): (
-        MessageReader<MouseWheel>,
-        MessageReader<CursorMoved>,
-        MessageReader<KeyboardInput>,
-    ),
-    (buttons, pixels_per_line): (
-        Option<Res<ButtonInput<MouseButton>>>,
-        Option<Res<MouseScrollPixelsPerLine>>,
-    ),
+    mut inputs: CameraSteerInputs,
     mut rig: ResMut<CameraRig>,
-    mut last_cursor: Local<Option<Vec2>>,
+    mut last_drag: Local<Option<(DragMode, Option<Vec2>)>>,
 ) {
     if *view != BenchView::Wide {
         return;
@@ -4094,8 +4363,13 @@ fn steer_camera(
     };
 
     let mut next = *rig;
-    let ppl = pixels_per_line.map_or(24.0, |p| **p).max(1.0);
-    let lines: f32 = wheel
+    let ppl = inputs
+        .pixels_per_line
+        .as_deref()
+        .map_or(24.0, |p| **p)
+        .max(1.0);
+    let lines: f32 = inputs
+        .wheel
         .read()
         .map(|turn| match turn.unit {
             MouseScrollUnit::Line => turn.y,
@@ -4106,37 +4380,107 @@ fn steer_camera(
         next.apply_zoom_lines(lines);
     }
 
-    let left_pressed = buttons
+    let left_pressed = inputs
+        .buttons
         .as_deref()
         .is_some_and(|b| b.pressed(MouseButton::Left));
-    let left_just_pressed = buttons
+    let right_pressed = inputs
+        .buttons
         .as_deref()
-        .is_some_and(|b| b.just_pressed(MouseButton::Left));
-    if left_just_pressed {
-        *last_cursor = window.cursor_position();
+        .is_some_and(|b| b.pressed(MouseButton::Right));
+    let middle_pressed = inputs
+        .buttons
+        .as_deref()
+        .is_some_and(|b| b.pressed(MouseButton::Middle));
+    let shift_pressed = inputs
+        .key_codes
+        .as_deref()
+        .is_some_and(|k| k.pressed(KeyCode::ShiftLeft) || k.pressed(KeyCode::ShiftRight));
+
+    let active_drag = if next.is_flying() {
+        if right_pressed || (next.fly_toggled && left_pressed) {
+            Some(DragMode::FlyLook)
+        } else {
+            None
+        }
+    } else if middle_pressed || (left_pressed && shift_pressed) {
+        Some(DragMode::Pan)
+    } else if left_pressed {
+        Some(DragMode::Orbit)
+    } else {
+        None
+    };
+
+    if active_drag != last_drag.map(|(mode, _)| mode) {
+        *last_drag = active_drag.map(|mode| (mode, window.cursor_position()));
     }
+
     let mut drag_delta = Vec2::ZERO;
-    for ev in cursor_moved.read() {
-        if left_pressed {
+    for ev in inputs.cursor_moved.read() {
+        if let Some((mode, prev_pos)) = *last_drag {
             let step = ev
                 .delta
-                .or_else(|| last_cursor.map(|prev| ev.position - prev))
+                .or_else(|| prev_pos.map(|prev| ev.position - prev))
                 .unwrap_or(Vec2::ZERO);
             drag_delta += step;
+            *last_drag = Some((mode, Some(ev.position)));
         }
-        *last_cursor = Some(ev.position);
     }
-    if left_pressed && drag_delta.length_squared() > 0.0 {
-        next.apply_orbit_delta(drag_delta);
+    if let Some((mode, _)) = *last_drag
+        && drag_delta.length_squared() > 0.0
+    {
+        match mode {
+            DragMode::Orbit => next.apply_orbit_delta(drag_delta),
+            DragMode::Pan => {
+                let (cur_eye, cur_aim) = next.current_pose(&game);
+                next.apply_pan_delta(drag_delta, cur_eye, cur_aim);
+            }
+            DragMode::FlyLook => next.apply_fly_look_delta(drag_delta),
+        }
     }
-    if !left_pressed {
-        *last_cursor = None;
+
+    if next.is_flying()
+        && game.gen_input.is_none()
+        && let Some(keys_held) = inputs.key_codes.as_deref()
+    {
+        let forward_in = (if keys_held.pressed(KeyCode::KeyW) {
+            1.0
+        } else {
+            0.0
+        }) - (if keys_held.pressed(KeyCode::KeyS) {
+            1.0
+        } else {
+            0.0
+        });
+        let right_in = (if keys_held.pressed(KeyCode::KeyD) {
+            1.0
+        } else {
+            0.0
+        }) - (if keys_held.pressed(KeyCode::KeyA) {
+            1.0
+        } else {
+            0.0
+        });
+        let up_in = (if keys_held.pressed(KeyCode::KeyE) {
+            1.0
+        } else {
+            0.0
+        }) - (if keys_held.pressed(KeyCode::KeyQ) {
+            1.0
+        } else {
+            0.0
+        });
+        let dt = inputs.time.delta_secs().clamp(0.0, 0.1);
+        next.apply_fly_move(forward_in, right_in, up_in, shift_pressed, dt);
     }
 
     let mut follow_presses = 0_usize;
     let mut reset_presses = 0_usize;
-    for key in keys.read() {
+    for key in inputs.keys.read() {
         if key.state != ButtonState::Pressed || key.repeat {
+            continue;
+        }
+        if next.is_flying() && is_fly_movement_key(key.key_code) {
             continue;
         }
         if let Key::Character(c) = &key.logical_key {
@@ -4152,8 +4496,10 @@ fn steer_camera(
             next.cycle_follow();
         }
         if reset_presses > 0 {
+            let keep_cancelled = right_pressed;
             next.reset();
-            *last_cursor = None;
+            next.rmb_cancelled = keep_cancelled;
+            *last_drag = None;
         }
     }
 
@@ -5502,5 +5848,326 @@ mod tests {
             ..stale_ev
         };
         assert_eq!(event_attacker(&game.world, &exact_ev).unwrap().0, 2);
+    }
+
+    #[test]
+    fn observer_pan_and_free_fly_navigate_smoothly_and_suppress_app_hotkeys() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(100),
+        ));
+        app.init_resource::<Assets<Mesh>>();
+        app.init_resource::<Assets<StandardMaterial>>();
+        app.init_resource::<ButtonInput<MouseButton>>();
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.add_message::<KeyboardInput>();
+        crate::app::plugin::<Nebula>(vec![DEFAULT_SHIPS], crate::world::WORLD_SIZE)(&mut app);
+        plugin(&mut app);
+        app.insert_resource(BenchView::Wide);
+
+        let window_entity = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        let cam_entity = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                Transform::from_translation(EYE).looking_at(AIM, Vec3::Y),
+            ))
+            .id();
+        app.update();
+        app.update();
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Middle);
+        app.world_mut().write_message(CursorMoved {
+            window: window_entity,
+            position: Vec2::new(300.0, 200.0),
+            delta: Some(Vec2::new(100.0, -50.0)),
+        });
+        app.update();
+        let panned_focus = app.world().resource::<CameraRig>().focus;
+        assert!(
+            panned_focus.distance(AIM) > 10.0,
+            "middle-drag should pan focus away from default AIM"
+        );
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .release(MouseButton::Middle);
+
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::KeyV,
+            logical_key: Key::Character("v".into()),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: window_entity,
+        });
+        let eye_before_fly = app
+            .world()
+            .entity(cam_entity)
+            .get::<Transform>()
+            .unwrap()
+            .translation;
+        app.update();
+        assert!(app.world().resource::<CameraRig>().is_flying());
+        assert!(app.world().resource::<KeyCapture>().suppress_fly_keys);
+        let eye_on_enter = app
+            .world()
+            .entity(cam_entity)
+            .get::<Transform>()
+            .unwrap()
+            .translation;
+        assert!(
+            eye_before_fly.distance(eye_on_enter) < 1e-2,
+            "entering free-fly must not jump the camera"
+        );
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyE);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ShiftLeft);
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::KeyE,
+            logical_key: Key::Character("e".into()),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: window_entity,
+        });
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::KeyS,
+            logical_key: Key::Character("s".into()),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: window_entity,
+        });
+        app.update();
+
+        assert_eq!(
+            app.world().resource::<Game<Nebula>>().fast_forward,
+            None,
+            "E must not end round while free-flying"
+        );
+        let eye_after_fly = app
+            .world()
+            .entity(cam_entity)
+            .get::<Transform>()
+            .unwrap()
+            .translation;
+        assert!(
+            eye_after_fly.distance(eye_on_enter) > 30.0,
+            "holding W+E+Shift should fly observer noticeably through the world"
+        );
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::KeyW);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::KeyE);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::ShiftLeft);
+
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::Escape,
+            logical_key: Key::Escape,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: window_entity,
+        });
+        app.update();
+        assert!(!app.world().resource::<CameraRig>().is_flying());
+        assert!(
+            app.world().resource::<Messages<AppExit>>().is_empty(),
+            "Esc while in toggled free-fly should exit free-fly without quitting the app"
+        );
+        let eye_after_exit = app
+            .world()
+            .entity(cam_entity)
+            .get::<Transform>()
+            .unwrap()
+            .translation;
+        assert!(
+            eye_after_exit.distance(eye_after_fly) < 1e-1,
+            "exiting free-fly must keep the observer at the exact same position"
+        );
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::KeyE,
+            logical_key: Key::Character("e".into()),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: window_entity,
+        });
+        app.update();
+        assert!(app.world().resource::<CameraRig>().is_flying());
+        assert_eq!(
+            app.world().resource::<Game<Nebula>>().fast_forward,
+            None,
+            "E must not end round while holding right-click free-fly"
+        );
+
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::KeyE,
+            logical_key: Key::Character("f".into()),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: window_entity,
+        });
+        app.update();
+        assert!(
+            app.world().resource::<CameraRig>().is_flying(),
+            "Colemak physical KeyE producing logical 'f' must not exit free-fly"
+        );
+        assert_eq!(app.world().resource::<CameraRig>().follow_rank, None);
+
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::Escape,
+            logical_key: Key::Escape,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: window_entity,
+        });
+        app.update();
+        assert!(
+            !app.world().resource::<CameraRig>().is_flying(),
+            "Esc must exit right-click free-fly cleanly"
+        );
+        assert!(
+            app.world().resource::<Messages<AppExit>>().is_empty(),
+            "Esc during right-click free-fly must not quit the app"
+        );
+        app.update();
+        assert!(
+            !app.world().resource::<CameraRig>().is_flying(),
+            "held right-click must not re-enter free-fly until released"
+        );
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .release(MouseButton::Right);
+        app.update();
+        assert!(!app.world().resource::<KeyCapture>().suppress_fly_keys);
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+        app.update();
+        assert!(app.world().resource::<CameraRig>().is_flying());
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::KeyF,
+            logical_key: Key::Character("f".into()),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: window_entity,
+        });
+        app.update();
+        assert_eq!(app.world().resource::<CameraRig>().follow_rank, Some(0));
+        app.update();
+        assert_eq!(
+            app.world().resource::<CameraRig>().follow_rank,
+            Some(0),
+            "F while holding right-click must remain in follow across frames"
+        );
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .release(MouseButton::Right);
+        app.update();
+
+        {
+            let mut rig = app.world_mut().resource_mut::<CameraRig>();
+            rig.reset();
+            rig.focus = Vec3::new(1490.0, 0.0, 0.0);
+            rig.zoom = MAX_ZOOM;
+        }
+        app.update();
+        let far_eye = app
+            .world()
+            .entity(cam_entity)
+            .get::<Transform>()
+            .unwrap()
+            .translation;
+        assert!(far_eye.length() > MAX_OBSERVER_RADIUS);
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::KeyV,
+            logical_key: Key::Character("v".into()),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: window_entity,
+        });
+        app.update();
+        let far_fly_eye = app
+            .world()
+            .entity(cam_entity)
+            .get::<Transform>()
+            .unwrap()
+            .translation;
+        assert!(
+            far_eye.distance(far_fly_eye) < 1e-2,
+            "entering free-fly beyond MAX_OBSERVER_RADIUS must not jump inward"
+        );
+
+        app.world_mut().resource_mut::<Game<Nebula>>().fast_forward = Some(10);
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::Escape,
+            logical_key: Key::Escape,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: window_entity,
+        });
+        app.update();
+        assert_eq!(app.world().resource::<Game<Nebula>>().fast_forward, None);
+        assert!(
+            app.world().resource::<CameraRig>().is_flying(),
+            "Esc during fast-forward must cancel fast-forward before exiting free-fly"
+        );
+
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::KeyV,
+            logical_key: Key::Character("v".into()),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: window_entity,
+        });
+        app.update();
+        let far_focus = app.world().resource::<CameraRig>().focus;
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Middle);
+        app.world_mut().write_message(CursorMoved {
+            window: window_entity,
+            position: Vec2::new(300.0, 200.0),
+            delta: Some(Vec2::new(2.0, 0.0)),
+        });
+        app.update();
+        let focus_after_small_pan = app.world().resource::<CameraRig>().focus;
+        assert!(
+            far_focus.distance(focus_after_small_pan) < 50.0,
+            "first small pan after exiting free-fly far out must not snap inward"
+        );
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .release(MouseButton::Middle);
     }
 }
