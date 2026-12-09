@@ -14,10 +14,13 @@ use self::layout::{
 use self::rings::{HALO_RADIUS, halo, halo_color, upward_reach};
 use self::scene::{SceneArt, faceted};
 use self::space::{
-    ABYSS, EYE, FAR, FIELD_OF_VIEW, FOG_END, FOG_START, NEAR, body_transform, lens, to_scene,
-    usable,
+    ABYSS, EYE, FAR, FIELD_OF_VIEW, FOG_END, FOG_START, NEAR, body_transform, lens, line_widths,
+    to_scene, usable,
 };
-use self::strokes::{AMBER, GLASS, GOLD, NEGATIVE, POSITIVE, orb_scale, shade, shown_controls};
+use self::strokes::{
+    AMBER, GLASS, GOLD, Kind, NEGATIVE, POSITIVE, Stroke, frame_strokes, orb_scale, shade,
+    shown_controls,
+};
 use crate::app::Simulation;
 use crate::game::Game;
 use crate::minds::abyss::{Abyss, Creature, mass};
@@ -34,13 +37,13 @@ mod space;
 mod strokes;
 
 const AMBIENT: Color = Color::srgb(0.25, 0.4, 0.8);
-const AMBIENT_LIGHT: f32 = 90.0;
+const AMBIENT_LIGHT: f32 = 160.0;
 const LAMP_RANGE: f32 = 140.0;
 const LAMP_LIGHT: f32 = 2.0e8;
 const LAMP: Color = Color::srgb(0.55, 0.85, 1.0);
 const LURE_LAMP: Color = Color::srgb(1.0, 0.75, 0.3);
 
-const GLASS_TINT: f32 = 0.012;
+const GLASS_TINT: f32 = 0.008;
 const ORB_GLOW: f32 = 3.0;
 const JET_GLOW: f32 = 4.0;
 const MOTE_RADIUS: f32 = 2.0;
@@ -51,24 +54,35 @@ const CATCH_FLASH_SIZE: f32 = 12.0;
 const MEAL_FLASH_SIZE: f32 = 7.0;
 const FLASH_GLOW: f32 = 6.0;
 
-const ANGLER_SKIN: Color = Color::srgb(0.07, 0.08, 0.14);
-const ANGLER_TOOTH: Color = Color::srgb(0.75, 0.8, 0.7);
-const ANGLER_GIRTH: Vec3 = Vec3::new(0.82, 0.88, 1.0);
-const JAW_HINGE: f32 = 13.0;
-const JAW_LENGTH: f32 = 2.0 * (ANGLER_RADIUS - JAW_HINGE);
+const ANGLER_SKIN: Color = Color::srgb(0.16, 0.17, 0.3);
+const ANGLER_TOOTH: Color = Color::srgb(0.85, 0.9, 0.75);
+const ANGLER_GIRTH: Vec3 = Vec3::new(0.85, 0.9, 0.8);
+const JAW_HINGE: f32 = 8.0;
+const JAW_LENGTH: f32 = ANGLER_RADIUS - JAW_HINGE + 2.0;
 const JAW_WIDTH: f32 = 15.0;
-const TEETH_PER_SIDE: usize = 3;
-const TOOTH_LENGTH: f32 = 6.5;
-const EYE_SIZE: f32 = 2.6;
-const EYE_GLOW: f32 = 5.0;
+const JAW_THICKNESS: f32 = 3.5;
+const TEETH: [f32; 3] = [0.45, 0.65, 0.85];
+const TOOTH_LENGTH: f32 = 7.0;
+const TOOTH_GIRTH: f32 = 1.6;
+const ANGLER_EYE: Vec3 = Vec3::new(14.5, 12.0, -12.5);
+const EYE_SIZE: f32 = 3.4;
+const EYE_GLOW: f32 = 6.0;
 const EMBER_SIZE: f32 = 5.0;
 const EMBER_GLOW: f32 = 4.0;
-const BROW: Vec3 = Vec3::new(0.0, 21.0, -12.0);
+const BROW: Vec3 = Vec3::new(0.0, 22.0, -8.0);
+const PULSE_BIAS: f32 = -4.0e-5;
+const _: () = assert!(PULSE_BIAS > -5.0e-4 && PULSE_BIAS < 0.0);
 
 /// The `minds` mode's look, in 3D: glass bodies built from their networks, the motes, the
 /// anglers and the seabed. Everything it draws follows the rules' state alone, never the clock.
 pub fn plugin(app: &mut App) {
     systems(app);
+    app.init_gizmo_group::<Filaments>()
+        .init_gizmo_group::<Pulses>()
+        .add_systems(
+            Update,
+            (tune_gizmos.after(watch_target), paint).after(collect_strokes),
+        );
 }
 
 fn systems(app: &mut App) {
@@ -81,6 +95,7 @@ fn systems(app: &mut App) {
         .init_resource::<Art>()
         .init_resource::<Bodies>()
         .init_resource::<Target>()
+        .init_resource::<Strokes>()
         .add_systems(Startup, setup)
         .add_systems(
             Update,
@@ -94,6 +109,7 @@ fn systems(app: &mut App) {
                     sync_anglers,
                     sync_flashes,
                     sync_halos,
+                    collect_strokes,
                 )
                     .chain()
                     .after(Simulation),
@@ -144,6 +160,15 @@ struct Built {
 
 #[derive(Resource, Default)]
 struct Bodies(Vec<Built>);
+
+#[derive(Resource, Default)]
+struct Strokes(Vec<Stroke>);
+
+#[derive(Default, Reflect, GizmoConfigGroup)]
+struct Filaments;
+
+#[derive(Default, Reflect, GizmoConfigGroup)]
+struct Pulses;
 
 #[derive(Component)]
 struct BodySprite(usize);
@@ -326,61 +351,60 @@ fn glowing(hue: LinearRgba, level: f32) -> StandardMaterial {
 }
 
 fn angler_parts(ball: &Part, spike: &Part) -> Vec<Part> {
-    let astern = Quat::from_rotation_x(FRAC_PI_2);
+    let ahead = Quat::from_rotation_x(-FRAC_PI_2);
+    let girth = ANGLER_GIRTH * ANGLER_BODY;
     let spine = |along: f32, lean: f32| {
         let stands = Quat::from_rotation_x(lean);
         spike.placed(Transform {
-            translation: Vec3::new(0.0, 0.8 * ANGLER_BODY, along) + stands * Vec3::Y * 4.0,
+            translation: Vec3::new(0.0, 0.8 * girth.y, along) + stands * Vec3::Y * 5.0,
             rotation: stands,
-            scale: Vec3::new(2.2, 13.0, 2.2),
+            scale: Vec3::new(2.2, 14.0, 2.2),
         })
     };
     let side_fin = |side: f32| {
         let splayed = Quat::from_rotation_z(-side * 1.9) * Quat::from_rotation_x(0.5);
         spike.placed(Transform {
-            translation: Vec3::new(side * 0.8 * ANGLER_BODY, -4.0, 4.0) + splayed * Vec3::Y * 5.0,
+            translation: Vec3::new(side * 0.85 * girth.x, -4.0, 4.0) + splayed * Vec3::Y * 6.0,
             rotation: splayed,
-            scale: Vec3::new(1.5, 15.0, 6.0),
+            scale: Vec3::new(1.5, 16.0, 6.0),
         })
     };
     vec![
-        ball.placed(Transform::from_scale(ANGLER_GIRTH * ANGLER_BODY)),
+        ball.placed(Transform::from_scale(girth)),
         spike.placed(Transform {
-            translation: Vec3::Z * (ANGLER_BODY + 5.0),
-            rotation: astern,
-            scale: Vec3::new(2.0, 18.0, 13.0),
+            translation: Vec3::Z * (girth.z + 6.0),
+            rotation: ahead,
+            scale: Vec3::new(2.0, 18.0, 14.0),
         }),
         side_fin(-1.0),
         side_fin(1.0),
-        spine(-9.0, -0.25),
+        spine(-8.0, -0.3),
         spine(-1.0, 0.0),
-        spine(7.0, 0.3),
-        spine(14.0, 0.6),
+        spine(6.0, 0.3),
+        spine(12.0, 0.6),
     ]
 }
 
 fn jaw_parts(plate: &Part, tooth: &Part) -> Vec<Part> {
     let ahead = Quat::from_rotation_x(-FRAC_PI_2);
     let mut parts = vec![plate.placed(Transform {
-        translation: Vec3::new(0.0, 1.6, -JAW_LENGTH / 2.0),
+        translation: Vec3::new(0.0, JAW_THICKNESS / 2.0, -JAW_LENGTH / 2.0),
         rotation: ahead,
-        scale: Vec3::new(JAW_WIDTH, JAW_LENGTH, 3.2),
+        scale: Vec3::new(JAW_WIDTH, JAW_LENGTH, JAW_THICKNESS),
     })];
-    let fang = |x: f32, z: f32| {
+    let fang = |x: f32, along: f32| {
         tooth.placed(Transform {
-            translation: Vec3::new(x, 1.6 - TOOTH_LENGTH / 2.0, z),
+            translation: Vec3::new(x, -TOOTH_LENGTH / 2.0, -JAW_LENGTH * along),
             rotation: Quat::from_rotation_x(PI),
-            scale: Vec3::new(1.3, TOOTH_LENGTH, 1.3),
+            scale: Vec3::new(TOOTH_GIRTH, TOOTH_LENGTH, TOOTH_GIRTH),
         })
     };
-    for nth in 0..TEETH_PER_SIDE {
-        let along = (nth as f32 + 0.5) / (TEETH_PER_SIDE as f32 + 0.5);
-        let aside = JAW_WIDTH * (1.0 - along) * 0.85;
+    for along in TEETH {
         for side in [-1.0, 1.0] {
-            parts.push(fang(side * aside, -JAW_LENGTH * along));
+            parts.push(fang(side * JAW_WIDTH * (1.0 - along), along));
         }
     }
-    parts.push(fang(0.0, -JAW_LENGTH * 0.93));
+    parts.push(fang(0.0, 0.97));
     parts
 }
 
@@ -468,7 +492,7 @@ fn setup(
     });
     let bone = materials.add(StandardMaterial {
         base_color: ANGLER_TOOTH,
-        perceptual_roughness: 0.6,
+        unlit: true,
         ..default()
     });
     art.angler = angler_parts(
@@ -483,11 +507,13 @@ fn setup(
         ..default()
     });
     art.eyes = [-1.0, 1.0].map(|side| {
-        part(ball.clone(), art.eye_dark.clone())
-            .placed(Transform::from_xyz(side * 9.5, 11.0, -17.5).with_scale(Vec3::splat(EYE_SIZE)))
+        part(ball.clone(), art.eye_dark.clone()).placed(
+            Transform::from_translation(ANGLER_EYE * Vec3::new(side, 1.0, 1.0))
+                .with_scale(Vec3::splat(EYE_SIZE)),
+        )
     });
     art.ember = part(ball.clone(), materials.add(glowing(GLASS, EMBER_GLOW)))
-        .placed(Transform::from_xyz(0.0, 0.0, -ANGLER_RADIUS + 5.0));
+        .placed(Transform::from_xyz(0.0, 0.0, -ANGLER_RADIUS + 6.0));
     art.catch_flash = part(
         ball.clone(),
         materials.add(glowing(LinearRgba::WHITE, FLASH_GLOW)),
@@ -753,6 +779,7 @@ fn sync_motes(
 }
 
 type Others<A, B> = (Without<A>, Without<B>);
+type NoBodyJawOrLure = (Without<AnglerSprite>, Without<Jaw>, Without<LureSprite>);
 
 fn sync_anglers(
     game: Res<Game<Abyss>>,
@@ -761,10 +788,7 @@ fn sync_anglers(
     mut jaws: Query<(&Jaw, &mut Transform), Others<AnglerSprite, LureSprite>>,
     mut lures: Query<(&LureSprite, &mut Transform), Others<AnglerSprite, Jaw>>,
     mut eyes: Query<(&Eye, &mut MeshMaterial3d<StandardMaterial>)>,
-    mut embers: Query<
-        (&Ember, &mut Transform, &mut Visibility),
-        (Without<LureSprite>, Others<AnglerSprite, Jaw>),
-    >,
+    mut embers: Query<(&Ember, &mut Transform, &mut Visibility), NoBodyJawOrLure>,
 ) {
     let anglers = &game.world.anglers;
     for (sprite, mut at) in &mut sprites {
@@ -865,6 +889,45 @@ fn sync_halos(
     }
 }
 
+fn collect_strokes(game: Res<Game<Abyss>>, bodies: Res<Bodies>, mut strokes: ResMut<Strokes>) {
+    frame_strokes(&game.world, &bodies.0, &mut strokes.0);
+}
+
+fn line_config(pulses: bool, target: Option<UVec2>) -> GizmoConfig {
+    let [thin, thick] = line_widths(target);
+    GizmoConfig {
+        line: GizmoLineConfig {
+            width: if pulses { thick } else { thin },
+            perspective: false,
+            style: GizmoLineStyle::Solid,
+            ..default()
+        },
+        depth_bias: if pulses { PULSE_BIAS } else { 0.0 },
+        ..default()
+    }
+}
+
+fn tune<Group: GizmoConfigGroup>(store: &mut ResMut<GizmoConfigStore>, wanted: GizmoConfig) {
+    let (held, _) = store.config::<Group>();
+    if held.line.width != wanted.line.width || held.depth_bias != wanted.depth_bias {
+        *store.config_mut::<Group>().0 = wanted;
+    }
+}
+
+fn tune_gizmos(target: Res<Target>, mut store: ResMut<GizmoConfigStore>) {
+    tune::<Filaments>(&mut store, line_config(false, target.0));
+    tune::<Pulses>(&mut store, line_config(true, target.0));
+}
+
+fn paint(strokes: Res<Strokes>, mut filaments: Gizmos<Filaments>, mut pulses: Gizmos<Pulses>) {
+    for stroke in &strokes.0 {
+        match stroke.kind {
+            Kind::Bead => pulses.line(stroke.from, stroke.to, stroke.color),
+            _ => filaments.line(stroke.from, stroke.to, stroke.color),
+        }
+    }
+}
+
 fn watch_target(cameras: Query<&Camera, With<Camera3d>>, mut target: ResMut<Target>) {
     let seen = cameras
         .iter()
@@ -889,18 +952,27 @@ mod tests {
     use std::time::Duration;
 
     use bevy::camera::primitives::MeshAabb;
+    use bevy::camera::{CameraProjection, CameraUpdateSystems};
+    use bevy::ecs::change_detection::Tick;
+    use bevy::render::camera::camera_system;
+    use bevy::render::texture::ManualTextureViews;
+    use bevy::window::{
+        PrimaryWindow, WindowCreated, WindowResized, WindowResolution, WindowScaleFactorChanged,
+    };
     use fluffy_penguin::genetic_algorithm::Population;
 
     use super::effects::{CATCH_TICKS, FLASH_TICKS, MEAL_TICKS, RESPAWN_TICKS};
     use super::layout::{FIN_SWING, FRESH_HULL};
     use super::samples::{fresh, grown_population, mean_genome, output, plan, senseless};
+    use super::space::{field_of_view, light_at};
+    use super::strokes::{FILAMENT_FLOOR, TENDRIL_FLOOR};
     use super::*;
-    use crate::game::default_counts;
+    use crate::game::{EVOLVE_INTERVAL, default_counts};
     use crate::minds::abyss::{
-        CONTROL_COUNT, CREATURE_RADIUS, FRESH_GENES, MAX_PITCH, MIN_MOTES, SENSE_COUNT, frame,
+        BOX, CONTROL_COUNT, CREATURE_RADIUS, FRESH_GENES, MAX_PITCH, MIN_MOTES, SENSE_COUNT, frame,
     };
     use crate::minds::angler::{DIGEST_TICKS, Lunge};
-    use crate::world::WORLD_SIZE;
+    use crate::world::{ROUND_TICKS, WORLD_SIZE};
 
     #[derive(Resource, Default)]
     struct Crafted(Vec<(usize, BodyPlan)>);
@@ -1845,6 +1917,423 @@ mod tests {
         assert_eq!(bodies(&mut app).len(), 40);
         assert_orbs_match_neurons(&mut app);
         assert!(app.world().entities().count_spawned() < 2_500);
+    }
+
+    fn drawn_strokes(app: &App) -> Vec<Stroke> {
+        app.world().resource::<Strokes>().0.clone()
+    }
+
+    fn count(strokes: &[Stroke], kind: Kind) -> usize {
+        strokes.iter().filter(|stroke| stroke.kind == kind).count()
+    }
+
+    fn jets_shown(app: &mut App) -> usize {
+        let mut query = app.world_mut().query::<(&Jet, &Visibility)>();
+        query
+            .iter(app.world())
+            .filter(|(_, shown)| **shown != Visibility::Hidden)
+            .count()
+    }
+
+    fn senses_are_kept(app: &mut App) -> bool {
+        minds(app).populations[0]
+            .species()
+            .iter()
+            .all(|brain| brain.ann().input().iter().any(|&sense| sense != 0.0))
+    }
+
+    fn brightest(stroke: &Stroke) -> f32 {
+        stroke.color.to_vec3().max_element()
+    }
+
+    fn assert_unlit(app: &mut App) {
+        let drawn = drawn_strokes(app);
+        assert_eq!(count(&drawn, Kind::Bead), 0);
+        let creatures = minds(app).world.creatures.clone();
+        let starts: Vec<usize> = (0..drawn.len())
+            .filter(|&at| {
+                drawn[at].kind == Kind::Edge && (at == 0 || drawn[at - 1].kind != Kind::Edge)
+            })
+            .collect();
+        assert_eq!(starts.len(), creatures.len());
+        for (slot, creature) in creatures.iter().enumerate() {
+            let end = starts.get(slot + 1).copied().unwrap_or(drawn.len());
+            let own = &drawn[starts[slot]..end];
+            let held = built(app, slot);
+            let light = light_at(to_scene(creature.pos));
+            let links: usize = held.layout.paths.iter().map(|path| path.len() - 1).sum();
+            assert_eq!(count(own, Kind::Edge), 42);
+            assert_eq!(count(own, Kind::Tendril), 4 * held.plan.sensors.len());
+            assert_eq!(count(own, Kind::Filament) + count(own, Kind::Arc), links);
+            for stroke in own {
+                match stroke.kind {
+                    Kind::Filament | Kind::Arc => {
+                        assert_eq!(brightest(stroke), FILAMENT_FLOOR * light);
+                    }
+                    Kind::Tendril => assert_eq!(brightest(stroke), TENDRIL_FLOOR * light),
+                    _ => {}
+                }
+            }
+        }
+
+        assert_eq!(jets_shown(app), 0);
+        let rest = art(app).orb_signs[0].id();
+        let mut orbs = app
+            .world_mut()
+            .query::<(&Orb, &Transform, &MeshMaterial3d<StandardMaterial>)>();
+        for (orb, at, paint) in orbs.iter(app.world()) {
+            let control = built(app, orb.slot).plan.neurons[orb.neuron].control;
+            assert_eq!(
+                at.scale,
+                Vec3::splat(orb_radius(control) * orb_scale(0.0, 0))
+            );
+            assert_eq!(paint.0.id(), rest);
+        }
+        let mut fins = app.world_mut().query::<(&Fin, &Transform)>();
+        assert!(
+            fins.iter(app.world())
+                .all(|(_, at)| at.rotation == Quat::IDENTITY)
+        );
+    }
+
+    #[test]
+    fn nothing_is_lit_at_tick_0() {
+        let mut app = test_app();
+        adopt(&mut app, seeded(40));
+        for _ in 0..60 {
+            minds(&mut app).play_tick();
+        }
+        app.update();
+        assert!(count(&drawn_strokes(&app), Kind::Bead) > 0);
+        assert!(jets_shown(&mut app) > 0);
+
+        minds(&mut app).end_round();
+        app.update();
+        assert_eq!(minds(&mut app).world.tick, 0);
+        assert!(senses_are_kept(&mut app));
+        assert_unlit(&mut app);
+    }
+
+    #[test]
+    fn a_stop_right_after_an_evolve_draws_the_new_bodies_unlit() {
+        let mut app = test_app();
+        adopt(&mut app, seeded(40));
+        for _ in 0..60 {
+            minds(&mut app).play_tick();
+        }
+        app.update();
+        assert!(count(&drawn_strokes(&app), Kind::Bead) > 0);
+        assert!(jets_shown(&mut app) > 0);
+        let kept = kept_bodies(&mut app);
+
+        {
+            let mut game = minds(&mut app);
+            game.generation = EVOLVE_INTERVAL - 1;
+            game.countdown = 1;
+            game.fast_forward = Some(EVOLVE_INTERVAL + 5);
+            assert!(game.run_fast_forward(Duration::MAX));
+            assert_eq!(game.populations[0].generation(), 1);
+            assert_eq!(
+                (game.generation, game.countdown, game.world.tick),
+                (EVOLVE_INTERVAL, ROUND_TICKS, 0)
+            );
+            assert_eq!(game.fast_forward, Some(EVOLVE_INTERVAL + 5));
+            assert!(game.world.creatures.iter().all(|c| c.mass == 1.0));
+        }
+        app.update();
+
+        let plans: Vec<BodyPlan> = minds(&mut app).populations[0]
+            .species()
+            .iter()
+            .map(|brain| BodyPlan::of(brain.ann()))
+            .collect();
+        let scales: Vec<Vec3> = bodies(&mut app).iter().map(|body| body.1.scale).collect();
+        let evolved = kept_bodies(&mut app);
+        let (mut reshaped, mut resized) = (0, 0);
+        for slot in 0..40 {
+            let held = built(&app, slot);
+            assert_eq!(held.plan, plans[slot]);
+            assert_eq!(held.shape, plans[slot].shape());
+            assert_eq!(held.layout, layout(&held.shape));
+            assert_eq!(scales[slot], Vec3::splat(body_scale(plans[slot].genes)));
+            if plans[slot].genes != FRESH_GENES {
+                resized += 1;
+                assert_ne!(scales[slot].x, 1.0);
+            }
+            let ((body, parts, shape), (old_body, old_parts, old_shape)) =
+                (&evolved[slot], &kept[slot]);
+            assert_eq!(body, old_body);
+            if shape == old_shape {
+                assert_eq!(parts, old_parts);
+            } else {
+                reshaped += 1;
+                assert!(parts.iter().all(|part| !old_parts.contains(part)));
+            }
+        }
+        assert!(reshaped > 0 && resized > 0);
+        assert_orbs_match_neurons(&mut app);
+        assert!(senses_are_kept(&mut app));
+        assert_unlit(&mut app);
+    }
+
+    #[test]
+    fn nothing_changes_without_a_tick() {
+        let mut app = test_app();
+        adopt(&mut app, seeded(40));
+        for _ in 0..40 {
+            minds(&mut app).play_tick();
+        }
+        minds(&mut app).world.tick = 400;
+        app.update();
+        let first = drawn_strokes(&app);
+        assert!(count(&first, Kind::Bead) > 0);
+        app.update();
+        assert_eq!(drawn_strokes(&app), first);
+
+        minds(&mut app).play_tick();
+        app.update();
+        let next = drawn_strokes(&app);
+        assert_ne!(next, first);
+        assert!(count(&next, Kind::Bead) > 0);
+    }
+
+    #[test]
+    fn a_loaded_population_is_drawn_whole() {
+        let mut app = test_app();
+        app.update();
+        for brains in [3, 60, 3] {
+            adopt(&mut app, seeded(brains));
+            let drawn = drawn_strokes(&app);
+            assert_eq!(count(&drawn, Kind::Edge), 42 * brains);
+            assert_eq!(count(&drawn, Kind::Tendril), 44 * brains);
+            assert_eq!(count(&drawn, Kind::Filament), 33 * brains);
+            assert_eq!(count(&drawn, Kind::Stalk), 8);
+            assert_unlit(&mut app);
+        }
+    }
+
+    fn resizing_app(window: bool) -> (App, Entity) {
+        let mut app = test_app();
+        app.add_message::<WindowResized>()
+            .add_message::<WindowCreated>()
+            .add_message::<WindowScaleFactorChanged>()
+            .add_message::<AssetEvent<Image>>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<ManualTextureViews>()
+            .add_systems(PostStartup, camera_system.in_set(CameraUpdateSystems))
+            .add_systems(PostUpdate, camera_system.in_set(CameraUpdateSystems))
+            .add_systems(Update, tune_gizmos.after(watch_target));
+        let mut store = GizmoConfigStore::default();
+        store.insert(GizmoConfig::default(), Filaments);
+        store.insert(GizmoConfig::default(), Pulses);
+        app.insert_resource(store);
+        if window {
+            app.world_mut().spawn((
+                Window {
+                    resolution: WindowResolution::new(2560, 1440),
+                    ..default()
+                },
+                PrimaryWindow,
+            ));
+        }
+        let eye = app.world_mut().spawn_empty().id();
+        camera(&mut app.world_mut().commands().entity(eye));
+        app.world_mut().flush();
+        (app, eye)
+    }
+
+    fn resize(app: &mut App, width: u32, height: u32) {
+        let mut windows = app
+            .world_mut()
+            .query_filtered::<(Entity, &mut Window), With<PrimaryWindow>>();
+        let (window, mut frame) = windows.single_mut(app.world_mut()).unwrap();
+        frame.resolution.set_physical_resolution(width, height);
+        app.world_mut().write_message(WindowResized {
+            window,
+            width: width as f32,
+            height: height as f32,
+        });
+    }
+
+    fn matrix(fov: f32, aspect_ratio: f32) -> Mat4 {
+        PerspectiveProjection {
+            fov,
+            aspect_ratio,
+            near: NEAR,
+            far: FAR,
+            ..default()
+        }
+        .get_clip_from_view()
+    }
+
+    fn seen_size(app: &App, eye: Entity) -> Option<UVec2> {
+        app.world()
+            .get::<Camera>(eye)
+            .unwrap()
+            .physical_target_size()
+    }
+
+    fn clip(app: &App, eye: Entity) -> Mat4 {
+        app.world().get::<Camera>(eye).unwrap().clip_from_view()
+    }
+
+    fn fov(app: &App, eye: Entity) -> f32 {
+        let Some(Projection::Perspective(optics)) = app.world().get::<Projection>(eye) else {
+            panic!("the camera has no perspective");
+        };
+        optics.fov
+    }
+
+    fn widths(app: &App) -> [f32; 2] {
+        let store = app.world().resource::<GizmoConfigStore>();
+        [
+            store.config::<Filaments>().0.line.width,
+            store.config::<Pulses>().0.line.width,
+        ]
+    }
+
+    fn corners_seen(app: &App, eye: Entity) -> Vec<Vec3> {
+        let view_from_world = app
+            .world()
+            .get::<Transform>(eye)
+            .unwrap()
+            .to_matrix()
+            .inverse();
+        (0..8)
+            .map(|corner| {
+                let side = |bit: usize| if corner >> bit & 1 == 1 { 1.0 } else { 0.0 };
+                let at = to_scene(BOX * Vec3::new(side(0), side(1), side(2)));
+                clip(app, eye).project_point3(view_from_world.transform_point3(at))
+            })
+            .collect()
+    }
+
+    fn write_ticks(app: &App, eye: Entity) -> (Tick, Tick) {
+        (
+            app.world()
+                .entity(eye)
+                .get_change_ticks::<Projection>()
+                .unwrap()
+                .changed,
+            app.world()
+                .get_resource_change_ticks::<GizmoConfigStore>()
+                .unwrap()
+                .changed,
+        )
+    }
+
+    #[test]
+    fn a_resize_settles_on_the_next_frame() {
+        let wide = UVec2::new(2560, 1440);
+        let narrow = UVec2::new(1440, 1080);
+        let same = |a: Mat4, b: Mat4| a.abs_diff_eq(b, 1e-6);
+
+        let (mut app, eye) = resizing_app(true);
+        app.update();
+        assert_eq!(seen_size(&app, eye), Some(wide));
+        assert_eq!(app.world().resource::<Target>().0, Some(wide));
+        assert_eq!(fov(&app, eye), FIELD_OF_VIEW);
+        assert_eq!(widths(&app), [1.5, 3.5]);
+        assert!(same(clip(&app, eye), matrix(FIELD_OF_VIEW, 16.0 / 9.0)));
+
+        resize(&mut app, narrow.x, narrow.y);
+        app.update();
+        assert_eq!(seen_size(&app, eye), Some(narrow));
+        assert!(same(clip(&app, eye), matrix(FIELD_OF_VIEW, 4.0 / 3.0)));
+        assert!(
+            corners_seen(&app, eye)
+                .iter()
+                .any(|seen| seen.x.abs() > 1.0)
+        );
+        assert_eq!(app.world().resource::<Target>().0, Some(wide));
+        assert_eq!(fov(&app, eye), FIELD_OF_VIEW);
+        assert_eq!(widths(&app), [1.5, 3.5]);
+
+        app.update();
+        let opened = field_of_view(4.0 / 3.0);
+        assert_eq!(app.world().resource::<Target>().0, Some(narrow));
+        assert_eq!(fov(&app, eye), opened);
+        assert!(same(clip(&app, eye), matrix(opened, 4.0 / 3.0)));
+        for seen in corners_seen(&app, eye) {
+            assert!(seen.x.abs() <= 0.98 && seen.y.abs() <= 0.98, "{seen}");
+        }
+        assert_eq!(widths(&app), line_widths(Some(narrow)));
+        assert_eq!(widths(&app), [1.125, 2.625]);
+
+        let settled = write_ticks(&app, eye);
+        app.update();
+        assert_eq!(write_ticks(&app, eye), settled);
+
+        for (width, height) in [(1440, 0), (0, 0)] {
+            resize(&mut app, width, height);
+            for _ in 0..2 {
+                app.update();
+                assert_eq!(seen_size(&app, eye), Some(UVec2::new(width, height)));
+                assert_eq!(app.world().resource::<Target>().0, Some(narrow));
+                assert_eq!(fov(&app, eye), opened);
+                assert_eq!(widths(&app), [1.125, 2.625]);
+                assert!(clip(&app, eye).is_finite());
+            }
+        }
+
+        resize(&mut app, wide.x, wide.y);
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<Target>().0, Some(wide));
+        assert_eq!(fov(&app, eye), FIELD_OF_VIEW);
+        assert_eq!(widths(&app), [1.5, 3.5]);
+        assert!(same(clip(&app, eye), matrix(FIELD_OF_VIEW, 16.0 / 9.0)));
+
+        let (mut app, eye) = resizing_app(false);
+        app.update();
+        app.update();
+        assert_eq!(seen_size(&app, eye), None);
+        assert_eq!(app.world().resource::<Target>().0, None);
+        assert_eq!(fov(&app, eye), FIELD_OF_VIEW);
+        assert_eq!(widths(&app), [1.5, 3.5]);
+        let store = app.world().resource::<GizmoConfigStore>();
+        for (held, bias) in [
+            (store.config::<Filaments>().0, 0.0),
+            (store.config::<Pulses>().0, PULSE_BIAS),
+        ] {
+            assert_eq!(held.line.style, GizmoLineStyle::Solid);
+            assert!(!held.line.perspective);
+            assert_eq!(held.depth_bias, bias);
+        }
+    }
+
+    fn pull(distance: f64) -> f64 {
+        distance - distance / (distance / f64::from(NEAR)).powf(-f64::from(PULSE_BIAS))
+    }
+
+    #[test]
+    fn pulses_win_over_their_filament() {
+        let farthest = (0..8)
+            .map(|corner| {
+                let side = |bit: usize| if corner >> bit & 1 == 1 { 1.0 } else { 0.0 };
+                EYE.distance(to_scene(BOX * Vec3::new(side(0), side(1), side(2))))
+            })
+            .fold(0.0, f32::max);
+        let nearest = EYE.z - BOX.z / 2.0;
+        assert!(nearest < EYE.length() && EYE.length() < farthest);
+        for distance in [nearest, EYE.length(), farthest] {
+            let pulled = pull(f64::from(distance));
+            assert!(pulled > 0.01 && pulled < 1.5, "{distance} {pulled}");
+        }
+
+        for (target, [thin, thick]) in [
+            (Some(UVec2::new(2560, 1440)), [1.5, 3.5]),
+            (Some(UVec2::new(1280, 720)), [1.0, 1.75]),
+            (None, [1.5, 3.5]),
+        ] {
+            let (filaments, pulses) = (line_config(false, target), line_config(true, target));
+            assert_eq!((filaments.depth_bias, pulses.depth_bias), (0.0, PULSE_BIAS));
+            assert_eq!((filaments.line.width, pulses.line.width), (thin, thick));
+            for config in [filaments, pulses] {
+                assert_eq!(config.line.style, GizmoLineStyle::Solid);
+                assert!(!config.line.perspective && config.enabled);
+            }
+        }
     }
 
     #[test]
