@@ -5,7 +5,9 @@ use bevy::prelude::*;
 
 use self::space::{ABYSS, EYE, FAR, FIELD_OF_VIEW, FOG_END, FOG_START, NEAR};
 
+mod effects;
 mod layout;
+mod rings;
 #[cfg(test)]
 pub(super) mod samples;
 mod space;
