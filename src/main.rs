@@ -641,6 +641,13 @@ mod tests {
             assert!(entity.contains::<Camera3d>());
             assert!(!entity.contains::<Camera2d>());
             assert_shot_lands_on(&app, camera, shot);
+
+            let (app, camera) =
+                spawned_camera(Game::<Abyss>::new(1), View::Own(minds::draw::camera), shot);
+            let entity = app.world().entity(camera);
+            assert!(entity.contains::<Camera3d>());
+            assert!(!entity.contains::<Camera2d>());
+            assert_shot_lands_on(&app, camera, shot);
         }
     }
 

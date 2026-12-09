@@ -2,8 +2,12 @@ use bevy::color::{ColorToComponents, Mix};
 use bevy::prelude::*;
 use fluffy_penguin::activation::isrlu;
 
+use super::effects::{flare, lunge_trail, respawn_ring, shards, stalk};
 use super::layout::{HULL_EDGES, HULL_POINTS, Layout};
-use crate::minds::abyss::{CONTROL_COUNT, sanitized};
+use super::space::{light_at, to_scene};
+use super::{BROW, Built, angler_pose, body_pose, body_scale, since};
+use crate::minds::abyss::{Abyss, CONTROL_COUNT, sanitized};
+use crate::minds::angler::AnglerState;
 use crate::minds::body::{BodyPlan, Source};
 
 pub(super) const POSITIVE: LinearRgba = LinearRgba::rgb(0.1, 0.85, 1.0);
@@ -21,7 +25,7 @@ pub(super) const BEAD_FLOOR: f32 = 0.5;
 pub(super) const BEAD_GAIN: f32 = 4.0;
 pub(super) const BEAD_LENGTH: f32 = 1.6;
 const EDGE_LEVEL: f32 = 0.10;
-const TENDRIL_FLOOR: f32 = 0.15;
+pub(super) const TENDRIL_FLOOR: f32 = 0.15;
 const BEAD_PERIOD: u32 = 30;
 const LINK_PHASE: f32 = 0.618_034;
 const SLOT_PHASE: f32 = 0.381_966;
@@ -225,16 +229,51 @@ pub(super) fn body_strokes(
     }
 }
 
+pub(super) fn frame_strokes(abyss: &Abyss, bodies: &[Built], out: &mut Vec<Stroke>) {
+    out.clear();
+    let tick = abyss.tick;
+    for (slot, (creature, built)) in abyss.creatures.iter().zip(bodies).enumerate() {
+        let body = body_pose(creature, built.plan.genes, tick);
+        let light = light_at(body.translation);
+        let live = Live {
+            senses: &built.senses,
+            alpha: built.alpha,
+            tick,
+            slot,
+            flare: flare(since(creature.last_meal, tick)),
+        };
+        body_strokes(&built.plan, &built.layout, &live, &body, light, out);
+        if let Some((_, place)) = creature.last_catch {
+            let (place, caught) = (to_scene(place), since(creature.last_catch, tick));
+            shards(place, caught, light_at(place), out);
+            let reach = body_scale(built.plan.genes) * built.layout.hull.y / 2.0;
+            respawn_ring(body.translation, reach, caught, light, out);
+        }
+    }
+    for angler in &abyss.anglers {
+        let body = angler_pose(angler);
+        let light = light_at(body.translation);
+        let lure = to_scene(angler.lure());
+        stalk(body.transform_point(BROW), lure, light, out);
+        if let (AnglerState::Lunging, Some(lunge)) = (angler.state, &angler.lunge) {
+            lunge_trail(to_scene(lunge.from), body.translation, light, out);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::minds::abyss::{SENSE_COUNT, frame};
+    use crate::minds::angler::{ANGLER_RADIUS, Lunge};
     use crate::minds::body::Link;
+    use crate::minds::draw::effects::SHARD_REACH;
     use crate::minds::draw::layout::layout;
     use crate::minds::draw::samples::{
         fresh, grown, links_like, neuron_with_id, output, plan, tangled,
     };
     use crate::minds::draw::space::body_transform;
+    use crate::world::{WORLD_SIZE, World};
 
     const HUES: [LinearRgba; 8] = [
         POSITIVE,
@@ -893,5 +932,182 @@ mod tests {
                 assert_eq!(rgb(dark.color)[channel], 0.0);
             }
         }
+    }
+
+    fn held(body: &BodyPlan, senses: &[f32]) -> Built {
+        let shape = body.shape();
+        Built {
+            plan: body.clone(),
+            layout: layout(&shape),
+            shape,
+            senses: senses.to_vec(),
+            alpha: 1.0,
+        }
+    }
+
+    fn frame_of(abyss: &Abyss, bodies: &[Built]) -> Vec<Stroke> {
+        let stale = Stroke {
+            from: Vec3::ZERO,
+            to: Vec3::ONE,
+            color: shade(RED, 9.0),
+            kind: Kind::Ring,
+        };
+        let mut out = vec![stale; 3];
+        frame_strokes(abyss, bodies, &mut out);
+        assert!(!out.contains(&stale));
+        out
+    }
+
+    fn busy_frame(body: &BodyPlan) -> (Abyss, Vec<Built>) {
+        let mut abyss = Abyss::new(&[40], WORLD_SIZE, 3);
+        abyss.tick = 400;
+        for angler in &mut abyss.anglers {
+            (angler.state, angler.ticks) = (AnglerState::Lunging, 4);
+            angler.lunge = Some(Lunge {
+                started: 396,
+                from: angler.pos - angler.frame().forward * 40.0,
+                target: 0,
+                by_lure: false,
+                caught: None,
+            });
+        }
+        for slot in [3, 7] {
+            abyss.creatures[slot].last_catch = Some((395, Vec3::new(500.0, 300.0, 200.0)));
+        }
+        (abyss, vec![held(body, &LOUD); 40])
+    }
+
+    #[test]
+    fn a_frame_stays_in_its_budget() {
+        let (abyss, bodies) = busy_frame(&grown(100, 10));
+        let strokes = frame_of(&abyss, &bodies);
+        assert!(strokes.len() <= 18_000, "{}", strokes.len());
+        assert!(strokes.len() > 40 * 300, "{}", strokes.len());
+        for (kind, count) in [
+            (Kind::Edge, 40 * 42),
+            (Kind::Tendril, 40 * 44),
+            (Kind::Bead, 40 * 97),
+            (Kind::Trail, 12),
+            (Kind::Stalk, 8),
+            (Kind::Shard, 28),
+            (Kind::Ring, 32),
+        ] {
+            assert_eq!(of_kind(&strokes, kind).len(), count, "{kind:?}");
+        }
+
+        let (abyss, bodies) = busy_frame(&plan(&fresh()));
+        let strokes = frame_of(&abyss, &bodies);
+        assert!(strokes.len() < 7_000, "{}", strokes.len());
+        assert_eq!(of_kind(&strokes, Kind::Bead).len(), 40 * 33);
+    }
+
+    #[test]
+    fn the_frame_draws_the_strike() {
+        let mut abyss = Abyss::new(&[4], WORLD_SIZE, 3);
+        abyss.tick = 400;
+        let bodies = vec![held(&plan(&fresh()), &LOUD); 4];
+
+        let calm = frame_of(&abyss, &bodies);
+        for kind in [Kind::Trail, Kind::Shard, Kind::Ring] {
+            assert!(of_kind(&calm, kind).is_empty(), "{kind:?}");
+        }
+        let stalks = of_kind(&calm, Kind::Stalk);
+        assert_eq!(stalks.len(), 8);
+        for (angler, stalk) in abyss.anglers.iter().zip(stalks.chunks(4)) {
+            assert_eq!(stalk[3].to, to_scene(angler.lure()));
+            assert!(stalk.windows(2).all(|pair| pair[0].to == pair[1].from));
+            assert!(stalk[0].from.distance(to_scene(angler.pos)) < ANGLER_RADIUS);
+        }
+
+        let from = abyss.anglers[0].pos - Vec3::new(30.0, 10.0, 20.0);
+        (abyss.anglers[0].state, abyss.anglers[0].ticks) = (AnglerState::Lunging, 2);
+        abyss.anglers[0].lunge = Some(Lunge {
+            started: 398,
+            from,
+            target: 0,
+            by_lure: true,
+            caught: None,
+        });
+        let striking = frame_of(&abyss, &bodies);
+        let trail = of_kind(&striking, Kind::Trail);
+        assert_eq!(trail.len(), 6);
+        let covered = to_scene(abyss.anglers[0].pos) - to_scene(from);
+        for streak in &trail {
+            assert!((streak.to - streak.from).distance(covered) < 1e-3);
+        }
+        let middle = trail.iter().map(|streak| streak.from).sum::<Vec3>() / 6.0;
+        assert!(middle.distance(to_scene(from)) < 1e-3);
+        assert_eq!(of_kind(&striking, Kind::Stalk).len(), 8);
+
+        abyss.anglers[0].state = AnglerState::Digesting;
+        assert!(of_kind(&frame_of(&abyss, &bodies), Kind::Trail).is_empty());
+
+        let place = Vec3::new(200.0, 300.0, 100.0);
+        abyss.creatures[1].last_catch = Some((395, place));
+        let caught = frame_of(&abyss, &bodies);
+        let shards = of_kind(&caught, Kind::Shard);
+        assert_eq!(shards.len(), 14);
+        for shard in &shards {
+            let (near, far) = (shard.from - to_scene(place), shard.to - to_scene(place));
+            assert!(far.length() <= SHARD_REACH && near.length() < far.length());
+            assert!(near.cross(far).length() < 1e-2);
+        }
+        let ring = of_kind(&caught, Kind::Ring);
+        assert_eq!(ring.len(), 16);
+        let centre = ring.iter().map(|stroke| stroke.from).sum::<Vec3>() / 16.0;
+        assert!(centre.distance(to_scene(abyss.creatures[1].pos)) < 1e-2);
+
+        abyss.tick = 395 + 36;
+        let fading = frame_of(&abyss, &bodies);
+        assert_eq!(of_kind(&fading, Kind::Shard).len(), 14);
+        assert!(of_kind(&fading, Kind::Ring).is_empty());
+        abyss.tick = 395 + 72;
+        let gone = frame_of(&abyss, &bodies);
+        assert!(of_kind(&gone, Kind::Shard).is_empty() && of_kind(&gone, Kind::Ring).is_empty());
+        abyss.tick = 394;
+        let ahead = frame_of(&abyss, &bodies);
+        assert!(of_kind(&ahead, Kind::Shard).is_empty() && of_kind(&ahead, Kind::Ring).is_empty());
+    }
+
+    #[test]
+    fn far_bodies_are_dimmer() {
+        let mut abyss = Abyss::new(&[2], WORLD_SIZE, 3);
+        abyss.tick = 400;
+        let (near, far) = (Vec3::new(480.0, 270.0, 530.0), Vec3::new(10.0, 10.0, 10.0));
+        for (creature, place) in abyss.creatures.iter_mut().zip([near, far]) {
+            (creature.pos, creature.yaw, creature.pitch) = (place, 1.0, 0.3);
+        }
+        let bodies = vec![held(&grown(100, 10), &LOUD); 2];
+        let own: Vec<Stroke> = frame_of(&abyss, &bodies)
+            .into_iter()
+            .filter(|stroke| stroke.kind != Kind::Stalk)
+            .collect();
+        let (front, back) = own.split_at(own.len() / 2);
+        let (lit, dim) = (light_at(to_scene(near)), light_at(to_scene(far)));
+        assert!(dim < lit && dim > 0.0);
+        assert_eq!(front.len(), back.len());
+        for (bright, faint) in front.iter().zip(back) {
+            assert_eq!(bright.kind, faint.kind);
+            assert_eq!((bright.color.alpha, faint.color.alpha), (1.0, 1.0));
+            for channel in 0..3 {
+                let (bright, faint) = (rgb(bright.color)[channel], rgb(faint.color)[channel]);
+                assert!(
+                    (bright * dim - faint * lit).abs() < 1e-4,
+                    "{bright} {faint}"
+                );
+            }
+        }
+        assert!(
+            front
+                .iter()
+                .any(|stroke| stroke.kind == Kind::Bead && rgb(stroke.color)[2] > 0.0)
+        );
+
+        let (abyss, bodies) = busy_frame(&grown(100, 10));
+        assert!(
+            frame_of(&abyss, &bodies)
+                .iter()
+                .all(|stroke| stroke.color.alpha == 1.0)
+        );
     }
 }

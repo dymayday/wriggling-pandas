@@ -45,22 +45,13 @@ mod tests {
     use crate::minds::abyss::frame;
     use crate::minds::body::{Shape, Source};
     use crate::minds::draw::layout::{clearance, layout};
-    use crate::minds::draw::samples::{deep, fresh, looped, output, tangled};
+    use crate::minds::draw::samples::{deep, fresh, looped, senseless, tangled};
     use crate::minds::draw::space::{body_transform, to_scene};
 
     const SCALES: [f32; 2] = [0.87, 1.37];
     const PITCHES: [f32; 5] = [-70.0, -35.0, 0.0, 35.0, 70.0];
     const YAWS: [f32; 3] = [0.0, 2.0, -1.3];
     const PLACE: Vec3 = Vec3::new(300.0, 200.0, 100.0);
-
-    fn senseless() -> Shape {
-        let mut shape = fresh();
-        shape.sensors.clear();
-        shape.links = (0..3)
-            .map(|control| (Source::Bias, output(&shape, control), false))
-            .collect();
-        shape
-    }
 
     fn glass_points(body: &Layout) -> Vec<Vec3> {
         let size = Vec3::new(body.hull.x, body.hull.x, body.hull.y);
