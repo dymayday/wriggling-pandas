@@ -660,7 +660,7 @@ fn crescent_moon_mesh(
         for j in 0..minor_segs {
             let a = i * stride + j;
             let b = a + stride;
-            indices.extend_from_slice(&[a, a + 1, b, a + 1, b + 1, b]);
+            indices.extend_from_slice(&[a, b, a + 1, a + 1, b, b + 1]);
         }
     }
     let base = Mesh::new(
@@ -4044,6 +4044,7 @@ mod tests {
     use bevy::app::PluginsState;
     use bevy::camera::{CameraProjection, ImageRenderTarget, RenderTarget};
     use bevy::light::CascadeShadowConfig;
+    use bevy::mesh::VertexAttributeValues;
     use bevy::render::render_resource::{TextureFormat, TextureUsages};
     use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
     use bevy::window::ExitCondition;
@@ -4931,6 +4932,141 @@ mod tests {
         assert!(cascades.minimum_distance < nearest);
         assert!(cascades.minimum_distance > nearest / 2.0);
         assert!(*cascades.bounds.last().unwrap() > farthest);
+    }
+
+    fn mesh_triangles(mesh: &Mesh) -> Vec<([Vec3; 3], [Vec3; 3])> {
+        let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("missing positions");
+        };
+        let Some(VertexAttributeValues::Float32x3(nrm)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
+        else {
+            panic!("missing normals");
+        };
+        assert_eq!(pos.len(), nrm.len());
+        let tri_indices: Vec<[usize; 3]> = match mesh.indices() {
+            Some(indices) => {
+                let flat: Vec<usize> = indices.iter().collect();
+                let (tris, rem) = flat.as_chunks::<3>();
+                assert!(rem.is_empty());
+                tris.to_vec()
+            }
+            None => {
+                let seq: Vec<usize> = (0..pos.len()).collect();
+                let (tris, rem) = seq.as_chunks::<3>();
+                assert!(rem.is_empty());
+                tris.to_vec()
+            }
+        };
+        tri_indices
+            .into_iter()
+            .map(|[i0, i1, i2]| {
+                (
+                    [
+                        Vec3::from_array(pos[i0]),
+                        Vec3::from_array(pos[i1]),
+                        Vec3::from_array(pos[i2]),
+                    ],
+                    [
+                        Vec3::from_array(nrm[i0]),
+                        Vec3::from_array(nrm[i1]),
+                        Vec3::from_array(nrm[i2]),
+                    ],
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn procedural_meshes_wind_and_point_normals_outward() {
+        let major_r = 7.8_f32;
+        let crescent = crescent_moon_mesh(major_r, 1.35, 2.05, 16, 6);
+        let crescent_tris = mesh_triangles(&crescent);
+        assert_eq!(crescent_tris.len(), 16 * 6 * 2);
+        let arc_center = |p: Vec3| -> Vec3 {
+            let theta = ops::atan2(p.x, -p.y);
+            let (sin_t, cos_t) = ops::sin_cos(theta);
+            Vec3::new(major_r * sin_t, -major_r * cos_t, 0.0)
+        };
+        for (idx, (pts, nrms)) in crescent_tris.iter().enumerate() {
+            let geom_n = (pts[1] - pts[0]).cross(pts[2] - pts[0]);
+            assert!(geom_n.length() > 1e-6, "degenerate crescent tri {idx}");
+            let centroid = (pts[0] + pts[1] + pts[2]) / 3.0;
+            let outward = centroid - arc_center(centroid);
+            assert!(
+                geom_n.dot(outward) > 0.0,
+                "crescent tri {idx} inward winding: geom_n={geom_n:?} outward={outward:?}"
+            );
+            for (v, (&pt, &nrm)) in pts.iter().zip(nrms.iter()).enumerate() {
+                let v_outward = pt - arc_center(pt);
+                assert!(
+                    nrm.dot(outward) > 0.0 && nrm.dot(v_outward) > 0.0,
+                    "crescent tri {idx} vertex {v} inward normal: nrm={nrm:?}"
+                );
+                assert!(
+                    geom_n.dot(nrm) > 0.0,
+                    "crescent tri {idx} vertex {v} normal opposes winding"
+                );
+            }
+        }
+
+        let frustum = open_frustum_mesh(
+            BLESS_CONE_TOP_RADIUS,
+            BLESS_RADIUS,
+            BLESS_CONE_HEIGHT,
+            28,
+            18,
+        );
+        let frustum_tris = mesh_triangles(&frustum);
+        assert_eq!(frustum_tris.len(), 28 * 18 * 2);
+        for (idx, (pts, nrms)) in frustum_tris.iter().enumerate() {
+            let geom_n = (pts[1] - pts[0]).cross(pts[2] - pts[0]);
+            assert!(geom_n.length() > 1e-6, "degenerate frustum tri {idx}");
+            let centroid = (pts[0] + pts[1] + pts[2]) / 3.0;
+            let radial = Vec3::new(centroid.x, 0.0, centroid.z);
+            assert!(
+                geom_n.dot(radial) > 0.0 && geom_n.y > 0.0,
+                "frustum tri {idx} inward winding: geom_n={geom_n:?} radial={radial:?}"
+            );
+            for (v, (&pt, &nrm)) in pts.iter().zip(nrms.iter()).enumerate() {
+                let v_radial = Vec3::new(pt.x, 0.0, pt.z);
+                assert!(
+                    nrm.dot(v_radial) > 0.0 && nrm.y > 0.0,
+                    "frustum tri {idx} vertex {v} inward normal: nrm={nrm:?}"
+                );
+                assert!(
+                    geom_n.dot(nrm) > 0.0,
+                    "frustum tri {idx} vertex {v} normal opposes winding"
+                );
+            }
+        }
+
+        let octa = octahedron_mesh();
+        let octa_tris = mesh_triangles(&octa);
+        assert_eq!(octa_tris.len(), 8);
+        for (pts, nrms) in &octa_tris {
+            let geom_n = (pts[1] - pts[0]).cross(pts[2] - pts[0]);
+            let centroid = (pts[0] + pts[1] + pts[2]) / 3.0;
+            assert!(geom_n.dot(centroid) > 0.0);
+            for nrm in nrms {
+                assert!(nrm.dot(centroid) > 0.0 && geom_n.dot(*nrm) > 0.0);
+            }
+        }
+
+        let prism = annular_prism_mesh(10.0, 14.0, 2.0, -1.0, 16);
+        let prism_tris = mesh_triangles(&prism);
+        assert_eq!(prism_tris.len(), 16 * 8);
+        for (pts, nrms) in &prism_tris {
+            let geom_n = (pts[1] - pts[0]).cross(pts[2] - pts[0]);
+            let centroid = (pts[0] + pts[1] + pts[2]) / 3.0;
+            let dir = Vec2::new(centroid.x, centroid.z).normalize();
+            let core = Vec3::new(12.0 * dir.x, 0.5, 12.0 * dir.y);
+            let outward = centroid - core;
+            assert!(geom_n.dot(outward) > 0.0);
+            for nrm in nrms {
+                assert!(nrm.dot(outward) > 0.0 && geom_n.dot(*nrm) > 0.0);
+            }
+        }
     }
 
     fn written_since(path: &Path, start: SystemTime) -> bool {

@@ -56,6 +56,12 @@ const HYBRID_DEITY: DeityWeights = [
     [0.0, 0.0, 0.0, 0.0, 0.65, 0.0, 0.0, -1.8, 0.0, 0.0],
 ];
 
+const RECKLESS_SMITER: DeityWeights = [
+    [-2.5, 0.0, 5.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.5],
+    [0.0, -2.5, 0.0, 5.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -3.0],
+];
+
 fn without<const SENSES: usize>(
     weights: [[f32; SENSES]; CONTROL_COUNT],
     senses: &[usize],
@@ -191,7 +197,12 @@ fn reference_mortals_and_deities_validate_every_core_tradeoff() {
     for w in [LOYAL_MORTAL, SCAMMER_MORTAL, DODGING_SCAMMER] {
         assert!(w.iter().flatten().all(|v| v.abs() <= 10.0));
     }
-    for w in [STATIONARY_BLESSER, SHEPHERD_DEITY, HYBRID_DEITY] {
+    for w in [
+        STATIONARY_BLESSER,
+        SHEPHERD_DEITY,
+        HYBRID_DEITY,
+        RECKLESS_SMITER,
+    ] {
         assert!(w.iter().flatten().all(|v| v.abs() <= 10.0));
     }
 
@@ -208,6 +219,7 @@ fn reference_mortals_and_deities_validate_every_core_tradeoff() {
     let scammer_vs_hybrid = reference_rounds(&SCAMMER_MORTAL, &HYBRID_DEITY);
     let no_scam_sense_d = reference_rounds(&SCAMMER_MORTAL, &without(HYBRID_DEITY, &[5, 6, 7]));
     let dodging_vs_hybrid = reference_rounds(&DODGING_SCAMMER, &HYBRID_DEITY);
+    let loyal_vs_reckless_d = reference_rounds(&LOYAL_MORTAL, &RECKLESS_SMITER);
 
     let (mixed_hybrid_score, mixed_shepherd_score, mixed_hybrid_smites) = SEEDS
         .iter()
@@ -297,11 +309,10 @@ fn reference_mortals_and_deities_validate_every_core_tradeoff() {
 
     assert!(dodging_vs_hybrid.dodges > scammer_vs_hybrid.dodges);
     assert!(dodging_vs_hybrid.mortal_score > scammer_vs_hybrid.mortal_score);
+    assert!(loyal_vs_reckless_d.deity_score < loyal_vs_idle_d.deity_score);
 }
 
 const TRAINING_ROUNDS: usize = 150;
-const LATE_ROUNDS: usize = 20;
-const _: () = assert!(TRAINING_ROUNDS > LATE_ROUNDS);
 
 #[test]
 #[ignore = "trains Puppeteer Gods headless for TRAINING_ROUNDS; run with --ignored --nocapture"]
@@ -323,7 +334,6 @@ fn gods_training_report() {
     };
 
     let (mut first, mut last) = (Vec::new(), Vec::new());
-    let mut rounds = Vec::with_capacity(TRAINING_ROUNDS);
     println!("round  {HEADER}");
     for r in 1..=TRAINING_ROUNDS {
         for _ in 0..ROUND_TICKS {
@@ -331,7 +341,6 @@ fn gods_training_report() {
         }
         let t = Totals::of(&game.world);
         println!("{r:>5}  {}", t.line());
-        rounds.push(t);
         if r == 1 {
             first = vec![networks(&game, 0), networks(&game, 1)];
         }

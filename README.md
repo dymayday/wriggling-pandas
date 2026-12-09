@@ -53,7 +53,7 @@ ground cursor in their own totem-aligned frame, casting golden blessing rain ont
 spawn high-value speed-boosting fruit or crimson smite lightning anywhere on the island. A
 mortal earns more by scamming a deity's blessed fruit to a rival shrine; a deity scores for
 blessed offerings at its own shrine and for smiting off-plaza scammers carrying its blessed
-fruit toward a rival, and loses points when scammed or when smiting innocent mortals.
+fruit closer to a rival totem than to its own, and loses points when scammed or when smiting innocent mortals.
 
 ## Requirements
 
@@ -184,7 +184,8 @@ and asserts only that the bots stand a larger share of their bouts in the last t
 
 The gods training report trains fresh mortals and deities with seeded populations for 150 rounds
 and replays the first and last rounds' networks one side at a time against fixed reference
-opponents, asserting that both sides improve against their fixed opponents.
+opponents, asserting that evolved mortals improve against a fixed smiting deity and evolved
+deities improve against loyal mortals (the scammer-mortal replay is printed alongside).
 
 The glass brains training report trains 24 seeded brains headless, prints per-round lobotomies,
 kills and topology stats, and evaluates frozen generation-0 vs evolved populations against fixed
