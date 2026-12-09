@@ -23,6 +23,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{TextureFormat, TextureUsages};
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
 use bevy::window::ExitCondition;
+use fluffy_penguin::genetic_algorithm::Population;
 
 use crate::bees::garden::Garden;
 use crate::brains::arena::Nebula;
@@ -377,17 +378,88 @@ fn run<W: World>(
                 file_path: "resources".into(),
                 ..default()
             }),
-        app::plugin::<W>(counts, size),
+        app::plugin::<W>(counts.clone(), size),
         drawing,
     ))
     .insert_resource(view)
     .add_systems(Startup, spawn_camera::<W>);
-    setup(&mut app.world_mut().resource_mut::<Game<W>>().world);
     if let View::Flat = view {
         app.add_plugins(rings::plugin::<W>);
     }
 
     if let Some(path) = shot_path {
+        let seed: Option<u64> = match std::env::var("WRIGGLING_PANDAS_SEED") {
+            Ok(raw) if !raw.is_empty() => match raw.parse::<u64>() {
+                Ok(parsed) => Some(parsed),
+                Err(e) => {
+                    eprintln!("Ignoring invalid WRIGGLING_PANDAS_SEED='{raw}': {e}");
+                    None
+                }
+            },
+            _ => None,
+        };
+        let load_path = std::env::var_os("WRIGGLING_PANDAS_LOAD")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from);
+        let gen_label: Option<usize> = env("WRIGGLING_PANDAS_GEN_LABEL");
+
+        if seed.is_some() || load_path.is_some() {
+            let mut game = app.world_mut().resource_mut::<Game<W>>();
+            if let Some(seed) = seed {
+                game.world = W::new(&counts, size, seed);
+                if load_path.is_none() {
+                    let populations = W::SIDES
+                        .iter()
+                        .zip(&counts)
+                        .enumerate()
+                        .map(|(i, (side, &count))| {
+                            Population::with_seed(
+                                count,
+                                side.senses,
+                                W::CONTROLS,
+                                seed.wrapping_add(i as u64 + 1),
+                            )
+                        })
+                        .collect();
+                    if let Err(e) = game.adopt(populations) {
+                        eprintln!("Cannot adopt seeded populations: {e}");
+                        return AppExit::error();
+                    }
+                }
+            }
+            if let Some(file) = load_path {
+                if W::SIDES.len() != 1 {
+                    eprintln!(
+                        "WRIGGLING_PANDAS_LOAD only supports single-side modes (mode '{}' has {} sides)",
+                        W::NAME,
+                        W::SIDES.len()
+                    );
+                    return AppExit::error();
+                }
+                if !file.is_file() {
+                    eprintln!("Cannot load population from {}: not a file", file.display());
+                    return AppExit::error();
+                }
+                let mut pop = match Population::<f32>::load_from_file(&file) {
+                    Ok(pop) => pop,
+                    Err(e) => {
+                        eprintln!("Cannot load population from {}: {e}", file.display());
+                        return AppExit::error();
+                    }
+                };
+                if let Some(seed) = seed {
+                    pop.set_seed(seed.wrapping_add(1));
+                }
+                if let Err(e) = game.adopt(vec![pop]) {
+                    eprintln!("Cannot adopt population from {}: {e}", file.display());
+                    return AppExit::error();
+                }
+                if let Some(label) = gen_label {
+                    game.generation = label;
+                }
+            }
+        }
+
         let generation = env("WRIGGLING_PANDAS_GEN");
         let burst = env("WRIGGLING_PANDAS_BURST").unwrap_or(1).clamp(1, 100);
         let ticks = env("WRIGGLING_PANDAS_TICKS")
@@ -410,6 +482,8 @@ fn run<W: World>(
         .add_systems(PostStartup, start_fast_forward::<W>)
         .add_systems(Last, take_shots::<W>);
     }
+
+    setup(&mut app.world_mut().resource_mut::<Game<W>>().world);
 
     app.run()
 }

@@ -51,6 +51,17 @@ const DIGIT_KEYS: [(KeyCode, KeyCode); 10] = [
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Simulation;
 
+/// The `PreUpdate` keyboard handler set. Mode camera systems run before it to update `KeyCapture`.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct AppKeys;
+
+/// Keyboard suppressions requested by a mode's observer camera while free-flying.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyCapture {
+    pub suppress_fly_keys: bool,
+    pub consume_escape: bool,
+}
+
 /// Where saves go. A resource so tests can point it at a temporary directory.
 #[derive(Resource)]
 struct SaveDir(PathBuf);
@@ -58,9 +69,14 @@ struct SaveDir(PathBuf);
 /// save that `L` loads next.
 #[derive(Resource)]
 pub struct NoAutosave;
+/// Inserted by a mode that provides its own styled HUD and starts with the controls panel collapsed.
+#[derive(Resource)]
+pub struct CustomHud {
+    pub extra_controls: &'static [&'static str],
+}
 /// The toggleable on-screen panels.
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
-enum Panel {
+pub(crate) enum Panel {
     Controls,
     Scores,
 }
@@ -98,8 +114,11 @@ fn systems<W: World>(app: &mut App, game: Game<W>, save_dir: PathBuf) {
         .insert_resource(Speed(TICKS_PER_SECOND))
         .insert_resource(game)
         .insert_resource(SaveDir(save_dir))
-        .add_systems(FixedUpdate, tick::<W>)
-        .add_systems(PreUpdate, keys::<W>.after(bevy::input::InputSystems))
+        .add_systems(FixedUpdate, tick::<W>.in_set(Simulation))
+        .add_systems(
+            PreUpdate,
+            keys::<W>.in_set(AppKeys).after(bevy::input::InputSystems),
+        )
         .add_systems(Update, fast_forward::<W>.in_set(Simulation));
 }
 
@@ -117,7 +136,11 @@ fn print_controls() {
 
 /// The HUD, one span per line of `hud_lines`, the controls panel, and the hidden scores panel.
 /// Without an asset server (a test) the text keeps the default font.
-fn spawn_hud<W: World>(mut commands: Commands, asset_server: Option<Res<AssetServer>>) {
+fn spawn_hud<W: World>(
+    mut commands: Commands,
+    asset_server: Option<Res<AssetServer>>,
+    custom_hud: Option<Res<CustomHud>>,
+) {
     let font = TextFont {
         font: asset_server
             .map(|assets| assets.load("FiraSans-Regular.ttf").into())
@@ -125,6 +148,62 @@ fn spawn_hud<W: World>(mut commands: Commands, asset_server: Option<Res<AssetSer
         font_size: FontSize::Px(FONT_SIZE),
         ..default()
     };
+    let mono = TextFont {
+        font_size: FontSize::Px(FONT_SIZE),
+        ..default()
+    };
+
+    if let Some(custom_hud) = custom_hud {
+        let glass_bg = BackgroundColor(Color::srgba(0.03, 0.05, 0.13, 0.88));
+        let glass_border = BorderColor::all(Color::srgba(0.24, 0.82, 1.0, 0.55));
+        let glass_text = TextColor(Color::srgba(0.88, 0.96, 1.0, 0.95));
+        let controls_text = CONTROLS
+            .iter()
+            .chain(custom_hud.extra_controls.iter())
+            .copied()
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        commands.spawn((
+            Text::new(controls_text),
+            Panel::Controls,
+            Visibility::Hidden,
+            font,
+            glass_text,
+            glass_bg,
+            glass_border,
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: px(10),
+                right: px(12),
+                border: UiRect::all(px(1)),
+                padding: UiRect::axes(px(12), px(10)),
+                border_radius: BorderRadius::all(px(6)),
+                ..default()
+            },
+        ));
+
+        commands.spawn((
+            Text::default(),
+            Panel::Scores,
+            Visibility::Hidden,
+            mono,
+            glass_text,
+            glass_bg,
+            glass_border,
+            Node {
+                position_type: PositionType::Absolute,
+                top: px(10),
+                right: px(12),
+                border: UiRect::all(px(1)),
+                padding: UiRect::axes(px(12), px(10)),
+                border_radius: BorderRadius::all(px(6)),
+                ..default()
+            },
+        ));
+        return;
+    }
+
     let backdrop = BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6));
     commands
         .spawn((
@@ -159,11 +238,6 @@ fn spawn_hud<W: World>(mut commands: Commands, asset_server: Option<Res<AssetSer
         },
     ));
 
-    // Bevy's built-in default font is fixed-width (FiraMono), so table columns line up.
-    let mono = TextFont {
-        font_size: FontSize::Px(FONT_SIZE),
-        ..default()
-    };
     commands.spawn((
         Text::default(),
         Panel::Scores,
@@ -326,6 +400,9 @@ fn hud_lines<W: World>(game: &Game<W>) -> Vec<String> {
 
 /// Each line after the first starts on a new line; an empty one takes no room.
 fn hud<W: World>(game: Res<Game<W>>, mut spans: Query<(&HudLine, &mut TextSpan)>) {
+    if spans.is_empty() {
+        return;
+    }
     let lines = hud_lines(&game);
     for (&HudLine(i), mut span) in &mut spans {
         span.0 = match &lines[i] {
@@ -593,12 +670,14 @@ fn typed_digit(event: &KeyboardInput) -> Option<char> {
 fn keys<W: World>(
     mut game: ResMut<Game<W>>,
     (mut speed, mut time): (ResMut<Speed>, ResMut<Time<Fixed>>),
-    dir: Res<SaveDir>,
+    (dir, capture): (Res<SaveDir>, Option<Res<KeyCapture>>),
     mut events: MessageReader<KeyboardInput>,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
     mut panels: Query<(&Panel, &mut Visibility)>,
 ) {
+    let fly_captured = capture.as_deref().is_some_and(|c| c.suppress_fly_keys);
+    let escape_captured = capture.as_deref().is_some_and(|c| c.consume_escape);
     let game = &mut *game;
     for event in events.read() {
         if event.state != ButtonState::Pressed {
@@ -651,6 +730,20 @@ fn keys<W: World>(
             continue;
         }
 
+        if fly_captured
+            && matches!(
+                event.key_code,
+                KeyCode::KeyW
+                    | KeyCode::KeyA
+                    | KeyCode::KeyS
+                    | KeyCode::KeyD
+                    | KeyCode::KeyQ
+                    | KeyCode::KeyE
+            )
+        {
+            continue;
+        }
+
         match key.as_str() {
             "l" => match load_last(&dir.0, game) {
                 Ok(path) => info!("Loading Game from '{}'.", path.display()),
@@ -665,6 +758,9 @@ fn keys<W: World>(
                     .observe(save_to_disk("tmp/screenshot.png"));
             }
             "e" => {
+                if fly_captured {
+                    continue;
+                }
                 if game.fast_forward.take().is_some() {
                     info!("Fast-forward cancelled.");
                 } else {
@@ -692,7 +788,12 @@ fn keys<W: World>(
                     }
                 }
             }
-            "s" => save(&dir.0, game),
+            "s" => {
+                if fly_captured {
+                    continue;
+                }
+                save(&dir.0, game);
+            }
             "t" => toggle_panel(&mut panels, Panel::Scores),
             "n" => {
                 if game.fast_forward.take().is_some() {
@@ -710,7 +811,7 @@ fn keys<W: World>(
             "escape" => {
                 if game.fast_forward.take().is_some() {
                     info!("Fast-forward cancelled.");
-                } else {
+                } else if !escape_captured {
                     exit.write(AppExit::Success);
                 }
             }

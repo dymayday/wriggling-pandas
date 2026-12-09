@@ -1,6 +1,6 @@
 use fluffy_penguin::genetic_algorithm::Population;
 
-use crate::brains::arena::{DEFAULT_SHIPS, Nebula};
+use crate::brains::arena::{DEFAULT_SHIPS, EventKind, Nebula};
 use crate::brains::topology::{BrainHull, CONTROL_COUNT, SENSE_COUNT};
 use crate::game::Game;
 use crate::hand_brain::HandBrain;
@@ -310,4 +310,76 @@ fn brains_training_report() {
         late_score > early_score && late_lobs > early_lobs,
         "expected evolved brains to beat gen 0 against fixed foes"
     );
+}
+
+#[test]
+#[ignore]
+fn export_visual_bench_population() {
+    let mut game = Game::<Nebula>::start(&[DEFAULT_SHIPS], WORLD_SIZE, 7);
+    let seeded = Population::with_seed(DEFAULT_SHIPS, SENSE_COUNT, CONTROL_COUNT, 7);
+    game.adopt(vec![seeded]).unwrap();
+
+    for _ in 0..120 {
+        for _ in 0..ROUND_TICKS {
+            game.play_tick();
+        }
+        game.end_round();
+    }
+
+    let dir = std::path::Path::new("tmp/brains-bench");
+    std::fs::create_dir_all(dir).unwrap();
+    let file = dir.join("gen120.bc");
+    game.settled[0].save_to_file(&file).unwrap();
+
+    let max_hidden = game
+        .world
+        .ships
+        .iter()
+        .map(|s| s.hull.hidden_pods.len())
+        .max()
+        .unwrap_or(0);
+    let max_gyros = game
+        .world
+        .ships
+        .iter()
+        .map(|s| s.hull.gyros.len())
+        .max()
+        .unwrap_or(0);
+    let max_forward = game
+        .world
+        .ships
+        .iter()
+        .map(|s| s.hull.forward_links.len())
+        .max()
+        .unwrap_or(0);
+    println!(
+        "gen120 morphology -> max_hidden: {max_hidden}, max_gyros: {max_gyros}, max_forward: {max_forward}"
+    );
+
+    let mut sim = Game::<Nebula>::start(&[DEFAULT_SHIPS], WORLD_SIZE, 42);
+    let mut loaded = Population::<f32>::load_from_file(&file).unwrap();
+    loaded.set_seed(43);
+    sim.adopt(vec![loaded]).unwrap();
+
+    let mut core_ticks = Vec::new();
+    let mut destroy_ticks = Vec::new();
+    let mut vital_ticks = Vec::new();
+
+    for _ in 0..400 {
+        sim.play_tick();
+        let tick = sim.world.tick;
+        for ev in sim.world.events.iter().filter(|e| e.tick == tick) {
+            match ev.kind {
+                EventKind::Core => core_ticks.push(ev.tick),
+                EventKind::Destroy => destroy_ticks.push(ev.tick),
+                EventKind::Vital => vital_ticks.push(ev.tick),
+                EventKind::Absorb => {}
+            }
+        }
+    }
+
+    println!("seed 42 events (ticks 1..=400):");
+    println!("  Destroy ticks: {destroy_ticks:?}");
+    println!("  Core ticks:    {core_ticks:?}");
+    println!("  Vital ticks:   {vital_ticks:?}");
 }
