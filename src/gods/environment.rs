@@ -53,6 +53,7 @@ pub(crate) struct EnvironmentArt {
     pub(crate) wet_masonry: Handle<StandardMaterial>,
     pub(crate) ashlar_dark: Handle<StandardMaterial>,
     pub(crate) white_vertex_lit: Handle<StandardMaterial>,
+    pub(crate) cliff_granite_lit: Handle<StandardMaterial>,
     pub(crate) cloud_wisp_mat: Handle<StandardMaterial>,
     pub(crate) cloud_wisp_mesh: Handle<Mesh>,
 }
@@ -303,16 +304,16 @@ pub(crate) fn sculpted_island_cliff_mesh(waterfall_degs: &[f32]) -> Mesh {
     let strata: [(f32, f32); 16] = [
         (-0.04, 238.8),
         (-1.45, 242.3),
-        (-3.05, 242.7),
-        (-4.50, 237.2),
-        (-5.45, 238.0),
+        (-3.05, 242.8),
+        (-4.45, 235.2),
+        (-5.55, 238.6),
         (-11.10, 241.4),
-        (-12.40, 235.8),
+        (-12.40, 234.8),
         (-18.60, 239.6),
-        (-20.10, 234.6),
-        (-28.60, 240.8),
-        (-30.60, 231.5),
-        (-40.20, 225.5),
+        (-20.35, 230.6),
+        (-28.60, 233.2),
+        (-30.60, 225.4),
+        (-40.20, 222.4),
         (-49.60, 194.0),
         (-58.20, 141.0),
         (-64.50, 76.0),
@@ -405,20 +406,18 @@ pub(crate) fn sculpted_island_cliff_mesh(waterfall_degs: &[f32]) -> Mesh {
                     );
                     [c.x, c.y, c.z, 1.0]
                 }
-            } else if s_idx <= 3 {
+            } else if s_idx == 2 {
                 let moss_overhang = Vec3::new(0.012, 0.118, 0.026);
-                let damp_earth = Vec3::new(0.026, 0.046, 0.018);
-                let c = if s_idx == 2 {
-                    moss_overhang.lerp(damp_earth, 0.24)
-                } else {
-                    damp_earth.lerp(moss_overhang, 0.18)
-                };
+                let damp_earth = Vec3::new(0.022, 0.040, 0.018);
+                let c = moss_overhang.lerp(damp_earth, 0.22);
                 [c.x, c.y, c.z, 1.0]
+            } else if s_idx == 3 {
+                [0.009, 0.018, 0.015, 1.0]
             } else if s_idx <= 7 {
-                let ochre_limestone = Vec3::new(0.92, 0.54, 0.22);
-                let terracotta_block = Vec3::new(0.72, 0.30, 0.13);
-                let amber_sandstone = Vec3::new(0.84, 0.44, 0.17);
-                let crevice_shadow = Vec3::new(0.11, 0.044, 0.030);
+                let ochre_limestone = Vec3::new(0.90, 0.52, 0.21);
+                let terracotta_block = Vec3::new(0.70, 0.29, 0.125);
+                let amber_sandstone = Vec3::new(0.82, 0.43, 0.165);
+                let crevice_shadow = Vec3::new(0.055, 0.020, 0.016);
                 let block_tone = if block_hash < 0.38 {
                     ochre_limestone
                 } else if block_hash < 0.74 {
@@ -426,27 +425,38 @@ pub(crate) fn sculpted_island_cliff_mesh(waterfall_degs: &[f32]) -> Mesh {
                 } else {
                     amber_sandstone
                 };
-                let horiz_crevice = if s_idx == 6 { 0.80 } else { 0.0 };
+                let horiz_crevice = if s_idx == 6 {
+                    0.86
+                } else if s_idx == 4 {
+                    0.34
+                } else {
+                    0.0
+                };
                 let seam_dark = (vert_seam * 0.82).max(horiz_crevice);
-                let ao = (1.0 + relief * 0.024).clamp(0.74, 1.20);
+                let ao = (1.0 + relief * 0.022).clamp(0.74, 1.16);
                 let c = (block_tone * ao).lerp(crevice_shadow, seam_dark);
                 [c.x, c.y, c.z, 1.0]
+            } else if s_idx == 8 {
+                [0.006, 0.010, 0.026, 1.0]
             } else {
-                let lower_t = ((s_idx - 8) as f32 / 7.0).clamp(0.0, 1.0);
-                let slate_blue_shelf = Vec3::new(0.36, 0.52, 0.86);
-                let cool_slate_granite = Vec3::new(0.26, 0.39, 0.70);
-                let deep_indigo_crag = Vec3::new(0.125, 0.195, 0.425);
-                let slate_crevice = Vec3::new(0.020, 0.034, 0.105);
-                let block_var = 0.84 + 0.34 * block_hash;
-                let strata_base = if s_idx <= 9 {
-                    slate_blue_shelf * block_var
+                let lower_t = ((s_idx - 9) as f32 / 6.0).clamp(0.0, 1.0);
+                let sun_slate_granite = Vec3::new(0.092, 0.138, 0.295);
+                let mid_storm_indigo = Vec3::new(0.058, 0.090, 0.205);
+                let deep_indigo_crag = Vec3::new(0.026, 0.042, 0.108);
+                let slate_crevice = Vec3::new(0.007, 0.011, 0.028);
+                let block_var = 0.86 + 0.28 * block_hash;
+                let strata_base = if s_idx == 9 {
+                    sun_slate_granite * block_var
+                } else if s_idx <= 11 {
+                    sun_slate_granite.lerp(mid_storm_indigo, 0.44) * block_var
                 } else {
-                    cool_slate_granite.lerp(deep_indigo_crag, smooth01(lower_t * 1.08)) * block_var
+                    mid_storm_indigo.lerp(deep_indigo_crag, smooth01((lower_t - 0.22) / 0.78))
+                        * block_var
                 };
-                let shelf_shadow = if s_idx == 8 || s_idx == 10 { 0.76 } else { 0.0 };
+                let shelf_shadow = if s_idx == 10 { 0.88 } else { 0.0 };
                 let seam_dark =
-                    (vert_seam * if s_idx <= 12 { 0.78 } else { 0.46 }).max(shelf_shadow);
-                let crevice_ao = (1.0 + relief * 0.036).clamp(0.66, 1.28);
+                    (vert_seam * if s_idx <= 12 { 0.78 } else { 0.50 }).max(shelf_shadow);
+                let crevice_ao = (1.0 + relief * 0.030).clamp(0.66, 1.18);
                 let c = (strata_base * crevice_ao).lerp(slate_crevice, seam_dark);
                 [c.x, c.y, c.z, 1.0]
             };
@@ -478,7 +488,7 @@ pub(crate) fn sculpted_island_cliff_mesh(waterfall_degs: &[f32]) -> Mesh {
 
     let apex_idx = positions.len() as u32;
     positions.push([0.0, -68.6, 0.0]);
-    colors.push([0.042, 0.068, 0.175, 1.0]);
+    colors.push([0.022, 0.036, 0.092, 1.0]);
     let last_row = (strata.len() as u32 - 1) * stride;
     for seg in 0..segments {
         let v0 = last_row + seg;
@@ -516,19 +526,17 @@ pub(crate) fn sculpted_island_cliff_mesh(waterfall_degs: &[f32]) -> Mesh {
             let key_hit = nv.dot(sun_key).clamp(0.0, 1.0);
             let az_hit = nv.dot(azure_fill).clamp(0.0, 1.0);
             let front_az = nv.dot(azure_front).clamp(0.0, 1.0);
-            let up_catch = (nv.y + 0.38).clamp(0.0, 1.0);
-            let out = if py > -4.4 {
-                base_c * (0.88 + 0.28 * key_hit)
-            } else if py >= -19.0 {
-                base_c * (0.82 + 0.48 * key_hit)
-                    + Vec3::new(0.16, 0.085, 0.022) * key_hit.powf(1.35)
-                    + Vec3::new(0.045, 0.055, 0.095) * az_hit
+            let out = if py > -4.3 {
+                base_c * (0.86 + 0.28 * key_hit)
+            } else if py >= -19.2 {
+                base_c * (0.82 + 0.44 * key_hit)
+                    + Vec3::new(0.12, 0.062, 0.016) * key_hit.powf(1.35)
+                    + Vec3::new(0.028, 0.034, 0.058) * az_hit
             } else {
-                base_c * (0.86 + 0.48 * az_hit + 0.36 * front_az + 0.24 * key_hit)
-                    + Vec3::new(0.18, 0.30, 0.56) * az_hit.powf(1.25)
-                    + Vec3::new(0.14, 0.24, 0.46) * front_az.powf(1.30)
-                    + Vec3::new(0.10, 0.16, 0.30) * up_catch
-                    + Vec3::new(0.10, 0.12, 0.18) * key_hit.powf(1.35)
+                let down_shadow = ((-nv.y - 0.24) / 0.68).clamp(0.0, 1.0);
+                let ambient_comp = 1.0 + 1.45 * down_shadow * (0.45 + 0.55 * front_az.max(az_hit));
+                let facet_shade = 0.82 + 0.24 * key_hit + 0.26 * az_hit + 0.22 * front_az;
+                (base_c * facet_shade * ambient_comp).min(Vec3::new(0.148, 0.218, 0.445))
             };
             lit_colors.push([out.x, out.y, out.z, c[3]]);
         }
@@ -778,6 +786,12 @@ pub(crate) fn init_environment_art(
             reflectance: 0.24,
             ..default()
         }),
+        cliff_granite_lit: materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            perceptual_roughness: 0.94,
+            reflectance: 0.06,
+            ..default()
+        }),
         cloud_wisp_mat: materials.add(StandardMaterial {
             base_color: Color::srgb(0.97, 0.98, 1.0),
             emissive: LinearRgba::rgb(0.08, 0.11, 0.25),
@@ -1015,25 +1029,28 @@ pub(crate) fn spawn_plaza_embankments_and_cliffs<F>(
 
     commands.spawn((
         Mesh3d(meshes.add(sculpted_island_cliff_mesh(waterfall_degs))),
-        MeshMaterial3d(env_art.white_vertex_lit.clone()),
+        MeshMaterial3d(env_art.cliff_granite_lit.clone()),
     ));
 
     let cliff_stone = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(108, 142, 198),
-        emissive: LinearRgba::rgb(0.035, 0.055, 0.115),
-        perceptual_roughness: 0.78,
+        base_color: Color::srgb_u8(66, 86, 130),
+        emissive: LinearRgba::rgb(0.008, 0.014, 0.036),
+        perceptual_roughness: 0.94,
+        reflectance: 0.06,
         ..default()
     });
     let warm_cliff_rock = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(224, 128, 64),
-        emissive: LinearRgba::rgb(0.075, 0.032, 0.012),
-        perceptual_roughness: 0.78,
+        base_color: Color::srgb_u8(216, 118, 56),
+        emissive: LinearRgba::rgb(0.045, 0.018, 0.006),
+        perceptual_roughness: 0.88,
+        reflectance: 0.10,
         ..default()
     });
     let deep_crag = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(58, 82, 136),
-        emissive: LinearRgba::rgb(0.020, 0.034, 0.082),
-        perceptual_roughness: 0.84,
+        base_color: Color::srgb_u8(34, 46, 78),
+        emissive: LinearRgba::rgb(0.005, 0.009, 0.024),
+        perceptual_roughness: 0.94,
+        reflectance: 0.06,
         ..default()
     });
 
@@ -1110,7 +1127,7 @@ fn spawn_irregular_rim_outcrops_and_vines(
             .with_children(|outcrop| {
                 outcrop.spawn((
                     Mesh3d(crag_mesh),
-                    MeshMaterial3d(env_art.white_vertex_lit.clone()),
+                    MeshMaterial3d(env_art.cliff_granite_lit.clone()),
                     Transform::from_xyz(0.0, -1.1, 1.2).with_scale(Vec3::new(
                         width * 0.62,
                         2.3 + (idx % 3) as f32 * 0.45,
@@ -1254,7 +1271,7 @@ fn spawn_irregular_rim_outcrops_and_vines(
                 ));
                 shelf.spawn((
                     Mesh3d(sub_ledge_mesh.clone()),
-                    MeshMaterial3d(env_art.white_vertex_lit.clone()),
+                    MeshMaterial3d(env_art.cliff_granite_lit.clone()),
                     Transform::from_xyz(0.0, -1.2, 0.8)
                         .with_rotation(Quat::from_rotation_y(k as f32 * 0.35))
                         .with_scale(Vec3::new(w * 0.65, 2.2, 4.2)),
@@ -1472,7 +1489,7 @@ fn spawn_detached_sub_islets(
             .with_children(|islet| {
                 islet.spawn((
                     Mesh3d(crag_mesh),
-                    MeshMaterial3d(env_art.white_vertex_lit.clone()),
+                    MeshMaterial3d(env_art.cliff_granite_lit.clone()),
                     Transform::from_scale(Vec3::new(rad, rad * 0.36, rad * 0.92)),
                 ));
 

@@ -23,7 +23,7 @@ use crate::gods::environment::{
     spawn_pantheon_sky_bridge, spawn_plaza_embankments_and_cliffs,
 };
 use crate::gods::miracles::{
-    BlessingVfx, MiracleAssets, SmiteVfx, blessing_density, init_miracle_assets,
+    BlessingVfx, MiracleAssets, SmiteVfx, blessing_multi_attenuation, init_miracle_assets,
     spawn_blessing_slot, spawn_smite_slot, sync_blessing_cones, sync_blessing_motes,
     sync_blessing_rings, sync_blessing_roots, sync_smite_beacons, sync_smite_bolts,
     sync_smite_countdowns, sync_smite_flashes, sync_smite_funnels_and_embers, sync_smite_impacts,
@@ -1149,10 +1149,10 @@ fn setup(
     art.marble_stone = matte_material(&mut materials, 244, 238, 230, 0.46);
     art.jade_leaf = matte_material(&mut materials, 44, 196, 84, 0.52);
     art.villager_skin = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(255, 198, 150),
-        emissive: LinearRgba::rgb(0.22, 0.09, 0.04),
-        perceptual_roughness: 0.62,
-        reflectance: 0.18,
+        base_color: Color::srgb_u8(244, 166, 114),
+        emissive: LinearRgba::rgb(0.08, 0.025, 0.008),
+        perceptual_roughness: 0.90,
+        reflectance: 0.04,
         ..default()
     });
     art.villager_boot = matte_material(&mut materials, 68, 38, 22, 0.82);
@@ -1821,12 +1821,7 @@ fn sync_water_materials(
     let hw = bridge_half_width(d_count);
     let d_f = d_count as f32;
     let active_blessings = game.world.blessings.len();
-    let density = blessing_density(active_blessings);
-    let bless_atten = if active_blessings <= 3 {
-        density.max(0.88)
-    } else {
-        density.powf(3.35) * 0.80
-    };
+    let bless_atten = blessing_multi_attenuation(active_blessings);
     for (_, mat) in water_materials.iter_mut() {
         mat.water_params.x = tick;
         if mat.water_params.y < 0.5 {
@@ -2194,8 +2189,8 @@ mod tests {
     use crate::gods::miracles::{
         BLESS_CONE_HEIGHT, BLESS_CONE_PEAK_ALPHA, BLESS_CONE_TOP_RADIUS, SMITE_BOLT_SEGS,
         SmiteBoltSeg, SmiteCountdownRing, SmiteFlash, SmiteShockwave, SmiteTelegraph,
-        blessing_cone_alpha, chamfered_warning_triangle_mesh, golden_raindrop_mesh,
-        open_frustum_mesh, smite_funnel_frustum_mesh, star4_sparkle_mesh,
+        blessing_cone_alpha, blessing_density, chamfered_warning_triangle_mesh,
+        golden_raindrop_mesh, open_frustum_mesh, smite_funnel_frustum_mesh, star4_sparkle_mesh,
     };
     use crate::gods::mortals::{
         MortalBlessRing, MortalBody, MortalCanalRing, MortalCargo, MortalCargoPip, MortalCargoRing,
@@ -3816,9 +3811,9 @@ mod tests {
             23.6_f32.to_radians(),
         ));
         let plaza_shrine_lens = Some((
-            Vec3::new(-112.0, 240.0, 552.0),
-            Vec3::new(0.0, 4.0, 62.0),
-            26.5_f32.to_radians(),
+            Vec3::new(-114.0, 294.0, 588.0),
+            Vec3::new(-6.0, 20.5, 26.0),
+            29.6_f32.to_radians(),
         ));
 
         type BenchmarkShot = (&'static str, u32, Option<(Vec3, Vec3, f32)>);

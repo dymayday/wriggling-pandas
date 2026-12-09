@@ -392,10 +392,10 @@ pub(crate) fn init_mortal_materials(materials: &mut Assets<StandardMaterial>) ->
             ..default()
         }),
         chibi_face_skin: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(255, 198, 150),
-            emissive: LinearRgba::rgb(0.24, 0.10, 0.04),
-            perceptual_roughness: 0.62,
-            reflectance: 0.18,
+            base_color: Color::srgb_u8(244, 166, 114),
+            emissive: LinearRgba::rgb(0.08, 0.025, 0.008),
+            perceptual_roughness: 0.90,
+            reflectance: 0.04,
             ..default()
         }),
         hood_brim_ivory: materials.add(StandardMaterial {
@@ -411,9 +411,10 @@ pub(crate) fn init_mortal_materials(materials: &mut Assets<StandardMaterial>) ->
             ..default()
         }),
         cheek_blush: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(242, 86, 104),
-            emissive: LinearRgba::rgb(0.26, 0.04, 0.06),
-            perceptual_roughness: 0.48,
+            base_color: Color::srgb_u8(246, 82, 96),
+            emissive: LinearRgba::rgb(0.32, 0.036, 0.052),
+            perceptual_roughness: 0.80,
+            reflectance: 0.06,
             ..default()
         }),
         happy_mouth_coral: materials.add(StandardMaterial {
@@ -904,8 +905,8 @@ pub(crate) fn spawn_mortal_slot(commands: &mut Commands, art: &Art, slot: usize)
                             head.spawn((
                                 Mesh3d(art.block.clone()),
                                 MeshMaterial3d(mmat.cheek_blush.clone()),
-                                Transform::from_xyz(side * 1.54, 1.00, -4.07)
-                                    .with_scale(Vec3::new(0.92, 0.54, 0.22)),
+                                Transform::from_xyz(side * 1.48, 0.95, -4.06)
+                                    .with_scale(Vec3::new(1.20, 0.70, 0.24)),
                                 NotShadowCaster,
                             ));
                         }

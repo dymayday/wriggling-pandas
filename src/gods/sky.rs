@@ -80,6 +80,14 @@ pub(crate) fn cloud_puff_is_sightline_safe(eye: Vec3, far: f32, pos: Vec3, reach
     if !sub_island && !behind_scene {
         return false;
     }
+    if eye.z - pos.z > 50.0 {
+        let t_z0 = eye.z / (eye.z - pos.z);
+        let hit_z0 = eye + (pos - eye) * t_z0;
+        let reach_z0 = reach * t_z0;
+        if hit_z0.x.abs() <= 274.0 + reach_z0 && hit_z0.y <= -12.0 + reach_z0 {
+            return false;
+        }
+    }
     if !behind_scene {
         if pos.z + reach >= -265.0 {
             if ray_point_distance(eye, pos, Vec3::new(0.0, -24.0, 0.0)) <= 292.0 + reach {
@@ -440,12 +448,13 @@ fn spawn_cumulus_cloud_sea(
         tries += 1;
         let z: f32 = rng.random_range(-1750.0..-320.0);
         let depth_factor = ((-z) / 880.0).clamp(0.75, 1.95);
-        let spread = 700.0 * depth_factor;
+        let min_flank = 0.30 * (eye.z - z) + 96.0;
+        let spread = (760.0 * depth_factor).max(min_flank + 240.0);
         let x = rng.random_range(-spread..spread);
-        if z > -1120.0 && x.abs() < 385.0 {
+        if x.abs() < min_flank {
             continue;
         }
-        let heart = Vec3::new(x, rng.random_range(-460.0..-262.0), z);
+        let heart = Vec3::new(x, rng.random_range(-475.0..-278.0), z);
         let size = rng.random_range(56.0..92.0) * depth_factor.sqrt();
         let puffs = build_cumulus_cluster(&mut rng, heart, size, 0.80);
         let mat = if z < -1150.0 { mats.mid } else { mats.near };

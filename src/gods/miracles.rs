@@ -274,6 +274,19 @@ pub(crate) fn blessing_density(active_blessings: usize) -> f32 {
         .clamp(0.45, 1.0)
 }
 
+pub(crate) fn blessing_multi_attenuation(active_blessings: usize) -> f32 {
+    if active_blessings <= 2 {
+        1.0
+    } else {
+        let base = ops::powf(2.0 / active_blessings as f32, 0.95);
+        if active_blessings == 3 {
+            base
+        } else {
+            (base * ops::powf(3.0 / active_blessings as f32, 0.95)).clamp(0.11, base)
+        }
+    }
+}
+
 pub(crate) fn blessing_cone_alpha(v: f32) -> f32 {
     if v >= 1.0 {
         return 0.0;
@@ -811,9 +824,9 @@ pub(crate) fn init_miracle_assets(
         bless_outer_cone_mat: water_materials.add(WaterSurfaceMaterial::blessing_cone(0.0, 1.0)),
         bless_inner_cone_mat: water_materials.add(WaterSurfaceMaterial::blessing_cone(2.15, 0.84)),
         bless_pool_mat: materials.add(StandardMaterial {
-            base_color: Color::WHITE,
-            emissive: LinearRgba::rgb(3.4, 2.0, 0.16),
+            base_color: Color::LinearRgba(LinearRgba::new(1.85, 1.12, 0.14, 0.64)),
             alpha_mode: AlphaMode::Blend,
+            unlit: true,
             double_sided: true,
             cull_mode: None,
             ..default()
@@ -1659,29 +1672,35 @@ pub(crate) fn sync_blessing_roots(
         }
     }
     let active_count = world.blessings.len();
-    let density = blessing_density(active_count);
-    let pool_scale = if active_count <= 3 {
-        0.86 * density
+    let multi_atten = blessing_multi_attenuation(active_count);
+    let ground_atten = if active_count <= 3 {
+        multi_atten
     } else {
-        0.52 * density * density
+        (multi_atten * ops::powf(3.0 / active_count as f32, 0.90)).clamp(0.035, multi_atten)
     };
-    let rim_scale = if active_count <= 3 {
-        0.82 * density
+    let pool_alpha = (0.64 * ground_atten).clamp(0.018, 0.64);
+    let pool_glow = if active_count <= 2 {
+        1.0
+    } else if active_count == 3 {
+        0.92
     } else {
-        0.34 * density * density
+        (ground_atten * 1.45).clamp(0.16, 0.62)
     };
+    let rim_scale = 0.82 * ground_atten;
     if let Some(ma) = art.miracles.as_ref() {
         if let Some(mut pool_mat) = materials.get_mut(&ma.bless_pool_mat) {
-            let target_base = Color::srgba(1.0, 0.82, 0.26, pool_scale * 0.74);
-            let target_emissive =
-                LinearRgba::rgb(2.6 * pool_scale, 1.48 * pool_scale, 0.10 * pool_scale);
-            if pool_mat.base_color != target_base || pool_mat.emissive != target_emissive {
+            let target_base = Color::LinearRgba(LinearRgba::new(
+                1.85 * pool_glow,
+                1.12 * pool_glow,
+                0.14 * pool_glow,
+                pool_alpha,
+            ));
+            if pool_mat.base_color != target_base {
                 pool_mat.base_color = target_base;
-                pool_mat.emissive = target_emissive;
             }
         }
         if let Some(mut ring_mat) = materials.get_mut(&ma.bless_ring_mat) {
-            let target_base = Color::srgba(1.0, 0.80, 0.18, (0.72 * rim_scale).clamp(0.12, 0.72));
+            let target_base = Color::srgba(1.0, 0.80, 0.18, (0.72 * rim_scale).clamp(0.08, 0.72));
             let target_emissive =
                 LinearRgba::rgb(6.8 * rim_scale, 4.2 * rim_scale, 0.34 * rim_scale);
             if ring_mat.base_color != target_base || ring_mat.emissive != target_emissive {
@@ -1690,11 +1709,7 @@ pub(crate) fn sync_blessing_roots(
             }
         }
     }
-    let stack_atten = if active_count <= 3 {
-        density * density
-    } else {
-        density.powf(3.4)
-    };
+    let stack_atten = ground_atten;
     for (pl, mut light) in &mut lights {
         let target_intensity = match world.blessings.get(pl.0) {
             Some(beam) => {
@@ -1794,15 +1809,16 @@ pub(crate) fn sync_blessing_motes(
     let ranks = pantheon_ranks(d_count);
     let active_count = world.blessings.len();
     let density = blessing_density(active_count);
+    let multi_atten = blessing_multi_attenuation(active_count);
     let crowd_mote_scale = if active_count <= 3 {
         0.72 + 0.28 * density
     } else {
-        density * 0.86
+        multi_atten.sqrt().clamp(0.24, 0.62) * 0.82
     };
     let max_active_motes = if active_count <= 3 {
         BLESS_MOTES
     } else {
-        (136 / active_count).clamp(14, BLESS_MOTES)
+        (84 / active_count).clamp(10, BLESS_MOTES)
     };
     for (mote, mut at) in &mut motes {
         let Some(beam) = world.blessings.get(mote.slot) else {
@@ -1826,8 +1842,12 @@ pub(crate) fn sync_blessing_motes(
         let (s, c) = ops::sin_cos(ang);
         let env = smoothstep01(u / 0.08) * smoothstep01((1.0 - u) / 0.10);
         let twinkle = 0.86 + 0.26 * ops::sin_cos(tick as f32 * 0.38 + mote.mote as f32 * 1.9).0;
-        let lower_boost = (0.82 + 0.24 * smoothstep01((t - 0.26) / 0.48))
-            * (1.0 - 0.28 * smoothstep01((t - 0.78) / 0.22));
+        let lower_boost = if active_count <= 3 {
+            (0.82 + 0.24 * smoothstep01((t - 0.26) / 0.48))
+                * (1.0 - 0.28 * smoothstep01((t - 0.78) / 0.22))
+        } else {
+            1.0 - 0.82 * smoothstep01((t - 0.68) / 0.28)
+        };
         let sc = (0.48 + 0.96 * env) * twinkle * lower_boost * crowd_mote_scale;
         let is_star = mote.mote % 3 == 0;
         let local_pos = origin + tilt * Vec3::new(r * c, along_beam, r * s);
