@@ -1456,6 +1456,17 @@ fn spawn_organic_underside_stalactites(
     }
 }
 
+pub(crate) const SUB_ISLET_SPECS: [(f32, f32, f32, f32, bool); 8] = [
+    (14.0, 270.0, 3.5, 13.5, true),
+    (34.0, 280.0, 9.5, 15.0, false),
+    (68.0, 276.0, 13.0, 14.5, true),
+    (112.0, 278.0, 12.0, 14.5, false),
+    (148.0, 280.0, 8.0, 15.2, true),
+    (168.0, 271.0, 4.5, 13.0, false),
+    (183.5, 275.0, 1.5, 13.8, true),
+    (352.0, 268.0, 1.8, 12.4, false),
+];
+
 fn spawn_detached_sub_islets(
     commands: &mut Commands,
     env_art: &EnvironmentArt,
@@ -1465,18 +1476,7 @@ fn spawn_detached_sub_islets(
     cliff_stone: &Handle<StandardMaterial>,
     meshes: &mut Assets<Mesh>,
 ) {
-    let specs: [(f32, f32, f32, f32, bool); 8] = [
-        (14.0, 270.0, 3.5, 13.5, true),
-        (34.0, 280.0, 9.5, 15.0, false),
-        (68.0, 276.0, 13.0, 14.5, true),
-        (112.0, 278.0, 12.0, 14.5, false),
-        (148.0, 280.0, 8.0, 15.2, true),
-        (168.0, 271.0, 4.5, 13.0, false),
-        (183.5, 275.0, 1.5, 13.8, true),
-        (352.0, 268.0, 1.8, 12.4, false),
-    ];
-
-    for (idx, (deg, r, y, rad, peach_tree)) in specs.into_iter().enumerate() {
+    for (idx, (deg, r, y, rad, peach_tree)) in SUB_ISLET_SPECS.into_iter().enumerate() {
         let crag_mesh = meshes.add(sub_islet_crag_mesh(idx as f32 * 1.9 + 0.5));
         let (s, c) = ops::sin_cos(deg.to_radians());
         let pos = Vec3::new(r * c, y, -r * s);

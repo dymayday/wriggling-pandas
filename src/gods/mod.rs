@@ -5,6 +5,7 @@ pub mod draw;
 mod environment;
 mod miracles;
 mod mortals;
+mod observer;
 mod pantheon;
 mod shrines;
 mod sky;

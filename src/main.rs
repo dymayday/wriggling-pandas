@@ -7,6 +7,7 @@ mod gods;
 #[cfg(test)]
 mod hand_brain;
 mod minds;
+mod observer;
 #[cfg(test)]
 mod pair;
 mod reef;

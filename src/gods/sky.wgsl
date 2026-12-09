@@ -76,7 +76,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let horizon_band = exp(-hb * hb);
     sky = sky + vec3<f32>(0.34, 0.19, 0.065) * horizon_band * (0.52 + 0.48 * broad_warmth);
 
-    let cos_sun = max(dot(dir, sun_dir), 0.0);
+    let raw_cos_sun = dot(dir, sun_dir);
+    let cos_sun = max(raw_cos_sun, 0.0);
+    let sun_front = step(0.0, raw_cos_sun);
     let sun_delta = dir - sun_dir * dot(dir, sun_dir);
     let right = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), sun_dir));
     let up = cross(sun_dir, right);
@@ -91,11 +93,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let beam_pattern = pow(fan_a, 2.2) * (0.50 + 0.50 * fan_b) + 0.26 * pow(fan_c, 3.2);
     let upward_fan = smoothstep(-0.08, 0.03, sy);
     let beam_falloff = exp(-ang_dist * 6.4) * smoothstep(0.012, 0.052, ang_dist);
-    let crepuscular = beam_pattern * beam_falloff * (0.34 + 0.66 * upward_fan) * step(0.0, cos_sun);
+    let crepuscular = beam_pattern * beam_falloff * (0.34 + 0.66 * upward_fan) * sun_front;
 
     let broad_corona = pow(cos_sun, 46.0);
     let inner_corona = pow(cos_sun, 190.0);
-    let solar_core = smoothstep(0.046, 0.010, length(vec2<f32>(sx, sy)));
+    let solar_core = smoothstep(0.046, 0.010, length(vec2<f32>(sx, sy))) * sun_front;
 
     sky = sky + vec3<f32>(0.36, 0.23, 0.08) * broad_corona;
     sky = sky + vec3<f32>(0.40, 0.27, 0.09) * crepuscular;

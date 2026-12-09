@@ -1,19 +1,21 @@
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
-use bevy::input::mouse::{MouseScrollPixelsPerLine, MouseScrollUnit};
 use bevy::math::Affine3A;
 use bevy::prelude::*;
-use bevy::window::{PrimaryWindow, WindowEvent};
+use bevy::window::PrimaryWindow;
 
 use super::layout::{HULL_FACES, hull_face};
-use super::space::{EYE, MAX_ROAM, lens, to_scene, usable};
+use super::space::{EYE, MAX_ROAM, lens, to_scene};
 use super::{Bodies, BodySprite, Target, fit_lens, read_plans, watch_target};
-use crate::app::{AppKeys, KeyCapture, Simulation};
+use crate::app::{KeyCapture, Simulation};
 use crate::game::Game;
 use crate::minds::abyss::{Abyss, BOX};
+use crate::observer::{
+    FollowHud, ObserverConfig, ObserverPose, PointerState, PointerSteerContext, click_ray,
+    input_plugin, sync_follow_hud_text,
+};
 use crate::world::World as _;
 
-const OBSERVER_MAX_PITCH: f32 = 85.0_f32.to_radians();
 const MIN_EYE_Y: f32 = -BOX.y / 2.0 + 15.0;
 const MIN_DISTANCE: f32 = 35.0;
 const MAX_DISTANCE: f32 = 2400.0;
@@ -25,438 +27,78 @@ const ZOOM_PER_LINE: f32 = 1.12;
 const FLY_SPEED: f32 = 360.0;
 const FLY_BOOST: f32 = 2.5;
 const MAX_FLY_DT: f32 = 0.1;
-const CLICK_DRAG_THRESHOLD: f32 = 5.0;
 const PICK_FALLBACK_TAN: f32 = 0.008;
-const HUD_FONT_SIZE: f32 = 12.0;
+
+fn minds_floor_y(_: Vec2) -> f32 {
+    MIN_EYE_Y
+}
+
+const MINDS_CONFIG: ObserverConfig = ObserverConfig {
+    eye: EYE,
+    aim: Vec3::ZERO,
+    floor_y: minds_floor_y,
+    min_floor_y: MIN_EYE_Y,
+    max_roam: MAX_ROAM,
+    min_distance: MIN_DISTANCE,
+    max_distance: MAX_DISTANCE,
+    fly_pivot_min: FLY_PIVOT_MIN,
+    orbit_sensitivity: ORBIT_SENSITIVITY,
+    look_sensitivity: LOOK_SENSITIVITY,
+    zoom_per_line: ZOOM_PER_LINE,
+    fly_speed: FLY_SPEED,
+    fly_boost: FLY_BOOST,
+    max_fly_dt: MAX_FLY_DT,
+};
 
 #[derive(Resource, Clone, Copy, PartialEq, Debug)]
 pub(super) struct Observer {
-    pub(super) focus: Vec3,
-    pub(super) yaw: f32,
-    pub(super) pitch: f32,
-    pub(super) distance: f32,
+    pub(super) pose: ObserverPose,
     pub(super) follow: Option<usize>,
-    pub(super) overview: bool,
 }
 
 impl Default for Observer {
     fn default() -> Self {
         Self {
-            focus: Vec3::ZERO,
-            yaw: 0.0,
-            pitch: (-EYE.y).atan2(EYE.z),
-            distance: EYE.length(),
+            pose: ObserverPose::from_config(&MINDS_CONFIG),
             follow: None,
-            overview: true,
         }
     }
 }
 
 impl Observer {
     fn settled_pose(&self) -> Transform {
-        if self.overview {
-            return Transform::from_translation(EYE).looking_at(Vec3::ZERO, Vec3::Y);
-        }
-        let upper = floor_pitch_limit(self.focus.y, self.distance);
-        let shown_pitch = self
-            .pitch
-            .min(upper)
-            .clamp(-OBSERVER_MAX_PITCH, OBSERVER_MAX_PITCH);
-        let rotation = Quat::from_euler(EulerRot::YXZ, self.yaw, shown_pitch, 0.0);
-        let forward = rotation * Vec3::NEG_Z;
-        let mut eye = self.focus - forward * self.distance;
-        let mut off_ray = false;
-
-        if eye.length() > MAX_ROAM {
-            if self.focus.length() < MAX_ROAM {
-                let b = -self.focus.dot(forward);
-                let c = self.focus.length_squared() - MAX_ROAM * MAX_ROAM;
-                let disc = (b * b - c).max(0.0);
-                let t = (-b + disc.sqrt()).max(0.0);
-                eye = self.focus - forward * t;
-            } else {
-                eye = eye.clamp_length_max(MAX_ROAM);
-                off_ray = true;
-            }
-        }
-
-        let clamped = clamp_eye(eye);
-        if clamped != eye {
-            eye = clamped;
-            off_ray = true;
-        }
-
-        if off_ray && (self.focus - eye).xz().length_squared() > 1e-4 {
-            let (lyaw, lpitch, _) = Transform::from_translation(eye)
-                .looking_at(self.focus, Vec3::Y)
-                .rotation
-                .to_euler(EulerRot::YXZ);
-            let clamped_pitch = lpitch.clamp(-OBSERVER_MAX_PITCH, OBSERVER_MAX_PITCH);
-            return Transform {
-                translation: eye,
-                rotation: Quat::from_euler(EulerRot::YXZ, lyaw, clamped_pitch, 0.0),
-                scale: Vec3::ONE,
-            };
-        }
-
-        Transform {
-            translation: eye,
-            rotation,
-            scale: Vec3::ONE,
-        }
+        self.pose.settled_pose(&MINDS_CONFIG)
     }
 
     pub(super) fn settled_eye(&self) -> Vec3 {
-        self.settled_pose().translation
-    }
-
-    fn seed_from_settled(&mut self) -> (Vec3, f32) {
-        let settled = self.settled_pose();
-        let (shown_yaw, shown_pitch, _) = settled.rotation.to_euler(EulerRot::YXZ);
-        let settled_depth = settled
-            .translation
-            .distance(self.focus)
-            .clamp(MIN_DISTANCE, MAX_DISTANCE);
-        self.yaw = shown_yaw;
-        self.pitch = shown_pitch.clamp(-OBSERVER_MAX_PITCH, OBSERVER_MAX_PITCH);
-        self.distance = settled_depth;
-        self.overview = false;
-        (settled.translation, settled_depth)
+        self.pose.settled_eye(&MINDS_CONFIG)
     }
 
     fn follow_slot(&mut self, slot: usize) {
         self.follow = Some(slot);
-        self.distance = self.distance.min(FOLLOW_DISTANCE);
-        self.overview = false;
-    }
-}
-
-fn floor_pitch_limit(focus_y: f32, distance: f32) -> f32 {
-    ((focus_y - MIN_EYE_Y) / distance.max(1e-3))
-        .clamp(-1.0, 1.0)
-        .asin()
-}
-
-fn clamp_eye(mut eye: Vec3) -> Vec3 {
-    if eye.y < MIN_EYE_Y {
-        eye.y = MIN_EYE_Y;
-    }
-    if eye.length() > MAX_ROAM {
-        if eye.y.abs() >= MAX_ROAM {
-            eye = Vec3::new(0.0, eye.y.clamp(MIN_EYE_Y, MAX_ROAM), 0.0);
-        } else {
-            let max_horiz = (MAX_ROAM * MAX_ROAM - eye.y * eye.y).max(0.0).sqrt();
-            let horiz = Vec2::new(eye.x, eye.z).clamp_length_max(max_horiz);
-            eye.x = horiz.x;
-            eye.z = horiz.y;
-        }
-    }
-    eye
-}
-
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
-enum LeftGesture {
-    #[default]
-    Idle,
-    Pending {
-        start: Vec2,
-        motion: Vec2,
-    },
-    Orbiting,
-    Panning,
-}
-
-#[derive(Resource, Default, Debug)]
-struct PointerState {
-    focused: Option<bool>,
-    cursor: Option<Vec2>,
-    shift_left: bool,
-    shift_right: bool,
-    right_armed: bool,
-    middle_armed: bool,
-    left: LeftGesture,
-    right_active_this_frame: bool,
-    right_engaged: bool,
-    orbit_motion: Vec2,
-    orbit_cursor: Vec2,
-    look_motion: Vec2,
-    look_cursor: Vec2,
-    pan_delta: Vec2,
-    wheel_lines: f32,
-    click: Option<Vec2>,
-}
-
-impl PointerState {
-    fn reset_frame(&mut self) {
-        self.right_active_this_frame = self.right_armed;
-        self.right_engaged = self.right_armed;
-        self.orbit_motion = Vec2::ZERO;
-        self.orbit_cursor = Vec2::ZERO;
-        self.look_motion = Vec2::ZERO;
-        self.look_cursor = Vec2::ZERO;
-        self.pan_delta = Vec2::ZERO;
-        self.wheel_lines = 0.0;
-        self.click = None;
-    }
-
-    fn disarm_all(&mut self) {
-        self.right_armed = false;
-        self.middle_armed = false;
-        self.left = LeftGesture::Idle;
-        self.shift_left = false;
-        self.shift_right = false;
-        self.click = None;
-    }
-
-    fn shift_held(&self, keys: &ButtonInput<KeyCode>) -> bool {
-        self.shift_left
-            || self.shift_right
-            || keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
+        self.pose.distance = self.pose.distance.min(FOLLOW_DISTANCE);
+        self.pose.overview = false;
     }
 }
 
 #[derive(Resource, Default)]
 struct PendingPick(Option<usize>);
 
-#[derive(Component)]
-struct FollowHud;
-
 pub(super) fn plugin(app: &mut App) {
-    app.init_resource::<KeyCapture>()
-        .init_resource::<PointerState>()
-        .init_resource::<PendingPick>()
-        .add_systems(Startup, spawn_follow_hud)
-        .add_systems(
-            PreUpdate,
-            capture_input
-                .after(bevy::input::InputSystems)
-                .before(AppKeys),
-        )
-        .add_systems(
-            Update,
-            (
-                pick_creature.before(read_plans).before(watch_target),
-                steer_observer
-                    .after(Simulation)
-                    .after(read_plans)
-                    .after(fit_lens)
-                    .after(pick_creature)
-                    .before(place_camera),
-                sync_follow_hud.after(place_camera),
-            ),
-        );
-}
-
-fn spawn_follow_hud(mut commands: Commands, asset_server: Option<Res<AssetServer>>) {
-    let font = TextFont {
-        font: asset_server
-            .map(|assets| assets.load("FiraSans-Regular.ttf").into())
-            .unwrap_or_default(),
-        font_size: FontSize::Px(HUD_FONT_SIZE),
-        ..default()
-    };
-    commands.spawn((
-        Text::default(),
-        FollowHud,
-        Visibility::Hidden,
-        font,
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
-        Node {
-            position_type: PositionType::Absolute,
-            bottom: px(5),
-            left: px(10),
-            padding: UiRect::all(px(4)),
-            ..default()
-        },
-    ));
-}
-
-fn capture_input(
-    windows: Query<(Entity, &Window), With<PrimaryWindow>>,
-    keys: Res<ButtonInput<KeyCode>>,
-    pixels_per_line: Res<MouseScrollPixelsPerLine>,
-    mut events: MessageReader<WindowEvent>,
-    mut pointer: ResMut<PointerState>,
-    mut key_capture: ResMut<KeyCapture>,
-) {
-    pointer.reset_frame();
-
-    let Some((primary, window)) = windows.single().ok() else {
-        for _ in events.read() {}
-        pointer.disarm_all();
-        pointer.focused = None;
-        pointer.cursor = None;
-        key_capture.suppress_fly_keys = pointer.right_active_this_frame;
-        return;
-    };
-
-    if pointer.cursor.is_none() {
-        pointer.cursor = window.cursor_position();
-    }
-    let mut focused = pointer.focused.unwrap_or(window.focused);
-    let mut saw_focus_event = false;
-
-    for event in events.read() {
-        match event {
-            WindowEvent::WindowFocused(focus) if focus.window == primary => {
-                saw_focus_event = true;
-                focused = focus.focused;
-                pointer.focused = Some(focus.focused);
-                if !focus.focused {
-                    pointer.disarm_all();
-                }
-            }
-            WindowEvent::KeyboardFocusLost(_) => {
-                pointer.shift_left = false;
-                pointer.shift_right = false;
-            }
-            WindowEvent::KeyboardInput(input) if input.window == primary => {
-                let pressed = input.state == ButtonState::Pressed;
-                match input.key_code {
-                    KeyCode::ShiftLeft => pointer.shift_left = pressed,
-                    KeyCode::ShiftRight => pointer.shift_right = pressed,
-                    _ => {}
-                }
-                if focused
-                    && pressed
-                    && matches!(input.key_code, KeyCode::ShiftLeft | KeyCode::ShiftRight)
-                    && matches!(pointer.left, LeftGesture::Pending { .. })
-                {
-                    pointer.left = LeftGesture::Panning;
-                }
-            }
-            WindowEvent::CursorLeft(left) if left.window == primary => {
-                pointer.cursor = None;
-                if matches!(pointer.left, LeftGesture::Pending { .. }) {
-                    pointer.left = LeftGesture::Idle;
-                }
-            }
-            WindowEvent::CursorMoved(moved) if moved.window == primary => {
-                let prev = pointer.cursor.replace(moved.position);
-                if !focused {
-                    continue;
-                }
-                if pointer.right_armed {
-                    if let Some(previous) = prev {
-                        pointer.look_cursor += moved.position - previous;
-                    }
-                } else if matches!(pointer.left, LeftGesture::Panning) || pointer.middle_armed {
-                    if let Some(previous) = prev {
-                        pointer.pan_delta += moved.position - previous;
-                    }
-                    if pointer.middle_armed && matches!(pointer.left, LeftGesture::Pending { .. }) {
-                        pointer.left = LeftGesture::Idle;
-                    }
-                } else if matches!(pointer.left, LeftGesture::Orbiting) {
-                    if let Some(previous) = prev {
-                        pointer.orbit_cursor += moved.position - previous;
-                    }
-                } else if let LeftGesture::Pending { start, motion } = pointer.left
-                    && moved.position.distance(start) >= CLICK_DRAG_THRESHOLD
-                {
-                    pointer.left = LeftGesture::Orbiting;
-                    pointer.orbit_motion += motion;
-                    pointer.orbit_cursor += moved.position - start;
-                }
-            }
-            WindowEvent::MouseMotion(motion) => {
-                if !focused {
-                    continue;
-                }
-                if pointer.right_armed {
-                    pointer.look_motion += motion.delta;
-                } else if matches!(pointer.left, LeftGesture::Orbiting) {
-                    pointer.orbit_motion += motion.delta;
-                } else if let LeftGesture::Pending {
-                    motion: buffered, ..
-                } = &mut pointer.left
-                {
-                    *buffered += motion.delta;
-                }
-            }
-            WindowEvent::MouseWheel(wheel) if wheel.window == primary => {
-                if !focused {
-                    continue;
-                }
-                pointer.wheel_lines += match wheel.unit {
-                    MouseScrollUnit::Line => wheel.y,
-                    MouseScrollUnit::Pixel => wheel.y / **pixels_per_line,
-                };
-            }
-            WindowEvent::MouseButtonInput(button) if button.window == primary => {
-                let pressed = button.state == ButtonState::Pressed;
-                if !focused {
-                    if !pressed {
-                        match button.button {
-                            MouseButton::Right => pointer.right_armed = false,
-                            MouseButton::Middle => pointer.middle_armed = false,
-                            MouseButton::Left => pointer.left = LeftGesture::Idle,
-                            _ => {}
-                        }
-                    }
-                    continue;
-                }
-                match button.button {
-                    MouseButton::Right => {
-                        if pressed {
-                            pointer.right_armed = true;
-                            pointer.right_active_this_frame = true;
-                            pointer.right_engaged = true;
-                            pointer.left = LeftGesture::Idle;
-                            pointer.middle_armed = false;
-                            pointer.click = None;
-                        } else {
-                            pointer.right_armed = false;
-                        }
-                    }
-                    MouseButton::Middle => {
-                        if pressed {
-                            if !pointer.right_armed {
-                                pointer.middle_armed = true;
-                                if matches!(pointer.left, LeftGesture::Pending { .. }) {
-                                    pointer.left = LeftGesture::Idle;
-                                }
-                            }
-                        } else {
-                            pointer.middle_armed = false;
-                        }
-                    }
-                    MouseButton::Left => {
-                        if pressed {
-                            if !pointer.right_armed
-                                && let Some(pos) = pointer.cursor
-                            {
-                                if pointer.shift_held(&keys) {
-                                    pointer.left = LeftGesture::Panning;
-                                } else {
-                                    pointer.left = LeftGesture::Pending {
-                                        start: pos,
-                                        motion: Vec2::ZERO,
-                                    };
-                                }
-                            }
-                        } else {
-                            if matches!(pointer.left, LeftGesture::Pending { .. }) {
-                                pointer.click = pointer.cursor;
-                            }
-                            pointer.left = LeftGesture::Idle;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            _ => {}
-        }
-    }
-
-    if !saw_focus_event && !window.focused {
-        pointer.focused = Some(false);
-        pointer.disarm_all();
-    } else if pointer.focused.is_none() {
-        pointer.focused = Some(window.focused);
-    }
-
-    key_capture.suppress_fly_keys = pointer.right_active_this_frame;
+    input_plugin(app);
+    app.init_resource::<PendingPick>().add_systems(
+        Update,
+        (
+            pick_creature.before(read_plans).before(watch_target),
+            steer_observer
+                .after(Simulation)
+                .after(read_plans)
+                .after(fit_lens)
+                .after(pick_creature)
+                .before(place_camera),
+            sync_follow_hud.after(place_camera),
+        ),
+    );
 }
 
 fn hull_hit_distance(ray: Ray3d, body_transform: &Transform, hull: Vec2) -> Option<f32> {
@@ -551,19 +193,10 @@ fn pick_creature(
     let Some(window) = windows.single().ok() else {
         return;
     };
-    if window.size().min_element() <= 0.0 {
-        return;
-    }
     let Some((camera, global_transform)) = cameras.single().ok() else {
         return;
     };
-    if usable(camera.physical_target_size()) != target.0
-        || camera.physical_target_size() != Some(window.physical_size())
-        || camera.target_scaling_factor() != Some(window.scale_factor())
-    {
-        return;
-    }
-    let Ok(ray) = camera.viewport_to_world(global_transform, click) else {
+    let Some(ray) = click_ray(click, window, camera, global_transform, Some(target.0)) else {
         return;
     };
     pending.0 = pick_creature_along_ray(ray, &bodies, &sprites);
@@ -596,109 +229,23 @@ fn steer_observer(
         next.follow_slot(slot);
     }
 
-    if pointer.wheel_lines != 0.0 {
-        let base = if next.overview {
-            next.distance
-        } else {
-            next.settled_eye()
-                .distance(next.focus)
-                .clamp(MIN_DISTANCE, MAX_DISTANCE)
-        };
-        next.distance =
-            (base * ZOOM_PER_LINE.powf(-pointer.wheel_lines)).clamp(MIN_DISTANCE, MAX_DISTANCE);
-        next.overview = false;
-    }
-
-    if pointer.right_engaged {
-        let (mut eye, _) = next.seed_from_settled();
+    let gen_input_active = game.gen_input.is_some() || key_capture.gen_input_handled;
+    let outcome = next.pose.steer_pointer(
+        &MINDS_CONFIG,
+        &pointer,
+        &keys,
+        PointerSteerContext {
+            gen_input_active,
+            window_height: windows.single().ok().map(Window::height),
+            fov: lens(target.0),
+            dt: time_real.delta_secs(),
+        },
+    );
+    if outcome.release_follow {
         next.follow = None;
-        let look_delta = if pointer.look_motion != Vec2::ZERO {
-            pointer.look_motion
-        } else {
-            pointer.look_cursor
-        };
-        if look_delta != Vec2::ZERO {
-            next.yaw -= look_delta.x * LOOK_SENSITIVITY;
-            next.pitch = (next.pitch - look_delta.y * LOOK_SENSITIVITY)
-                .clamp(-OBSERVER_MAX_PITCH, OBSERVER_MAX_PITCH);
-        }
-        let rotation = Quat::from_euler(EulerRot::YXZ, next.yaw, next.pitch, 0.0);
-        let forward = rotation * Vec3::NEG_Z;
-        let right = rotation * Vec3::X;
-
-        if pointer.right_armed && game.gen_input.is_none() && !key_capture.gen_input_handled {
-            let mut move_dir = Vec3::ZERO;
-            if keys.pressed(KeyCode::KeyW) {
-                move_dir += forward;
-            }
-            if keys.pressed(KeyCode::KeyS) {
-                move_dir -= forward;
-            }
-            if keys.pressed(KeyCode::KeyD) {
-                move_dir += right;
-            }
-            if keys.pressed(KeyCode::KeyA) {
-                move_dir -= right;
-            }
-            if keys.pressed(KeyCode::KeyE) {
-                move_dir += Vec3::Y;
-            }
-            if keys.pressed(KeyCode::KeyQ) {
-                move_dir -= Vec3::Y;
-            }
-            if let Some(unit) = move_dir.try_normalize() {
-                let boost = if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
-                    FLY_BOOST
-                } else {
-                    1.0
-                };
-                let dt = time_real.delta_secs().min(MAX_FLY_DT);
-                let before = eye;
-                eye = clamp_eye(eye + unit * (FLY_SPEED * boost * dt));
-                let actual = eye - before;
-                if actual != Vec3::ZERO {
-                    next.distance =
-                        (next.distance - actual.dot(forward)).clamp(FLY_PIVOT_MIN, MAX_DISTANCE);
-                }
-            }
-        }
-        next.focus = eye + forward * next.distance;
-    } else {
-        if pointer.pan_delta != Vec2::ZERO
-            && let Some(window) = windows.single().ok()
-            && window.height() > 0.0
-        {
-            let (eye, settled_depth) = next.seed_from_settled();
-            next.follow = None;
-            let rotation = Quat::from_euler(EulerRot::YXZ, next.yaw, next.pitch, 0.0);
-            let forward = rotation * Vec3::NEG_Z;
-            let right = rotation * Vec3::X;
-            let up = rotation * Vec3::Y;
-            let fov = lens(target.0);
-            let scale = 2.0 * settled_depth * (fov / 2.0).tan() / window.height();
-            let delta_world = (-right * pointer.pan_delta.x + up * pointer.pan_delta.y) * scale;
-            let new_eye = clamp_eye(eye + delta_world);
-            next.focus = new_eye + forward * next.distance;
-        }
-
-        let orbit_delta = if pointer.orbit_motion != Vec2::ZERO {
-            pointer.orbit_motion
-        } else {
-            pointer.orbit_cursor
-        };
-        if orbit_delta != Vec2::ZERO {
-            next.overview = false;
-            next.yaw -= orbit_delta.x * ORBIT_SENSITIVITY;
-            let upper = floor_pitch_limit(next.focus.y, next.distance);
-            next.pitch = (next.pitch - orbit_delta.y * ORBIT_SENSITIVITY)
-                .min(upper)
-                .clamp(-OBSERVER_MAX_PITCH, OBSERVER_MAX_PITCH);
-        }
     }
 
-    let allow_shortcuts = game.gen_input.is_none()
-        && !key_capture.gen_input_handled
-        && !key_capture.suppress_fly_keys;
+    let allow_shortcuts = !gen_input_active && !key_capture.suppress_fly_keys;
     let count = game.world.creatures.len();
     for event in key_events.read() {
         if !allow_shortcuts || event.state != ButtonState::Pressed {
@@ -753,8 +300,8 @@ pub(super) fn place_camera(
     if let Some(slot) = observer.follow {
         if let Some(creature) = game.world.creatures.get(slot) {
             let focus = to_scene(creature.pos);
-            if observer.focus != focus {
-                observer.focus = focus;
+            if observer.pose.focus != focus {
+                observer.pose.focus = focus;
             }
         } else {
             observer.follow = None;
@@ -780,19 +327,7 @@ fn sync_follow_hud(
             built.plan.genes
         ))
     });
-    for (mut text, mut visible) in &mut huds {
-        match &label {
-            Some(next) => {
-                if text.0 != *next {
-                    text.0 = next.clone();
-                }
-                visible.set_if_neq(Visibility::Inherited);
-            }
-            None => {
-                visible.set_if_neq(Visibility::Hidden);
-            }
-        }
-    }
+    sync_follow_hud_text(label, &mut huds);
 }
 
 #[cfg(test)]
@@ -800,13 +335,15 @@ mod tests {
     use std::time::Duration;
 
     use bevy::camera::CameraUpdateSystems;
-    use bevy::input::mouse::{MouseButtonInput, MouseMotion, MouseWheel};
+    use bevy::input::mouse::{
+        MouseButtonInput, MouseMotion, MouseScrollPixelsPerLine, MouseScrollUnit, MouseWheel,
+    };
     use bevy::input::touch::TouchPhase;
     use bevy::render::camera::camera_system;
     use bevy::render::texture::ManualTextureViews;
     use bevy::window::{
-        CursorLeft, CursorMoved, PrimaryWindow, WindowCreated, WindowFocused, WindowResized,
-        WindowResolution, WindowScaleFactorChanged,
+        CursorLeft, CursorMoved, PrimaryWindow, WindowCreated, WindowEvent, WindowFocused,
+        WindowResized, WindowResolution, WindowScaleFactorChanged,
     };
     use fluffy_penguin::genetic_algorithm::Population;
 
@@ -815,6 +352,7 @@ mod tests {
     use crate::minds::abyss::{CONTROL_COUNT, SENSE_COUNT};
     use crate::minds::draw::space::{EYE, light_from};
     use crate::minds::draw::{Strokes, camera, systems};
+    use crate::observer::OBSERVER_MAX_PITCH;
     use crate::world::WORLD_SIZE;
 
     fn observer_app() -> (App, Entity, Entity) {
@@ -960,7 +498,7 @@ mod tests {
         );
         app.update();
         let orbited = *app.world().get::<Transform>(cam).unwrap();
-        assert!(!app.world().resource::<Observer>().overview);
+        assert!(!app.world().resource::<Observer>().pose.overview);
         assert!(orbited.translation.distance(EYE) > 100.0);
 
         push_event(&mut app, button_event(window, MouseButton::Left, false));
@@ -972,7 +510,7 @@ mod tests {
         );
         app.update();
         let reset = *app.world().get::<Transform>(cam).unwrap();
-        assert!(app.world().resource::<Observer>().overview);
+        assert!(app.world().resource::<Observer>().pose.overview);
         assert_eq!(reset.translation, EYE);
         assert!(reset.rotation.abs_diff_eq(expected.rotation, 1e-6));
     }
@@ -981,36 +519,44 @@ mod tests {
     fn bounds_hold_jointly_and_handoff_has_no_jump() {
         let samples = [
             Observer {
-                focus: Vec3::new(3180.0, -300.0, 0.0),
-                yaw: std::f32::consts::FRAC_PI_2,
-                pitch: -0.25,
-                distance: 180.0,
+                pose: ObserverPose {
+                    focus: Vec3::new(3180.0, -300.0, 0.0),
+                    yaw: std::f32::consts::FRAC_PI_2,
+                    pitch: -0.25,
+                    distance: 180.0,
+                    overview: false,
+                },
                 follow: None,
-                overview: false,
             },
             Observer {
-                focus: Vec3::new(0.0, 3900.0, 0.0),
-                yaw: 0.0,
-                pitch: OBSERVER_MAX_PITCH,
-                distance: 35.0,
+                pose: ObserverPose {
+                    focus: Vec3::new(0.0, 3900.0, 0.0),
+                    yaw: 0.0,
+                    pitch: OBSERVER_MAX_PITCH,
+                    distance: 35.0,
+                    overview: false,
+                },
                 follow: None,
-                overview: false,
             },
             Observer {
-                focus: Vec3::new(3370.0, 0.0, 0.0),
-                yaw: 0.0,
-                pitch: 0.0,
-                distance: 180.0,
+                pose: ObserverPose {
+                    focus: Vec3::new(3370.0, 0.0, 0.0),
+                    yaw: 0.0,
+                    pitch: 0.0,
+                    distance: 180.0,
+                    overview: false,
+                },
                 follow: None,
-                overview: false,
             },
             Observer {
-                focus: Vec3::new(0.0, -262.0, 0.0),
-                yaw: 0.4,
-                pitch: 45.0_f32.to_radians(),
-                distance: 160.0,
+                pose: ObserverPose {
+                    focus: Vec3::new(0.0, -262.0, 0.0),
+                    yaw: 0.4,
+                    pitch: 45.0_f32.to_radians(),
+                    distance: 160.0,
+                    overview: false,
+                },
                 follow: Some(0),
-                overview: false,
             },
         ];
 
@@ -1019,9 +565,10 @@ mod tests {
             assert!(before.translation.y >= MIN_EYE_Y - 1e-3, "{before:?}");
             assert!(before.translation.length() <= MAX_ROAM + 1e-3, "{before:?}");
 
-            let (eye, _) = obs.seed_from_settled();
-            let forward = Quat::from_euler(EulerRot::YXZ, obs.yaw, obs.pitch, 0.0) * Vec3::NEG_Z;
-            obs.focus = eye + forward * obs.distance;
+            let (eye, _) = obs.pose.seed_from_settled(&MINDS_CONFIG);
+            let forward =
+                Quat::from_euler(EulerRot::YXZ, obs.pose.yaw, obs.pose.pitch, 0.0) * Vec3::NEG_Z;
+            obs.pose.focus = eye + forward * obs.pose.distance;
             let after = obs.settled_pose();
             assert!(
                 before.translation.distance(after.translation) < 1e-2,
@@ -1034,17 +581,19 @@ mod tests {
         }
 
         let mut polar = Observer {
-            focus: Vec3::new(3370.0, 0.0, 0.0),
-            yaw: 0.0,
-            pitch: 0.0,
-            distance: 180.0,
+            pose: ObserverPose {
+                focus: Vec3::new(3370.0, 0.0, 0.0),
+                yaw: 0.0,
+                pitch: 0.0,
+                distance: 180.0,
+                overview: false,
+            },
             follow: None,
-            overview: false,
         };
         let pose = polar.settled_pose();
-        let to_focus = (polar.focus - pose.translation).normalize();
+        let to_focus = (polar.pose.focus - pose.translation).normalize();
         assert!((pose.rotation * Vec3::NEG_Z).distance(to_focus) < 1e-3);
-        polar.distance = 2400.0;
+        polar.pose.distance = 2400.0;
         let zoomed = polar.settled_pose();
         assert!(zoomed.translation.length() <= MAX_ROAM + 1e-3);
     }
@@ -1052,7 +601,7 @@ mod tests {
     #[test]
     fn zoom_handles_line_and_pixel_units_and_pan_tracks_settled_depth() {
         let (mut app, window, _) = observer_app();
-        let start_dist = app.world().resource::<Observer>().distance;
+        let start_dist = app.world().resource::<Observer>().pose.distance;
 
         push_event(
             &mut app,
@@ -1065,7 +614,7 @@ mod tests {
             }),
         );
         app.update();
-        let after_line = app.world().resource::<Observer>().distance;
+        let after_line = app.world().resource::<Observer>().pose.distance;
         assert!(after_line < start_dist);
 
         let ppl = **app.world().resource::<MouseScrollPixelsPerLine>();
@@ -1080,16 +629,16 @@ mod tests {
             }),
         );
         app.update();
-        let after_pixel = app.world().resource::<Observer>().distance;
+        let after_pixel = app.world().resource::<Observer>().pose.distance;
         assert!((after_pixel - start_dist).abs() < 1e-2);
 
         {
             let mut obs = app.world_mut().resource_mut::<Observer>();
-            obs.focus = Vec3::new(0.0, 0.0, 3100.0);
-            obs.yaw = 0.0;
-            obs.pitch = 0.0;
-            obs.distance = 1000.0;
-            obs.overview = false;
+            obs.pose.focus = Vec3::new(0.0, 0.0, 3100.0);
+            obs.pose.yaw = 0.0;
+            obs.pose.pitch = 0.0;
+            obs.pose.distance = 1000.0;
+            obs.pose.overview = false;
         }
         app.update();
         let eye_before = app.world().resource::<Observer>().settled_eye();
@@ -1109,11 +658,11 @@ mod tests {
         push_event(&mut app, button_event(window, MouseButton::Middle, false));
         {
             let mut obs = app.world_mut().resource_mut::<Observer>();
-            obs.focus = Vec3::new(0.0, 0.0, 3020.0);
-            obs.yaw = 0.0;
-            obs.pitch = 0.0;
-            obs.distance = 180.0;
-            obs.overview = false;
+            obs.pose.focus = Vec3::new(0.0, 0.0, 3020.0);
+            obs.pose.yaw = 0.0;
+            obs.pose.pitch = 0.0;
+            obs.pose.distance = 180.0;
+            obs.pose.overview = false;
         }
         app.update();
         for _ in 0..10 {
@@ -1214,21 +763,24 @@ mod tests {
         app.update();
         {
             let mut obs = app.world_mut().resource_mut::<Observer>();
-            obs.yaw = 0.0;
-            obs.pitch = 0.0;
-            obs.distance = 1000.0;
-            obs.focus = Vec3::new(0.0, 0.0, -MAX_ROAM - 1000.0);
-            obs.overview = false;
+            obs.pose.yaw = 0.0;
+            obs.pose.pitch = 0.0;
+            obs.pose.distance = 1000.0;
+            obs.pose.focus = Vec3::new(0.0, 0.0, -MAX_ROAM - 1000.0);
+            obs.pose.overview = false;
         }
         app.update();
-        let before_dist = app.world().resource::<Observer>().distance;
+        let before_dist = app.world().resource::<Observer>().pose.distance;
         push_event(&mut app, button_event(window, MouseButton::Right, true));
         push_event(
             &mut app,
             key_event(window, KeyCode::KeyW, Key::Character("w".into()), true),
         );
         app.update();
-        assert_eq!(app.world().resource::<Observer>().distance, before_dist);
+        assert_eq!(
+            app.world().resource::<Observer>().pose.distance,
+            before_dist
+        );
     }
 
     #[test]
@@ -1284,7 +836,7 @@ mod tests {
         push_event(&mut app, button_event(window, MouseButton::Left, false));
         app.update();
         assert_eq!(app.world().resource::<Observer>().follow, None);
-        assert!(!app.world().resource::<Observer>().overview);
+        assert!(!app.world().resource::<Observer>().pose.overview);
 
         let hull = Vec2::new(16.0, 44.0);
         let body = Transform::IDENTITY;
@@ -1323,7 +875,7 @@ mod tests {
         );
         app.update();
         assert_eq!(app.world().resource::<Observer>().follow, Some(3));
-        assert!(app.world().resource::<Observer>().distance <= FOLLOW_DISTANCE);
+        assert!(app.world().resource::<Observer>().pose.distance <= FOLLOW_DISTANCE);
 
         let mut hud_q = app
             .world_mut()
@@ -1334,11 +886,13 @@ mod tests {
 
         {
             let mut obs = app.world_mut().resource_mut::<Observer>();
-            obs.pitch = 40.0_f32.to_radians();
+            obs.pose.pitch = 40.0_f32.to_radians();
         }
         app.update();
         assert!(app.world().resource::<Observer>().settled_eye().y >= MIN_EYE_Y - 1e-3);
-        assert!((app.world().resource::<Observer>().pitch - 40.0_f32.to_radians()).abs() < 1e-4);
+        assert!(
+            (app.world().resource::<Observer>().pose.pitch - 40.0_f32.to_radians()).abs() < 1e-4
+        );
 
         push_event(
             &mut app,
