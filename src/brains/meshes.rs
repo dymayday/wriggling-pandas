@@ -687,6 +687,264 @@ pub fn gimbal_ring_mesh(inner_r: f32, outer_r: f32, segments: usize) -> Mesh {
     portal_ring_mesh(segments.max(12), major_r, tube_w, tube_h)
 }
 
+pub fn plasma_lance_mesh() -> Mesh {
+    const SIDES: usize = 6;
+    const RINGS: [(f32, f32); 3] = [(1.0, 1.8), (0.54, -2.5), (0.20, -7.0)];
+    let nose_tip = Vec3::new(0.0, 4.5, 0.0);
+    let tail_tip = Vec3::new(0.0, -11.5, 0.0);
+    let norm_y = |y: f32| ((y + 11.5) / 16.0).clamp(0.0, 1.0);
+
+    let mut dirs = [Vec2::ZERO; SIDES];
+    let mut ring_pts = [[Vec3::ZERO; SIDES]; RINGS.len()];
+    for i in 0..SIDES {
+        let theta = i as f32 * TAU / SIDES as f32;
+        dirs[i] = Vec2::new(theta.cos(), theta.sin());
+        for (ri, &(r, y)) in RINGS.iter().enumerate() {
+            ring_pts[ri][i] = Vec3::new(dirs[i].x * r, y, dirs[i].y * r);
+        }
+    }
+
+    let mut builder = FlatMeshBuilder::with_triangle_capacity(SIDES * 6);
+    for i in 0..SIDES {
+        let next = (i + 1) % SIDES;
+        let u0 = i as f32 / SIDES as f32;
+        let u1 = (i + 1) as f32 / SIDES as f32;
+        let u_mid = 0.5 * (u0 + u1);
+        let mid_dir = (dirs[i] + dirs[next]).normalize_or_zero();
+        let radial = Vec3::new(mid_dir.x, 0.0, mid_dir.y);
+
+        let nose_out = (radial + Vec3::Y * 0.45).normalize();
+        builder.push_tri(
+            [
+                (ring_pts[0][i], [u0, norm_y(RINGS[0].1)]),
+                (ring_pts[0][next], [u1, norm_y(RINGS[0].1)]),
+                (nose_tip, [u_mid, 1.0]),
+            ],
+            nose_out,
+        );
+
+        for band in 0..(RINGS.len() - 1) {
+            let v0 = norm_y(RINGS[band].1);
+            let v1 = norm_y(RINGS[band + 1].1);
+            builder.push_quad(
+                [
+                    (ring_pts[band][i], [u0, v0]),
+                    (ring_pts[band][next], [u1, v0]),
+                    (ring_pts[band + 1][next], [u1, v1]),
+                    (ring_pts[band + 1][i], [u0, v1]),
+                ],
+                radial,
+            );
+        }
+
+        let tail_out = (radial - Vec3::Y * 0.25).normalize();
+        let last = RINGS.len() - 1;
+        builder.push_tri(
+            [
+                (ring_pts[last][next], [u1, norm_y(RINGS[last].1)]),
+                (ring_pts[last][i], [u0, norm_y(RINGS[last].1)]),
+                (tail_tip, [u_mid, 0.0]),
+            ],
+            tail_out,
+        );
+    }
+
+    builder.finish()
+}
+
+pub fn starburst_mesh() -> Mesh {
+    let diag = 1.0 / 3.0_f32.sqrt();
+    let spikes: [(Vec3, f32, f32, f32); 14] = [
+        (Vec3::X, 1.0, 0.20, 0.06),
+        (-Vec3::X, 1.0, 0.20, 0.06),
+        (Vec3::Y, 1.0, 0.20, 0.06),
+        (-Vec3::Y, 1.0, 0.20, 0.06),
+        (Vec3::Z, 1.0, 0.20, 0.06),
+        (-Vec3::Z, 1.0, 0.20, 0.06),
+        (Vec3::new(diag, diag, diag), 0.72, 0.13, 0.05),
+        (Vec3::new(-diag, diag, diag), 0.72, 0.13, 0.05),
+        (Vec3::new(diag, -diag, diag), 0.72, 0.13, 0.05),
+        (Vec3::new(-diag, -diag, diag), 0.72, 0.13, 0.05),
+        (Vec3::new(diag, diag, -diag), 0.72, 0.13, 0.05),
+        (Vec3::new(-diag, diag, -diag), 0.72, 0.13, 0.05),
+        (Vec3::new(diag, -diag, -diag), 0.72, 0.13, 0.05),
+        (Vec3::new(-diag, -diag, -diag), 0.72, 0.13, 0.05),
+    ];
+
+    let mut builder = FlatMeshBuilder::with_triangle_capacity(spikes.len() * 4);
+    for (axis, length, base_r, base_offset) in spikes {
+        let up_ref = if axis.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
+        let u = axis.cross(up_ref).normalize();
+        let w = axis.cross(u).normalize();
+        let center = axis * base_offset;
+        let corners = [
+            center + u * base_r,
+            center + w * base_r,
+            center - u * base_r,
+            center - w * base_r,
+        ];
+        let tip = axis * length;
+
+        for i in 0..4 {
+            let next = (i + 1) % 4;
+            let u0 = i as f32 / 4.0;
+            let u1 = (i + 1) as f32 / 4.0;
+            let u_mid = 0.5 * (u0 + u1);
+            let outward = ((corners[i] - center) + (corners[next] - center) + axis * base_r)
+                .normalize_or_zero();
+            builder.push_tri(
+                [
+                    (corners[i], [u0, 0.0]),
+                    (corners[next], [u1, 0.0]),
+                    (tip, [u_mid, 1.0]),
+                ],
+                outward,
+            );
+        }
+    }
+
+    builder.finish()
+}
+
+pub fn crystal_splinter_mesh() -> Mesh {
+    const SIDES: usize = 5;
+    const UPPER_RADII: [f32; SIDES] = [0.54, 0.30, 0.62, 0.28, 0.46];
+    const UPPER_Y: [f32; SIDES] = [0.32, 0.44, 0.26, 0.48, 0.36];
+    const LOWER_RADII: [f32; SIDES] = [0.46, 0.58, 0.32, 0.52, 0.34];
+    const LOWER_Y: [f32; SIDES] = [-0.28, -0.16, -0.34, -0.20, -0.30];
+
+    let top_tip = Vec3::new(0.14, 1.18, -0.09);
+    let bot_tip = Vec3::new(-0.16, -0.98, 0.11);
+    let norm_y = |y: f32| ((y + 0.98) / 2.16).clamp(0.0, 1.0);
+
+    let mut upper_ring = [Vec3::ZERO; SIDES];
+    let mut lower_ring = [Vec3::ZERO; SIDES];
+    for i in 0..SIDES {
+        let theta_u = i as f32 * TAU / SIDES as f32;
+        let theta_l = theta_u + 0.22;
+        upper_ring[i] = Vec3::new(
+            theta_u.cos() * UPPER_RADII[i],
+            UPPER_Y[i],
+            theta_u.sin() * UPPER_RADII[i],
+        );
+        lower_ring[i] = Vec3::new(
+            theta_l.cos() * LOWER_RADII[i],
+            LOWER_Y[i],
+            theta_l.sin() * LOWER_RADII[i],
+        );
+    }
+
+    let mut builder = FlatMeshBuilder::with_triangle_capacity(SIDES * 4);
+    for i in 0..SIDES {
+        let next = (i + 1) % SIDES;
+        let u0 = i as f32 / SIDES as f32;
+        let u1 = (i + 1) as f32 / SIDES as f32;
+        let u_mid = 0.5 * (u0 + u1);
+
+        let a = upper_ring[i];
+        let b = upper_ring[next];
+        let c = lower_ring[next];
+        let d = lower_ring[i];
+
+        let top_out = (a + b + Vec3::Y * 0.45).normalize_or_zero();
+        builder.push_tri(
+            [
+                (a, [u0, norm_y(a.y)]),
+                (b, [u1, norm_y(b.y)]),
+                (top_tip, [u_mid, 1.0]),
+            ],
+            top_out,
+        );
+
+        let side_out =
+            Vec3::new(a.x + b.x + c.x + d.x, 0.0, a.z + b.z + c.z + d.z).normalize_or_zero();
+        builder.push_quad(
+            [
+                (a, [u0, norm_y(a.y)]),
+                (b, [u1, norm_y(b.y)]),
+                (c, [u1, norm_y(c.y)]),
+                (d, [u0, norm_y(d.y)]),
+            ],
+            side_out,
+        );
+
+        let bot_out = (c + d - Vec3::Y * 0.45).normalize_or_zero();
+        builder.push_tri(
+            [
+                (c, [u1, norm_y(c.y)]),
+                (d, [u0, norm_y(d.y)]),
+                (bot_tip, [u_mid, 0.0]),
+            ],
+            bot_out,
+        );
+    }
+
+    builder.finish()
+}
+
+pub fn thruster_plume_mesh() -> Mesh {
+    const SIDES: usize = 8;
+    const RINGS: [(f32, f32); 4] = [(0.42, 0.0), (1.0, 0.14), (0.66, 0.46), (0.28, 0.78)];
+    let base_center = Vec3::ZERO;
+    let tip = Vec3::Y;
+
+    let mut dirs = [Vec2::ZERO; SIDES];
+    let mut ring_pts = [[Vec3::ZERO; SIDES]; RINGS.len()];
+    for i in 0..SIDES {
+        let theta = i as f32 * TAU / SIDES as f32;
+        dirs[i] = Vec2::new(theta.cos(), theta.sin());
+        for (ri, &(r, y)) in RINGS.iter().enumerate() {
+            ring_pts[ri][i] = Vec3::new(dirs[i].x * r, y, dirs[i].y * r);
+        }
+    }
+
+    let mut builder = FlatMeshBuilder::with_triangle_capacity(SIDES * 8);
+    for i in 0..SIDES {
+        let next = (i + 1) % SIDES;
+        let u0 = i as f32 / SIDES as f32;
+        let u1 = (i + 1) as f32 / SIDES as f32;
+        let u_mid = 0.5 * (u0 + u1);
+        let mid_dir = (dirs[i] + dirs[next]).normalize_or_zero();
+        let radial = Vec3::new(mid_dir.x, 0.0, mid_dir.y);
+
+        builder.push_tri(
+            [
+                (base_center, [u_mid, 0.0]),
+                (ring_pts[0][next], [u1, 0.0]),
+                (ring_pts[0][i], [u0, 0.0]),
+            ],
+            -Vec3::Y,
+        );
+
+        for band in 0..(RINGS.len() - 1) {
+            let v0 = RINGS[band].1;
+            let v1 = RINGS[band + 1].1;
+            builder.push_quad(
+                [
+                    (ring_pts[band][i], [u0, v0]),
+                    (ring_pts[band][next], [u1, v0]),
+                    (ring_pts[band + 1][next], [u1, v1]),
+                    (ring_pts[band + 1][i], [u0, v1]),
+                ],
+                radial,
+            );
+        }
+
+        let last = RINGS.len() - 1;
+        let tip_out = (radial + Vec3::Y * 0.35).normalize();
+        builder.push_tri(
+            [
+                (ring_pts[last][i], [u0, RINGS[last].1]),
+                (ring_pts[last][next], [u1, RINGS[last].1]),
+                (tip, [u_mid, 1.0]),
+            ],
+            tip_out,
+        );
+    }
+
+    builder.finish()
+}
+
 #[cfg(test)]
 mod tests {
     use bevy::mesh::VertexAttributeValues;
@@ -787,5 +1045,20 @@ mod tests {
 
         let gimbal = gimbal_ring_mesh(0.92, 1.0, 24);
         assert_valid_flat_mesh(&gimbal, 24 * 16);
+    }
+
+    #[test]
+    fn combat_vfx_procedural_meshes_are_valid() {
+        let lance = plasma_lance_mesh();
+        assert_valid_flat_mesh(&lance, 36);
+
+        let starburst = starburst_mesh();
+        assert_valid_flat_mesh(&starburst, 56);
+
+        let splinter = crystal_splinter_mesh();
+        assert_valid_flat_mesh(&splinter, 20);
+
+        let plume = thruster_plume_mesh();
+        assert_valid_flat_mesh(&plume, 64);
     }
 }

@@ -233,10 +233,10 @@ pub struct GlassDomeMaterial {
 impl Default for GlassDomeMaterial {
     fn default() -> Self {
         Self {
-            tint_color: LinearRgba::rgb(0.16, 0.56, 1.05),
-            rim_color: LinearRgba::rgb(0.42, 0.96, 1.45),
-            edge_color: LinearRgba::rgb(0.55, 0.92, 1.25),
-            params: Vec4::new(2.35, 0.055, 0.08, 1.18),
+            tint_color: LinearRgba::rgb(0.14, 0.48, 1.18),
+            rim_color: LinearRgba::rgb(0.58, 0.98, 1.72),
+            edge_color: LinearRgba::rgb(0.62, 0.94, 1.48),
+            params: Vec4::new(3.2, 0.028, 0.032, 1.28),
         }
     }
 }

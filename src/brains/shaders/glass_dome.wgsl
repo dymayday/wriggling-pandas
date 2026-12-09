@@ -41,37 +41,37 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let rim_strength = mat.params.w;
 
     let min_bary = min(in.color.x, min(in.color.y, in.color.z));
-    let fw = max(fwidth(min_bary), 0.004);
-    let edge = 1.0 - smoothstep(edge_width * 0.20, edge_width + fw * 1.05, min_bary);
-    let inner_bevel = 1.0 - smoothstep(edge_width, edge_width * 2.1 + fw * 1.2, min_bary);
+    let fw = max(fwidth(min_bary), 0.0035);
+    let edge = 1.0 - smoothstep(edge_width * 0.16, edge_width + fw * 1.05, min_bary);
+    let inner_bevel = 1.0 - smoothstep(edge_width, edge_width * 1.85 + fw * 1.1, min_bary);
 
     let ndotv = clamp(abs(dot(n, v)), 0.0, 1.0);
     let fresnel = pow(1.0 - ndotv, fresnel_power);
-    let rim_sharp = pow(1.0 - ndotv, fresnel_power * 2.2);
+    let rim_sharp = pow(1.0 - ndotv, fresnel_power * 2.15);
 
     let key_dir = normalize(vec3<f32>(-0.55, 0.70, 0.45));
     let rim_light_dir = normalize(vec3<f32>(0.70, -0.35, -0.60));
     let key_half = normalize(key_dir + v);
     let rim_half = normalize(rim_light_dir + v);
 
-    let key_spec = pow(max(dot(n, key_half), 0.0), 84.0);
-    let rim_spec = pow(max(dot(n, rim_half), 0.0), 48.0);
-    let broad_sheen = pow(max(dot(n, key_half), 0.0), 14.0) * 0.16
-        + pow(max(dot(n, rim_half), 0.0), 10.0) * 0.12;
+    let key_spec = pow(max(dot(n, key_half), 0.0), 128.0);
+    let rim_spec = pow(max(dot(n, rim_half), 0.0), 72.0);
+    let broad_sheen = pow(max(dot(n, key_half), 0.0), 28.0) * 0.10
+        + pow(max(dot(n, rim_half), 0.0), 22.0) * 0.07;
 
-    let facet_shade = 0.36
-        + 0.64 * max(dot(n, key_dir), 0.0)
-        + 0.28 * max(dot(n, rim_light_dir), 0.0);
+    let facet_shade = 0.28
+        + 0.72 * max(dot(n, key_dir), 0.0)
+        + 0.24 * max(dot(n, rim_light_dir), 0.0);
 
-    let key_tint = vec3<f32>(0.80, 0.98, 1.0);
-    let rim_tint = vec3<f32>(1.0, 0.42, 0.96);
+    let key_tint = vec3<f32>(0.90, 0.99, 1.0);
+    let rim_tint = vec3<f32>(1.0, 0.56, 0.98);
 
-    var rgb = mat.tint_color.rgb * (base_alpha * facet_shade + broad_sheen * 0.48);
-    rgb += mat.tint_color.rgb * inner_bevel * 0.07;
-    rgb += mat.rim_color.rgb * (fresnel * rim_strength + rim_sharp * rim_strength * 0.72);
-    rgb += mat.edge_color.rgb * edge * (0.48 + 0.52 * fresnel);
-    rgb += key_tint * key_spec * 1.55 + rim_tint * rim_spec * 1.05;
+    var rgb = mat.tint_color.rgb * (base_alpha * facet_shade + broad_sheen * 0.32);
+    rgb += mat.tint_color.rgb * inner_bevel * 0.035;
+    rgb += mat.rim_color.rgb * (fresnel * rim_strength + rim_sharp * rim_strength * 0.92);
+    rgb += mat.edge_color.rgb * edge * (0.36 + 0.64 * fresnel);
+    rgb += key_tint * key_spec * 2.25 + rim_tint * rim_spec * 1.45;
 
-    let alpha = clamp(base_alpha + fresnel * 0.22 + edge * 0.16 + key_spec * 0.28, 0.0, 0.68);
+    let alpha = clamp(base_alpha + fresnel * 0.14 + edge * 0.14 + key_spec * 0.22, 0.0, 0.54);
     return vec4<f32>(rgb, alpha);
 }
