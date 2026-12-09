@@ -56,7 +56,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let t_below = smoothstep(-0.48, -0.232, h);
 
     let sun_horiz = normalize(vec2<f32>(sun_dir.x, sun_dir.z));
-    let dir_horiz = normalize(vec2<f32>(dir.x, dir.z));
+    let dir_horiz = vec2<f32>(dir.x, dir.z) / max(length(vec2<f32>(dir.x, dir.z)), 1e-5);
     let center_align = max(dot(dir_horiz, sun_horiz), 0.0);
     let broad_warmth = pow(center_align, 2.2);
     let core_warmth = pow(center_align, 9.0);
@@ -72,7 +72,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let above_col = mix(horizon_col, sky_stack, t_horizon);
     var sky = mix(below_col, above_col, smoothstep(-0.278, -0.198, h));
 
-    let horizon_band = exp(-pow((h + 0.198) / 0.052, 2.0));
+    let hb = (h + 0.198) / 0.052;
+    let horizon_band = exp(-hb * hb);
     sky = sky + vec3<f32>(0.34, 0.19, 0.065) * horizon_band * (0.52 + 0.48 * broad_warmth);
 
     let cos_sun = max(dot(dir, sun_dir), 0.0);
@@ -142,7 +143,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         sky = mix(sky, low_col, low_mask * 0.44);
     }
 
-    let cloud_band = exp(-pow((h + 0.202) / 0.064, 2.0)) * smoothstep(-0.32, -0.222, h);
+    let cb = (h + 0.202) / 0.064;
+    let cloud_band = exp(-cb * cb) * smoothstep(-0.32, -0.222, h);
     if cloud_band > 0.01 {
         let uv = vec2<f32>(az * 4.6, (h + 0.24) * 16.5);
         let n_main = fbm_clouds(uv);
