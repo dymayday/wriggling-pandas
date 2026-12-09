@@ -3,7 +3,7 @@ use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::Hdr;
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
-use bevy::light::{CascadeShadowConfigBuilder, NotShadowCaster};
+use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder, NotShadowCaster};
 use bevy::math::ops;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::pbr::{DistanceFog, FogFalloff};
@@ -36,6 +36,7 @@ use crate::gods::mortals::{
     sync_mortal_cargo_roots, sync_mortal_contact_shadows, sync_mortal_dash_and_panic,
     sync_mortal_dizzy_stars, sync_mortal_roots, sync_mortal_stun_rigs,
 };
+use crate::gods::observer;
 use crate::gods::pantheon::{
     PantheonMaterials, PantheonMeshes, init_pantheon_materials, init_pantheon_meshes,
     spawn_deity_throne, sync_deity_bless_auras, sync_deity_hands, sync_deity_heads,
@@ -53,10 +54,10 @@ use crate::gods::water::{
 use crate::rings::RING_COLORS;
 use crate::world::WORLD_SIZE;
 
-const EYE: Vec3 = Vec3::new(0.0, 288.0, 1012.0);
-const AIM: Vec3 = Vec3::new(0.0, 18.0, -30.0);
-const FIELD_OF_VIEW: f32 = 20.2_f32.to_radians();
-const FAR: f32 = 6800.0;
+pub(crate) const EYE: Vec3 = Vec3::new(0.0, 288.0, 1012.0);
+pub(crate) const AIM: Vec3 = Vec3::new(0.0, 18.0, -30.0);
+pub(crate) const FIELD_OF_VIEW: f32 = 20.2_f32.to_radians();
+pub(crate) const FAR: f32 = 6800.0;
 
 const SKY: Color = Color::srgb_u8(56, 128, 224);
 const AMBIENT: f32 = 340.0;
@@ -95,7 +96,23 @@ const ARCHETYPES: [(Rgb, Rgb); 8] = [
     ((28, 198, 218), (138, 255, 255)),
 ];
 
+pub(crate) fn default_sun_cascades() -> CascadeShadowConfig {
+    CascadeShadowConfigBuilder {
+        num_cascades: 2,
+        minimum_distance: SHADOW_MIN_DISTANCE,
+        first_cascade_far_bound: SHADOW_FIRST_BOUND,
+        maximum_distance: SHADOW_MAX_DISTANCE,
+        ..default()
+    }
+    .build()
+}
+
 pub fn plugin(app: &mut App) {
+    systems(app);
+    observer::plugin(app);
+}
+
+pub(crate) fn systems(app: &mut App) {
     register_sky(app);
     register_water(app);
     app.insert_resource(ClearColor(SKY))
@@ -1003,14 +1020,7 @@ fn setup(
             ..default()
         },
         Transform::default().looking_to(LIGHT_WAY, Vec3::Y),
-        CascadeShadowConfigBuilder {
-            num_cascades: 2,
-            minimum_distance: SHADOW_MIN_DISTANCE,
-            first_cascade_far_bound: SHADOW_FIRST_BOUND,
-            maximum_distance: SHADOW_MAX_DISTANCE,
-            ..default()
-        }
-        .build(),
+        default_sun_cascades(),
     ));
     commands.spawn((
         DirectionalLight {
@@ -2208,7 +2218,7 @@ mod tests {
         app.init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<StandardMaterial>>();
         app.insert_resource(Game::<Archipelago>::new(7));
-        plugin(&mut app);
+        systems(&mut app);
         app
     }
 
@@ -3540,7 +3550,7 @@ mod tests {
         );
         app.insert_resource(Game::<Archipelago>::start(&[48, 8], WORLD_SIZE, 7));
         app.init_resource::<ShowcaseCaptures>();
-        plugin(&mut app);
+        systems(&mut app);
 
         while app.plugins_state() == PluginsState::Adding {
             std::thread::sleep(Duration::from_millis(5));
@@ -4417,6 +4427,120 @@ mod tests {
 
             let path = dir.join(filename);
             capture_rig_png(&mut rig, path);
+        }
+    }
+
+    #[test]
+    #[ignore = "renders observer navigation verification PNGs offscreen; run with --ignored"]
+    fn gods_observer_visual_shots() {
+        let mut rig = offscreen_rig();
+        let dir = std::env::var_os("GODS_OBSERVER_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("tmp/gods-observer-shots"));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let centre = WORLD_SIZE / 2.0;
+        let mut world = Archipelago::new(48, 8, 7);
+        world.tick = 164;
+        world.mortals[0].pos = centre + Vec2::new(-14.0, 22.0);
+        world.mortals[0].heading = 0.6;
+        world.mortals[0].carrying = Some(FruitOrigin::Blessed(0));
+        world.mortals[0].blessed_ticks = 60;
+        world.mortals[0].score = 240;
+        world.deities[6].score = 320;
+        world.deities[3].score = 245;
+        gods(&mut rig.app).world = world;
+
+        let mortal_focus = ground(centre + Vec2::new(-14.0, 22.0))
+            + Vec3::Y * (surface_y(centre + Vec2::new(-14.0, 22.0), 8) + 5.5);
+        let ranks = pantheon_ranks(8);
+        let (deity_base, _, deity_scale) = pantheon_throne_pose(ranks[6], 8);
+        let deity_focus = deity_base + Vec3::Y * (16.0 * deity_scale);
+
+        let shots: [(&str, crate::observer::ObserverPose); 5] = [
+            (
+                "01-overview.png",
+                crate::observer::ObserverPose::from_config(&observer::GODS_CONFIG),
+            ),
+            (
+                "02-mortal-follow.png",
+                crate::observer::ObserverPose {
+                    focus: mortal_focus,
+                    yaw: 0.45,
+                    pitch: -0.26,
+                    distance: 125.0,
+                    overview: false,
+                },
+            ),
+            (
+                "03-deity-follow.png",
+                crate::observer::ObserverPose {
+                    focus: deity_focus,
+                    yaw: -0.18,
+                    pitch: -0.12,
+                    distance: 210.0,
+                    overview: false,
+                },
+            ),
+            (
+                "04-underside-rim.png",
+                crate::observer::ObserverPose {
+                    focus: Vec3::new(0.0, -14.0, 0.0),
+                    yaw: 0.62,
+                    pitch: 0.14,
+                    distance: 460.0,
+                    overview: false,
+                },
+            ),
+            (
+                "05-rear-sky.png",
+                crate::observer::ObserverPose {
+                    focus: Vec3::new(0.0, 92.0, 420.0),
+                    yaw: std::f32::consts::PI,
+                    pitch: 6.5_f32.to_radians(),
+                    distance: 220.0,
+                    overview: false,
+                },
+            ),
+        ];
+
+        for (filename, pose_state) in shots {
+            let tf = pose_state.settled_pose(&observer::GODS_CONFIG);
+            *rig.app
+                .world_mut()
+                .get_mut::<Transform>(rig.camera_id)
+                .unwrap() = tf;
+            let sky_origin = if pose_state.overview {
+                Vec3::ZERO
+            } else {
+                tf.translation
+            };
+            {
+                let mut q = rig
+                    .app
+                    .world_mut()
+                    .query_filtered::<&mut Transform, With<crate::gods::sky::SkyDome>>();
+                for mut dome in q.iter_mut(rig.app.world_mut()) {
+                    dome.translation = sky_origin;
+                }
+            }
+            let next_cascades = if pose_state.overview {
+                Some(default_sun_cascades())
+            } else {
+                observer::dynamic_sun_cascades(tf)
+            };
+            if let Some(next_cascades) = next_cascades {
+                let mut q = rig
+                    .app
+                    .world_mut()
+                    .query::<(&DirectionalLight, &mut CascadeShadowConfig)>();
+                for (light, mut cfg) in q.iter_mut(rig.app.world_mut()) {
+                    if light.shadow_maps_enabled {
+                        *cfg = next_cascades.clone();
+                    }
+                }
+            }
+            capture_rig_png(&mut rig, dir.join(filename));
         }
     }
 }

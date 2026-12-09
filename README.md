@@ -160,6 +160,12 @@ flying); left-clicking a creature or pressing `F` (toggles) / `Left` / `Right` (
 creature up close to inspect its live network (panning, right-click free-fly, `F`, or `Z` releases
 follow); `Z` resets to the default overview.
 
+In gods only: uses the same observer camera controls (left-drag orbits, `Shift` + left-drag or
+middle-drag pans, mouse wheel zooms, holding the right mouse button enables free-look and
+`WASD`/`QE` free-fly with `Shift` boost); left-clicking a mortal or deity, pressing `F` (toggles),
+`Left` / `Right` (`[` / `]`) to cycle, or `Tab` to switch between mortals and deities follows an
+actor up close; `Z` resets to the default overview.
+
 The three best-scoring pandas, bees, bots, brains or creatures of the round wear a gold, a silver
 and a bronze ring, and the HUD gives their specimen numbers and scores; one whose score is not
 above zero wears none. A bot's ring hides while the bot is off the platform, and a brain's ring
