@@ -56,8 +56,8 @@ exits with an error.
 The reef takes options after its word, in any order: `--prey <count>` and `--hunters <count>`
 set each population's size at the start, from 2 to 200 fish (40 prey and 16 hunters when not
 set), and `--size <width>x<height>` sets the board. Each side must be between 400 and 4000,
-and the board must be large enough for the six coral clumps (960x540 when not set). The other
-modes take no options.
+and the board must be large enough for the six coral clumps (960x540 when not set). The
+fighter and bees take no options.
 
 ```bash
 cargo run --release -- reef --prey 150 --hunters 40 --size 1920x1080
@@ -72,6 +72,16 @@ A loaded save brings its own population sizes, and keeps the board the game star
 The plankton grows with the reef: 8 clouds on the default board with 40 prey, and more on a
 bigger board or with more prey, whichever calls for more. A board twice as wide and twice as
 high holds 32 clouds; 200 prey get 40.
+
+Sumo takes options after its word too, in any order: `--bots <count>` sets the bots at the
+start, from 2 to 200 (40 when not set), and `--radius <units>` sets the platform's starting
+radius, from 100 to 1000 (250 when not set; a bot's radius is 10). Bouts keep their length, so
+a bigger platform's rim recedes faster. A loaded save brings its own bots, and keeps the radius
+the game started with.
+
+```bash
+cargo run --release -- sumo --bots 80 --radius 500
+```
 
 ## Keys
 
