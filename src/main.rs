@@ -4,6 +4,7 @@ mod fighter;
 mod game;
 #[cfg(test)]
 mod hand_brain;
+mod minds;
 #[cfg(test)]
 mod pair;
 mod reef;
@@ -24,6 +25,7 @@ use bevy::window::ExitCondition;
 use crate::bees::garden::Garden;
 use crate::fighter::arena::Arena;
 use crate::game::{Game, default_counts};
+use crate::minds::abyss::Abyss;
 use crate::reef::lagoon::{FISH_PER_SIDE, Lagoon};
 use crate::sumo::platform::{
     BOTS, BOUT_TICKS, BOUT_TICKS_RANGE, PLATFORM_RADIUS, Platform, RADII, board_for,
@@ -83,6 +85,7 @@ enum Mode {
     Bees,
     Reef,
     Sumo,
+    Minds,
 }
 
 /// The mode named by the first command-line word; no word is the fighter mode.
@@ -92,12 +95,14 @@ fn mode(word: Option<&str>) -> Result<Mode, String> {
         Some(Garden::NAME) => Ok(Mode::Bees),
         Some(Lagoon::NAME) => Ok(Mode::Reef),
         Some(Platform::NAME) => Ok(Mode::Sumo),
+        Some(Abyss::NAME) => Ok(Mode::Minds),
         Some(word) => Err(format!(
-            "Unknown mode '{word}'. Modes: {}, {}, {}, {}.",
+            "Unknown mode '{word}'. Modes: {}, {}, {}, {}, {}.",
             Arena::NAME,
             Garden::NAME,
             Lagoon::NAME,
-            Platform::NAME
+            Platform::NAME,
+            Abyss::NAME
         )),
     }
 }
@@ -127,30 +132,49 @@ fn main() -> AppExit {
                 |platform| platform.set_bout_ticks(bout_ticks),
             )
         }),
-        Ok(_) if !options.is_empty() => Err(format!(
-            "Unknown option '{}'. Only the reef and sumo modes take options.",
-            options[0]
-        )),
-        Ok(Mode::Fighter) => Ok(run::<Arena>(
-            fighter::draw::plugin,
-            View::Flat,
-            default_counts::<Arena>(),
-            WORLD_SIZE,
-            |_| {},
-        )),
-        Ok(Mode::Bees) => Ok(run::<Garden>(
-            bees::draw::plugin,
-            View::Flat,
-            default_counts::<Garden>(),
-            WORLD_SIZE,
-            |_| {},
-        )),
+        Ok(Mode::Fighter) => no_options(options).map(|()| {
+            run::<Arena>(
+                fighter::draw::plugin,
+                View::Flat,
+                default_counts::<Arena>(),
+                WORLD_SIZE,
+                |_| {},
+            )
+        }),
+        Ok(Mode::Bees) => no_options(options).map(|()| {
+            run::<Garden>(
+                bees::draw::plugin,
+                View::Flat,
+                default_counts::<Garden>(),
+                WORLD_SIZE,
+                |_| {},
+            )
+        }),
+        Ok(Mode::Minds) => no_options(options).map(|()| {
+            run::<Abyss>(
+                minds::draw::plugin,
+                View::Own(minds::draw::camera),
+                default_counts::<Abyss>(),
+                WORLD_SIZE,
+                |_| {},
+            )
+        }),
         Err(e) => Err(e),
     };
     started.unwrap_or_else(|e| {
         eprintln!("{e}");
         AppExit::error()
     })
+}
+
+/// Only the reef and the sumo take options: any word after another mode's word is refused.
+fn no_options(options: &[String]) -> Result<(), String> {
+    match options.first() {
+        None => Ok(()),
+        Some(option) => Err(format!(
+            "Unknown option '{option}'. Only the reef and sumo modes take options."
+        )),
+    }
 }
 
 /// Reef boards in the window's 16:9 shape, so they fill it: the default, then bigger ones.
@@ -514,19 +538,30 @@ mod tests {
         assert_eq!(mode(Some(Garden::NAME)), Ok(Mode::Bees));
         assert_eq!(mode(Some(Lagoon::NAME)), Ok(Mode::Reef));
         assert_eq!(mode(Some("sumo")), Ok(Mode::Sumo));
+        assert_eq!(mode(Some("minds")), Ok(Mode::Minds));
         for word in ["Bees", "bee", "--help", "", "lagoon"] {
             let err = mode(Some(word)).unwrap_err();
             assert!(
                 err.contains("fighter")
                     && err.contains("bees")
                     && err.contains("reef")
-                    && err.contains("sumo"),
+                    && err.contains("sumo")
+                    && err.contains("minds"),
                 "{err}"
             );
         }
         assert_eq!(
             mode(Some("lagoon")).unwrap_err(),
-            "Unknown mode 'lagoon'. Modes: fighter, bees, reef, sumo."
+            "Unknown mode 'lagoon'. Modes: fighter, bees, reef, sumo, minds."
+        );
+    }
+
+    #[test]
+    fn modes_without_options_refuse_them() {
+        assert_eq!(no_options(&[]), Ok(()));
+        assert_eq!(
+            no_options(&words("--bots 3")),
+            Err("Unknown option '--bots'. Only the reef and sumo modes take options.".to_string())
         );
     }
 

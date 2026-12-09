@@ -49,6 +49,10 @@ pub trait World: Send + Sync + 'static {
     fn reset(&mut self, counts: &[usize]);
     /// Runs once at the start of every tick, before any `senses`. Does nothing by default.
     fn begin_tick(&mut self) {}
+    /// Runs once at the start of every round, right after the engine hands out the round's
+    /// networks and before any `senses`, with each actor's network length in actor order. Does
+    /// nothing by default.
+    fn begin_round(&mut self, _genes: &[usize]) {}
     fn senses(&self, actor: usize) -> Self::Senses;
     /// One tick: actor `i` acts on `controls[i]`.
     fn advance(&mut self, controls: &[Self::Controls]);

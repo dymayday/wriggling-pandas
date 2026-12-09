@@ -2715,7 +2715,7 @@ dependencies = [
 [[package]]
 name = "fluffy-penguin"
 version = "0.3.0"
-source = "git+https://github.com/dymayday/fluffy-penguin.git?branch=master#cc32f07c4df6e6145f836107b0af9aca903598cb"
+source = "git+https://github.com/dymayday/fluffy-penguin.git?branch=feat%2Fread-only-getters#1e407af5f0c516f13c8769a8d3f2d6091e0f2df7"
 dependencies = [
  "fnv",
  "nalgebra",
