@@ -6,7 +6,7 @@ The project aims at improving my skills in Rust and in game dev just for fun.
 
 The actual videogame is intended to be played by the A.I. engine ([fluffy-penguin](https://github.com/dymayday/fluffy-penguin)), an artificial neural network combined with a genetic algorithm.
 
-It is one program with four modes, four games the same engine learns to play. In each, every
+It is one program with five modes, five games the same engine learns to play. In each, every
 actor is flown by a small neural network from the engine, and the engine tunes and reshapes
 those networks round after round.
 
@@ -34,6 +34,17 @@ knockout (a rival that falls within moments of its hit; the knockout goes to the
 hit that rival, if it still stands), for the share of each bout it stood and for being the last
 one standing. Its score is the average of that per bout.
 
+**brains**: twenty-four translucent 3D neural-constellation spaceships dogfighting inside a
+shrinking crystal nebula sphere. Each ship's physical hull is built straight from its live
+`fluffy-penguin` genome: genome length sets its mass and agility, active sensor inputs mount
+four front crystal dishes, four stern cores drive yaw, pitch, thrust and the plasma cannon,
+hidden neurons form an ablative crystal shield shell around the spine, active forward jumpers
+back up damaged actuator cores, and active recurrent jumpers spin golden gyro-rings that
+preserve decaying sensor echoes after a dish is lost. Plasma hits shatter individual pods
+mid-bout—blinding dishes, degrading engines or cannons, or absorbing onto hidden armor pods—and
+a ship shatters after two spine hits or three vital lobotomies. A round is cut into bouts and
+scored as the average per bout.
+
 ## Requirements
 
 - [Rust](https://rustup.rs/).
@@ -48,6 +59,7 @@ cargo run --release -- fighter   # the pandas
 cargo run --release -- bees      # the bees
 cargo run --release -- reef      # the reef
 cargo run --release -- sumo      # the bumper bots
+cargo run --release -- brains    # the glass brains
 ```
 
 With no word, `cargo run --release` starts the fighters. Any other word prints the modes and
@@ -57,7 +69,7 @@ The reef takes options after its word, in any order: `--prey <count>` and `--hun
 set each population's size at the start, from 2 to 200 fish (40 prey and 16 hunters when not
 set), and `--size <width>x<height>` sets the board. Each side must be between 400 and 4000,
 and the board must be large enough for the six coral clumps (960x540 when not set). The
-fighter and bees take no options.
+fighter, bees and brains take no options.
 
 ```bash
 cargo run --release -- reef --prey 150 --hunters 40 --size 1920x1080
@@ -107,10 +119,10 @@ The same in every mode:
 In sumo only: the mouse wheel zooms in and out, up to about 4 times closer; holding the left
 mouse button and dragging moves the view over the platform; `Z` shows the whole platform again.
 
-The three best-scoring pandas, bees or bots of the round wear a gold, a silver and a bronze
+The three best-scoring pandas, bees, bots or brains of the round wear a gold, a silver and a bronze
 ring, and the HUD gives their specimen numbers and scores; one whose score is not above zero
-wears none. A bot's ring hides while the bot is off the platform. A specimen's number is the
-one `R` gives its brain's file.
+wears none. A bot's ring hides while the bot is off the platform, and a brain's ring hides while
+the ship is destroyed. A specimen's number is the one `R` gives its brain's file.
 
 The reef shows all of this once per group. Its HUD has two blocks under the generation line:
 the plankton eaten this round and in the best round with the top three prey, then the prey
@@ -126,9 +138,9 @@ population with their children, each one structural change away; the population 
 ## Saves
 
 Saves are per mode, in `tmp/save/<mode>/`: `tmp/save/fighter/`, `tmp/save/bees/`,
-`tmp/save/reef/` and `tmp/save/sumo/`. A fighter, bee or sumo save is one file. A reef save is
-one folder, holding `prey.bc` and `hunters.bc`; `L` loads both or nothing. Saves of the old
-fighter game (before the modes) are not loaded.
+`tmp/save/reef/`, `tmp/save/sumo/` and `tmp/save/brains/`. A fighter, bee, sumo or brains save is
+one file. A reef save is one folder, holding `prey.bc` and `hunters.bc`; `L` loads both or nothing.
+Saves of the old fighter game (before the modes) are not loaded.
 
 ## Tests
 
@@ -137,6 +149,7 @@ cargo test --release                                                  # the rule
 cargo test --release learning_check -- --ignored --nocapture          # the bees' learning check: trains 300 rounds, minutes
 cargo test --release learning_report -- --ignored --nocapture         # the reef's learning report: minutes too
 cargo test --release sumo_training_report -- --ignored --nocapture    # the sumo training report: minutes too
+cargo test --release brains_training_report -- --ignored --nocapture  # the glass brains training report: minutes too
 ```
 
 The learning check trains a fresh swarm and asserts that late rounds deliver nectar, drink and
@@ -152,6 +165,10 @@ The training report trains fresh bots for 300 rounds and prints, round by round,
 and the knockouts per bout, how fast the standing bots move in the second half of a bout and
 the share of their bouts the bots stood. It then sums up the first and the last 30 rounds, and
 asserts only that the bots stand a larger share of their bouts in the last than in the first.
+
+The glass brains training report trains 24 seeded brains headless, prints per-round lobotomies,
+kills and topology stats, and evaluates frozen generation-0 vs evolved populations against fixed
+reference opponents with swapped spawn slots.
 
 ## Pictures without a hand on the keyboard
 
