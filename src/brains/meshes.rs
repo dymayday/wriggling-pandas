@@ -93,6 +93,47 @@ impl FlatMeshBuilder {
         }
     }
 
+    fn push_tri_smooth_bary(
+        &mut self,
+        verts: [Vertex; 3],
+        normals: [Vec3; 3],
+        bary: [[f32; 4]; 3],
+        outward: Vec3,
+    ) {
+        let [(a, uv_a), (b, uv_b), (c, uv_c)] = verts;
+        let raw_n = (b - a).cross(c - a);
+        let (p1, p2, u1, u2, n1, n2, c1, c2) = if raw_n.dot(outward) >= 0.0 {
+            (b, c, uv_b, uv_c, normals[1], normals[2], bary[1], bary[2])
+        } else {
+            (c, b, uv_c, uv_b, normals[2], normals[1], bary[2], bary[1])
+        };
+        self.positions.push(a.to_array());
+        self.positions.push(p1.to_array());
+        self.positions.push(p2.to_array());
+        self.normals.push(normals[0].normalize_or_zero().to_array());
+        self.normals.push(n1.normalize_or_zero().to_array());
+        self.normals.push(n2.normalize_or_zero().to_array());
+        self.uvs.push(uv_a);
+        self.uvs.push(u1);
+        self.uvs.push(u2);
+        if let Some(colors) = &mut self.colors {
+            colors.push(bary[0]);
+            colors.push(c1);
+            colors.push(c2);
+        }
+    }
+
+    fn push_tri_smooth(&mut self, verts: [Vertex; 3], normals: [Vec3; 3], outward: Vec3) {
+        self.push_tri_smooth_bary(verts, normals, TRI_BARY, outward);
+    }
+
+    fn push_quad_smooth(&mut self, verts: [Vertex; 4], normals: [Vec3; 4], outward: Vec3) {
+        let [a, b, c, d] = verts;
+        let [na, nb, nc, nd] = normals;
+        self.push_tri_smooth_bary([a, b, c], [na, nb, nc], QUAD_TRI1_BARY, outward);
+        self.push_tri_smooth_bary([a, c, d], [na, nc, nd], QUAD_TRI2_BARY, outward);
+    }
+
     fn push_tri(&mut self, verts: [Vertex; 3], outward: Vec3) {
         self.push_tri_bary(verts, TRI_BARY, outward);
     }
@@ -458,8 +499,10 @@ fn subdivided_icosphere_mesh(subdivisions: u32, with_barycentric: bool) -> Mesh 
 
     for [a, b, c] in tris {
         let outward = (a + b + c).normalize_or_zero();
-        builder.push_tri(
+        builder.push_tri_smooth_bary(
             [(a, sphere_uv(a)), (b, sphere_uv(b)), (c, sphere_uv(c))],
+            [a.normalize(), b.normalize(), c.normalize()],
+            TRI_BARY,
             outward,
         );
     }
@@ -879,28 +922,42 @@ pub fn crystal_splinter_mesh() -> Mesh {
 }
 
 pub fn thruster_plume_mesh() -> Mesh {
-    const SIDES: usize = 16;
+    const SIDES: usize = 24;
     const RINGS: [(f32, f32); 5] = [
-        (0.46, 0.0),
-        (0.98, 0.12),
-        (0.76, 0.36),
-        (0.42, 0.68),
-        (0.16, 0.88),
+        (0.44, 0.00),
+        (0.56, 0.10),
+        (0.36, 0.38),
+        (0.15, 0.72),
+        (0.00, 1.00),
     ];
-    let base_center = Vec3::ZERO;
     let tip = Vec3::Y;
 
     let mut dirs = [Vec2::ZERO; SIDES];
-    let mut ring_pts = [[Vec3::ZERO; SIDES]; RINGS.len()];
+    let mut ring_pts = [[Vec3::ZERO; SIDES]; RINGS.len() - 1];
+    let mut ring_slope = [(1.0_f32, 0.0_f32); RINGS.len()];
+    for (ri, slot) in ring_slope.iter_mut().enumerate() {
+        let prev = ri.saturating_sub(1);
+        let next = (ri + 1).min(RINGS.len() - 1);
+        let dr = RINGS[next].0 - RINGS[prev].0;
+        let dy = RINGS[next].1 - RINGS[prev].1;
+        let len = (dr * dr + dy * dy).sqrt().max(1e-5);
+        *slot = (dy / len, -dr / len);
+    }
+
     for i in 0..SIDES {
         let theta = i as f32 * TAU / SIDES as f32;
         dirs[i] = Vec2::new(theta.cos(), theta.sin());
-        for (ri, &(r, y)) in RINGS.iter().enumerate() {
+        for (ri, &(r, y)) in RINGS.iter().take(RINGS.len() - 1).enumerate() {
             ring_pts[ri][i] = Vec3::new(dirs[i].x * r, y, dirs[i].y * r);
         }
     }
 
-    let mut builder = FlatMeshBuilder::with_triangle_capacity(SIDES * (RINGS.len() * 2));
+    let slope_normal = |dir: Vec2, ri: usize| {
+        let (nr, ny) = ring_slope[ri];
+        Vec3::new(dir.x * nr, ny, dir.y * nr).normalize()
+    };
+
+    let mut builder = FlatMeshBuilder::with_triangle_capacity(SIDES * ((RINGS.len() - 2) * 2 + 1));
     for i in 0..SIDES {
         let next = (i + 1) % SIDES;
         let u0 = i as f32 / SIDES as f32;
@@ -909,37 +966,37 @@ pub fn thruster_plume_mesh() -> Mesh {
         let mid_dir = (dirs[i] + dirs[next]).normalize_or_zero();
         let radial = Vec3::new(mid_dir.x, 0.0, mid_dir.y);
 
-        builder.push_tri(
-            [
-                (base_center, [u_mid, 0.0]),
-                (ring_pts[0][next], [u1, 0.0]),
-                (ring_pts[0][i], [u0, 0.0]),
-            ],
-            -Vec3::Y,
-        );
-
-        for band in 0..(RINGS.len() - 1) {
+        for band in 0..(RINGS.len() - 2) {
             let v0 = RINGS[band].1;
             let v1 = RINGS[band + 1].1;
-            builder.push_quad(
+            let n00 = slope_normal(dirs[i], band);
+            let n10 = slope_normal(dirs[next], band);
+            let n11 = slope_normal(dirs[next], band + 1);
+            let n01 = slope_normal(dirs[i], band + 1);
+            builder.push_quad_smooth(
                 [
                     (ring_pts[band][i], [u0, v0]),
                     (ring_pts[band][next], [u1, v0]),
                     (ring_pts[band + 1][next], [u1, v1]),
                     (ring_pts[band + 1][i], [u0, v1]),
                 ],
+                [n00, n10, n11, n01],
                 radial,
             );
         }
 
-        let last = RINGS.len() - 1;
+        let last = RINGS.len() - 2;
+        let n0 = slope_normal(dirs[i], last);
+        let n1 = slope_normal(dirs[next], last);
+        let n_tip = slope_normal(mid_dir, RINGS.len() - 1);
         let tip_out = (radial + Vec3::Y * 0.35).normalize();
-        builder.push_tri(
+        builder.push_tri_smooth(
             [
                 (ring_pts[last][i], [u0, RINGS[last].1]),
                 (ring_pts[last][next], [u1, RINGS[last].1]),
                 (tip, [u_mid, 1.0]),
             ],
+            [n0, n1, n_tip],
             tip_out,
         );
     }
@@ -994,8 +1051,56 @@ mod tests {
         }
     }
 
-    fn assert_valid_barycentric_mesh(mesh: &Mesh, min_tris: usize) {
-        assert_valid_flat_mesh(mesh, min_tris);
+    fn assert_valid_smooth_mesh(mesh: &Mesh, min_tris: usize) {
+        let Some(VertexAttributeValues::Float32x3(positions)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("missing positions");
+        };
+        let Some(VertexAttributeValues::Float32x3(normals)) =
+            mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
+        else {
+            panic!("missing normals");
+        };
+        let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+        else {
+            panic!("missing uvs");
+        };
+
+        assert_eq!(positions.len(), normals.len());
+        assert_eq!(positions.len(), uvs.len());
+        assert_eq!(positions.len() % 3, 0);
+        assert!(positions.len() / 3 >= min_tris);
+
+        let mut has_varying_normals = false;
+        for tri in 0..(positions.len() / 3) {
+            let base = tri * 3;
+            let n0 = Vec3::from_array(normals[base]);
+            let n1 = Vec3::from_array(normals[base + 1]);
+            let n2 = Vec3::from_array(normals[base + 2]);
+            for n in [n0, n1, n2] {
+                assert!((n.length() - 1.0).abs() < 1e-4, "non-unit normal {n:?}");
+            }
+            if (n0 - n1).length() > 1e-3 || (n0 - n2).length() > 1e-3 {
+                has_varying_normals = true;
+            }
+
+            for v in 0..3 {
+                let uv = uvs[base + v];
+                assert!(uv[0].is_finite() && uv[1].is_finite());
+                assert!(
+                    (-1e-4..=1.0001).contains(&uv[1]),
+                    "uv.y out of range: {uv:?}"
+                );
+            }
+        }
+        assert!(
+            has_varying_normals,
+            "expected smooth varying vertex normals"
+        );
+    }
+
+    fn assert_valid_barycentric_colors(mesh: &Mesh) {
         let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
         else {
             panic!("missing barycentric vertex colors");
@@ -1016,6 +1121,16 @@ mod tests {
         }
     }
 
+    fn assert_valid_barycentric_mesh(mesh: &Mesh, min_tris: usize) {
+        assert_valid_flat_mesh(mesh, min_tris);
+        assert_valid_barycentric_colors(mesh);
+    }
+
+    fn assert_valid_smooth_barycentric_mesh(mesh: &Mesh, min_tris: usize) {
+        assert_valid_smooth_mesh(mesh, min_tris);
+        assert_valid_barycentric_colors(mesh);
+    }
+
     #[test]
     fn procedural_crystal_and_portal_meshes_have_valid_flat_normals_and_uvs() {
         let shard = crystal_shard_mesh();
@@ -1031,7 +1146,7 @@ mod tests {
     #[test]
     fn hero_ship_hardware_and_geodesic_meshes_are_valid() {
         let dome = geodesic_dome_mesh();
-        assert_valid_barycentric_mesh(&dome, 80);
+        assert_valid_smooth_barycentric_mesh(&dome, 80);
 
         let dish = parabolic_dish_mesh();
         assert_valid_barycentric_mesh(&dish, 80);
@@ -1058,6 +1173,6 @@ mod tests {
         assert_valid_flat_mesh(&splinter, 20);
 
         let plume = thruster_plume_mesh();
-        assert_valid_flat_mesh(&plume, 64);
+        assert_valid_smooth_mesh(&plume, 64);
     }
 }

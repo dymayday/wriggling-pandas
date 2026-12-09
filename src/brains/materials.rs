@@ -3,7 +3,7 @@ use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::pbr::{MATERIAL_BIND_GROUP_INDEX, MaterialPipeline, MaterialPipelineKey};
 use bevy::prelude::*;
 use bevy::render::render_resource::{
-    AsBindGroup, Face, RenderPipelineDescriptor, SpecializedMeshPipelineError,
+    AsBindGroup, CompareFunction, Face, RenderPipelineDescriptor, SpecializedMeshPipelineError,
 };
 use bevy::shader::ShaderRef;
 
@@ -18,6 +18,7 @@ const THRUSTER_PLUME_SHADER: Handle<Shader> = uuid_handle!("5d8a2c14-3e71-4b9f-9
 const BRASS_SHADER: Handle<Shader> = uuid_handle!("6f3b9e21-8c42-4a7d-b513-9e2a6f8c1d40");
 const NEURAL_ORB_SHADER: Handle<Shader> = uuid_handle!("3c7a1f48-9e25-4d6b-8a14-5f9e2b7c4a83");
 const SMOKE_PUFF_SHADER: Handle<Shader> = uuid_handle!("a41d8c62-5b37-4e91-9f08-2c6b4e8d1a75");
+const PLASMA_BEAM_SHADER: Handle<Shader> = uuid_handle!("c7f2a841-9d03-4e6b-8a52-1f9c4e7b3a60");
 
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 pub struct NebulaSkyMaterial {
@@ -286,15 +287,18 @@ pub struct ThrusterPlumeMaterial {
     pub tail_color: LinearRgba,
     #[uniform(0)]
     pub params: Vec4,
+    #[uniform(0)]
+    pub flow: Vec4,
 }
 
 impl Default for ThrusterPlumeMaterial {
     fn default() -> Self {
         Self {
-            core_color: LinearRgba::rgb(4.4, 7.6, 9.6),
-            mid_color: LinearRgba::rgb(0.32, 3.8, 6.8),
-            tail_color: LinearRgba::rgb(0.06, 0.85, 2.8),
-            params: Vec4::new(1.15, 0.75, 0.28, 0.65),
+            core_color: LinearRgba::rgb(0.45, 2.2, 3.6),
+            mid_color: LinearRgba::rgb(0.08, 1.35, 3.1),
+            tail_color: LinearRgba::rgb(0.02, 0.32, 1.45),
+            params: Vec4::new(1.15, 2.6, 0.24, 0.72),
+            flow: Vec4::new(0.0, 0.72, 0.0, 0.0),
         }
     }
 }
@@ -322,7 +326,7 @@ impl Material for ThrusterPlumeMaterial {
         _layout: &MeshVertexBufferLayoutRef,
         _key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        descriptor.primitive.cull_mode = None;
+        descriptor.primitive.cull_mode = Some(Face::Back);
         if let Some(depth_stencil) = descriptor.depth_stencil.as_mut() {
             depth_stencil.depth_write_enabled = Some(false);
         }
@@ -459,6 +463,58 @@ impl Material for SmokePuffMaterial {
     }
 }
 
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct PlasmaBeamMaterial {
+    #[uniform(0)]
+    pub core_color: LinearRgba,
+    #[uniform(0)]
+    pub sheath_color: LinearRgba,
+    #[uniform(0)]
+    pub params: Vec4,
+}
+
+impl Default for PlasmaBeamMaterial {
+    fn default() -> Self {
+        Self {
+            core_color: LinearRgba::rgb(16.0, 10.5, 15.5),
+            sheath_color: LinearRgba::rgb(9.5, 0.8, 8.8),
+            params: Vec4::new(1.0, 2.8, 1.35, 0.0),
+        }
+    }
+}
+
+impl Material for PlasmaBeamMaterial {
+    fn fragment_shader() -> ShaderRef {
+        PLASMA_BEAM_SHADER.into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Add
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn specialize(
+        _pipeline: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        descriptor.primitive.cull_mode = Some(Face::Back);
+        if let Some(depth_stencil) = descriptor.depth_stencil.as_mut() {
+            depth_stencil.depth_write_enabled = Some(false);
+            depth_stencil.depth_compare = Some(CompareFunction::Always);
+        }
+        Ok(())
+    }
+}
+
 pub fn register_materials(app: &mut App) {
     if app.is_plugin_added::<AssetPlugin>() {
         if let Some(mut shaders) = app.world_mut().get_resource_mut::<Assets<Shader>>() {
@@ -525,6 +581,13 @@ pub fn register_materials(app: &mut App) {
                     "wriggling_pandas/brains/shaders/smoke_puff.wgsl",
                 ),
             );
+            let _ = shaders.insert(
+                PLASMA_BEAM_SHADER.id(),
+                Shader::from_wgsl(
+                    include_str!("shaders/plasma_beam.wgsl"),
+                    "wriggling_pandas/brains/shaders/plasma_beam.wgsl",
+                ),
+            );
         }
         app.add_plugins((
             MaterialPlugin::<NebulaSkyMaterial>::default(),
@@ -536,6 +599,7 @@ pub fn register_materials(app: &mut App) {
             MaterialPlugin::<MetallicBrassMaterial>::default(),
             MaterialPlugin::<NeuralOrbMaterial>::default(),
             MaterialPlugin::<SmokePuffMaterial>::default(),
+            MaterialPlugin::<PlasmaBeamMaterial>::default(),
         ));
     } else {
         app.init_resource::<Assets<NebulaSkyMaterial>>()
@@ -546,6 +610,7 @@ pub fn register_materials(app: &mut App) {
             .init_resource::<Assets<ThrusterPlumeMaterial>>()
             .init_resource::<Assets<MetallicBrassMaterial>>()
             .init_resource::<Assets<NeuralOrbMaterial>>()
-            .init_resource::<Assets<SmokePuffMaterial>>();
+            .init_resource::<Assets<SmokePuffMaterial>>()
+            .init_resource::<Assets<PlasmaBeamMaterial>>();
     }
 }

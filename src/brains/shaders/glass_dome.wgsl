@@ -30,10 +30,19 @@ struct GlassDomeUniform {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let n = normalize(in.world_normal);
+    let n_smooth = normalize(in.world_normal);
     let to_cam = view.world_position - in.world_position.xyz;
     let dist = length(to_cam);
     let v = to_cam / max(dist, 0.0001);
+
+    let raw_facet = cross(dpdx(in.world_position.xyz), dpdy(in.world_position.xyz));
+    let facet_len_sq = dot(raw_facet, raw_facet);
+    let unit_facet = select(
+        n_smooth,
+        raw_facet * inverseSqrt(max(facet_len_sq, 1e-12)),
+        facet_len_sq > 1e-10,
+    );
+    let n_facet = select(-unit_facet, unit_facet, dot(unit_facet, n_smooth) >= 0.0);
 
     let fresnel_power = mat.params.x;
     let edge_width = mat.params.y;
@@ -44,33 +53,45 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let fw = max(fwidth(min_bary), 0.0025);
     let edge = 1.0 - smoothstep(edge_width * 0.14, edge_width + fw * 0.95, min_bary);
 
-    let ndotv = clamp(abs(dot(n, v)), 0.0, 1.0);
+    let ndotv = clamp(abs(dot(n_smooth, v)), 0.0, 1.0);
     let grazing = 1.0 - ndotv;
-    let rim_gate = smoothstep(0.30, 0.90, grazing);
-    let fresnel = pow(grazing, fresnel_power) * rim_gate;
-    let razor_rim = pow(grazing, 6.0);
+    let fresnel = pow(grazing, fresnel_power);
+    let razor_rim = pow(grazing, 5.8);
 
     let key_dir = normalize(vec3<f32>(-0.48, 0.76, 0.44));
     let rim_light_dir = normalize(vec3<f32>(0.68, -0.32, -0.66));
     let key_half = normalize(key_dir + v);
     let rim_half = normalize(rim_light_dir + v);
 
-    let clearcoat = pow(max(dot(n, key_half), 0.0), 110.0) * 2.6;
-    let broad_sheen = pow(max(dot(n, key_half), 0.0), 32.0) * 0.05
-        + pow(max(dot(n, rim_half), 0.0), 32.0) * 0.03;
-    let rim_spec = pow(max(dot(n, rim_half), 0.0), 88.0) * 1.15;
+    let n_refl = normalize(mix(n_smooth, n_facet, 0.22));
+    let r_dir = reflect(-v, n_refl);
+    let sky_up = smoothstep(-0.18, 0.85, r_dir.y);
+    let sky_band = pow(clamp(1.0 - abs(r_dir.y - 0.16), 0.0, 1.0), 4.0);
+    let env_upper = vec3<f32>(0.54, 0.92, 1.18) * (0.14 + 0.56 * sky_up)
+        + vec3<f32>(0.24, 0.68, 1.02) * sky_band * 0.28;
+    let env_lower = vec3<f32>(0.66, 0.14, 0.72) * smoothstep(0.06, -0.78, r_dir.y) * 0.34;
+    let env_fresnel = 0.025 + 0.975 * pow(grazing, 2.6);
+    let env_refl = (env_upper + env_lower) * env_fresnel * 0.40;
 
-    let facet_shade = 0.24
-        + 0.76 * max(dot(n, key_dir), 0.0)
-        + 0.20 * max(dot(n, rim_light_dir), 0.0);
+    let n_glint = normalize(mix(n_smooth, n_facet, 0.26));
+    let clearcoat = pow(max(dot(n_glint, key_half), 0.0), 150.0) * 2.25;
+    let rim_glint = pow(max(dot(n_glint, rim_half), 0.0), 120.0) * 0.92;
+    let smooth_spec = pow(max(dot(n_smooth, key_half), 0.0), 96.0) * 0.95;
 
+    let shade = 0.36
+        + 0.64 * max(dot(n_smooth, key_dir), 0.0)
+        + 0.18 * max(dot(n_smooth, rim_light_dir), 0.0);
+    let body_weight = base_alpha * 0.18 + pow(grazing, 2.4) * (0.14 + base_alpha * 3.6);
+
+    let edge_atten = 0.08 + 0.82 * pow(grazing, 1.8);
     let key_tint = vec3<f32>(0.88, 0.98, 1.0);
     let rim_tint = vec3<f32>(1.0, 0.56, 0.98);
 
-    var rgb = mat.tint_color.rgb * (base_alpha * facet_shade + broad_sheen * 0.22);
-    rgb += mat.rim_color.rgb * (fresnel * rim_strength * 1.45 + razor_rim * 2.35);
-    rgb += mat.edge_color.rgb * (edge * 0.92) * (0.48 + 0.52 * fresnel);
-    rgb += key_tint * clearcoat + rim_tint * rim_spec;
+    var rgb = mat.tint_color.rgb * body_weight * shade;
+    rgb += mat.rim_color.rgb * (fresnel * rim_strength * 0.86 + razor_rim * rim_strength * 1.98);
+    rgb += env_refl;
+    rgb += mat.edge_color.rgb * edge * edge_atten * 0.56;
+    rgb += key_tint * (clearcoat + smooth_spec) + rim_tint * rim_glint;
 
     return vec4<f32>(rgb, 0.0);
 }

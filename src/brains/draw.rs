@@ -23,8 +23,8 @@ use crate::brains::arena::{
 };
 use crate::brains::materials::{
     BoundaryFieldMaterial, CrystalMaterial, GlassDomeMaterial, MetallicBrassMaterial,
-    NebulaSkyMaterial, NeuralOrbMaterial, PortalVortexMaterial, SmokePuffMaterial,
-    ThrusterPlumeMaterial, register_materials,
+    NebulaSkyMaterial, NeuralOrbMaterial, PlasmaBeamMaterial, PortalVortexMaterial,
+    SmokePuffMaterial, ThrusterPlumeMaterial, register_materials,
 };
 use crate::brains::meshes::{
     cannon_barrel_mesh, crystal_rock_base_mesh, crystal_shard_mesh, crystal_splinter_mesh,
@@ -39,8 +39,8 @@ use crate::game::Game;
 use crate::rings::RING_COLORS;
 use crate::world::World;
 
-pub const EYE: Vec3 = Vec3::new(84.0, 132.0, 560.0);
-pub const AIM: Vec3 = Vec3::new(-4.0, -6.0, 0.0);
+pub const EYE: Vec3 = Vec3::new(56.0, 136.0, 598.0);
+pub const AIM: Vec3 = Vec3::new(-20.0, -8.0, 0.0);
 pub const FIELD_OF_VIEW: f32 = 54.0_f32.to_radians();
 pub const FAR: f32 = 6000.0;
 
@@ -577,8 +577,8 @@ struct Art {
     bolt_core_mat: Handle<StandardMaterial>,
     bolt_sheath_mat: Handle<StandardMaterial>,
     bolt_tip_flare_mat: Handle<StandardMaterial>,
-    beam_core_mat: Handle<StandardMaterial>,
-    beam_sheath_mat: Handle<StandardMaterial>,
+    beam_core_mat: Handle<PlasmaBeamMaterial>,
+    beam_sheath_mat: Handle<PlasmaBeamMaterial>,
     flash_absorb: Handle<StandardMaterial>,
     flash_vital: Handle<StandardMaterial>,
     flash_core: Handle<StandardMaterial>,
@@ -592,7 +592,7 @@ struct Art {
     spark_vital: Handle<StandardMaterial>,
     spark_core: Handle<StandardMaterial>,
     spark_ember: Handle<StandardMaterial>,
-    lightning_magenta: Handle<StandardMaterial>,
+    lightning_magenta: Handle<PlasmaBeamMaterial>,
     burst_smoke_mat: Handle<SmokePuffMaterial>,
     damage_smoke_mat: Handle<SmokePuffMaterial>,
     damage_spark_mat: Handle<StandardMaterial>,
@@ -602,8 +602,7 @@ struct Art {
     trail_silver: [Handle<StandardMaterial>; FADE_TIERS],
     trail_bronze: [Handle<StandardMaterial>; FADE_TIERS],
     glass_starter: Handle<GlassDomeMaterial>,
-    glass_evolved: Handle<GlassDomeMaterial>,
-    glass_elite: Handle<GlassDomeMaterial>,
+    glass_lineages: [Handle<GlassDomeMaterial>; 4],
     dish_crystal: Handle<GlassDomeMaterial>,
     dish_crystal_excited: Handle<GlassDomeMaterial>,
     thruster_plume_outer: Handle<ThrusterPlumeMaterial>,
@@ -704,6 +703,7 @@ struct SceneAssets<'w> {
     brass_materials: ResMut<'w, Assets<MetallicBrassMaterial>>,
     orb_materials: ResMut<'w, Assets<NeuralOrbMaterial>>,
     smoke_materials: ResMut<'w, Assets<SmokePuffMaterial>>,
+    beam_materials: ResMut<'w, Assets<PlasmaBeamMaterial>>,
 }
 
 struct CrystalPalette<'a> {
@@ -817,6 +817,7 @@ fn setup(
         mut brass_materials,
         mut orb_materials,
         mut smoke_materials,
+        mut beam_materials,
     } = assets;
     art.sphere = meshes.add(Sphere::new(1.0).mesh().uv(24, 16));
     art.cylinder = meshes.add(Cylinder::new(1.0, 1.0));
@@ -965,46 +966,62 @@ fn setup(
         0.14,
     );
     art.thruster_plume_outer = thruster_materials.add(ThrusterPlumeMaterial {
-        core_color: LinearRgba::rgb(3.2, 6.8, 9.2),
-        mid_color: LinearRgba::rgb(0.28, 4.2, 7.8),
-        tail_color: LinearRgba::rgb(0.06, 1.05, 3.4),
-        params: Vec4::new(1.26, 0.72, 0.30, 0.70),
+        core_color: LinearRgba::rgb(0.62, 2.55, 3.95),
+        mid_color: LinearRgba::rgb(0.10, 1.55, 3.40),
+        tail_color: LinearRgba::rgb(0.02, 0.36, 1.62),
+        params: Vec4::new(1.26, 2.5, 0.26, 0.74),
+        flow: Vec4::new(0.0, 0.72, 0.0, 0.0),
     });
     art.thruster_plume_inner = thruster_materials.add(ThrusterPlumeMaterial {
-        core_color: LinearRgba::rgb(7.8, 11.8, 14.5),
-        mid_color: LinearRgba::rgb(0.95, 6.4, 10.2),
-        tail_color: LinearRgba::rgb(0.14, 1.85, 4.6),
-        params: Vec4::new(1.62, 0.72, 0.32, 0.72),
+        core_color: LinearRgba::rgb(2.75, 3.45, 3.85),
+        mid_color: LinearRgba::rgb(0.38, 2.35, 3.65),
+        tail_color: LinearRgba::rgb(0.05, 0.58, 1.90),
+        params: Vec4::new(1.42, 3.6, 0.24, 0.66),
+        flow: Vec4::new(0.0, 0.48, 0.0, 0.0),
     });
     art.glass_starter = glass_materials.add(GlassDomeMaterial {
-        tint_color: LinearRgba::rgb(0.04, 0.22, 0.84),
-        rim_color: LinearRgba::rgb(0.18, 0.96, 1.88),
-        edge_color: LinearRgba::rgb(0.14, 1.28, 2.05),
-        params: Vec4::new(3.2, 0.022, 0.012, 1.32),
+        tint_color: LinearRgba::rgb(0.03, 0.18, 0.72),
+        rim_color: LinearRgba::rgb(0.16, 0.82, 1.62),
+        edge_color: LinearRgba::rgb(0.12, 0.96, 1.68),
+        params: Vec4::new(3.4, 0.018, 0.010, 0.96),
     });
-    art.glass_evolved = glass_materials.add(GlassDomeMaterial {
-        tint_color: LinearRgba::rgb(0.04, 0.24, 0.88),
-        rim_color: LinearRgba::rgb(0.22, 1.08, 1.98),
-        edge_color: LinearRgba::rgb(0.18, 1.42, 2.20),
-        params: Vec4::new(3.2, 0.024, 0.014, 1.42),
-    });
-    art.glass_elite = glass_materials.add(GlassDomeMaterial {
-        tint_color: LinearRgba::rgb(0.05, 0.24, 0.88),
-        rim_color: LinearRgba::rgb(0.45, 1.08, 1.86),
-        edge_color: LinearRgba::rgb(1.85, 1.25, 0.22),
-        params: Vec4::new(3.2, 0.025, 0.014, 1.46),
-    });
+    art.glass_lineages = [
+        glass_materials.add(GlassDomeMaterial {
+            tint_color: LinearRgba::rgb(0.03, 0.22, 0.88),
+            rim_color: LinearRgba::rgb(0.20, 1.08, 2.10),
+            edge_color: LinearRgba::rgb(0.16, 1.22, 2.08),
+            params: Vec4::new(3.4, 0.022, 0.013, 1.32),
+        }),
+        glass_materials.add(GlassDomeMaterial {
+            tint_color: LinearRgba::rgb(0.02, 0.34, 0.74),
+            rim_color: LinearRgba::rgb(0.12, 1.62, 1.82),
+            edge_color: LinearRgba::rgb(0.14, 1.56, 1.88),
+            params: Vec4::new(3.4, 0.022, 0.013, 1.30),
+        }),
+        glass_materials.add(GlassDomeMaterial {
+            tint_color: LinearRgba::rgb(0.20, 0.06, 0.84),
+            rim_color: LinearRgba::rgb(1.12, 0.38, 2.08),
+            edge_color: LinearRgba::rgb(1.06, 0.46, 1.98),
+            params: Vec4::new(3.4, 0.022, 0.013, 1.34),
+        }),
+        glass_materials.add(GlassDomeMaterial {
+            tint_color: LinearRgba::rgb(0.04, 0.22, 0.82),
+            rim_color: LinearRgba::rgb(1.42, 1.18, 0.76),
+            edge_color: LinearRgba::rgb(0.88, 1.12, 1.56),
+            params: Vec4::new(3.4, 0.022, 0.013, 1.32),
+        }),
+    ];
     art.dish_crystal = glass_materials.add(GlassDomeMaterial {
-        tint_color: LinearRgba::rgb(0.06, 0.36, 1.02),
-        rim_color: LinearRgba::rgb(0.24, 1.02, 1.82),
-        edge_color: LinearRgba::rgb(0.22, 1.28, 2.02),
-        params: Vec4::new(2.8, 0.034, 0.024, 1.22),
+        tint_color: LinearRgba::rgb(0.06, 0.38, 1.08),
+        rim_color: LinearRgba::rgb(0.26, 1.08, 1.92),
+        edge_color: LinearRgba::rgb(0.24, 1.34, 2.08),
+        params: Vec4::new(2.6, 0.036, 0.088, 1.26),
     });
     art.dish_crystal_excited = glass_materials.add(GlassDomeMaterial {
-        tint_color: LinearRgba::rgb(0.16, 0.72, 1.38),
-        rim_color: LinearRgba::rgb(0.54, 1.52, 2.18),
-        edge_color: LinearRgba::rgb(0.62, 1.72, 2.35),
-        params: Vec4::new(2.5, 0.038, 0.048, 1.48),
+        tint_color: LinearRgba::rgb(0.18, 0.76, 1.44),
+        rim_color: LinearRgba::rgb(0.56, 1.58, 2.24),
+        edge_color: LinearRgba::rgb(0.64, 1.76, 2.38),
+        params: Vec4::new(2.4, 0.040, 0.155, 1.52),
     });
     art.bolt_core_mat = hdr_emissive_mat(
         &mut materials,
@@ -1023,16 +1040,16 @@ fn setup(
         Color::srgba(1.0, 0.92, 1.0, 0.98),
         LinearRgba::rgb(24.0, 12.0, 22.0),
     );
-    art.beam_core_mat = hdr_add_mat(
-        &mut materials,
-        Color::srgba(0.0, 0.0, 0.0, 1.0),
-        LinearRgba::rgb(32.0, 14.0, 29.0),
-    );
-    art.beam_sheath_mat = hdr_add_mat(
-        &mut materials,
-        Color::srgba(0.0, 0.0, 0.0, 1.0),
-        LinearRgba::rgb(18.5, 1.1, 14.8),
-    );
+    art.beam_core_mat = beam_materials.add(PlasmaBeamMaterial {
+        core_color: LinearRgba::rgb(18.0, 11.5, 17.0),
+        sheath_color: LinearRgba::rgb(10.5, 0.9, 9.6),
+        params: Vec4::new(1.0, 2.8, 1.35, 0.0),
+    });
+    art.beam_sheath_mat = beam_materials.add(PlasmaBeamMaterial {
+        core_color: LinearRgba::rgb(8.5, 0.7, 8.0),
+        sheath_color: LinearRgba::rgb(4.0, 0.14, 5.2),
+        params: Vec4::new(0.88, 2.4, 1.25, 0.0),
+    });
     art.flash_absorb = hdr_add_mat(
         &mut materials,
         Color::srgba_u8(150, 248, 255, 245),
@@ -1102,11 +1119,11 @@ fn setup(
         Color::srgba_u8(255, 162, 36, 250),
         LinearRgba::rgb(22.0, 6.2, 0.35),
     );
-    art.lightning_magenta = hdr_add_mat(
-        &mut materials,
-        Color::srgba(0.0, 0.0, 0.0, 1.0),
-        LinearRgba::rgb(22.0, 5.2, 19.5),
-    );
+    art.lightning_magenta = beam_materials.add(PlasmaBeamMaterial {
+        core_color: LinearRgba::rgb(15.5, 8.2, 16.5),
+        sheath_color: LinearRgba::rgb(8.2, 0.9, 10.2),
+        params: Vec4::new(0.95, 2.6, 1.35, 0.0),
+    });
     art.burst_smoke_mat = smoke_materials.add(SmokePuffMaterial {
         smoke_color: LinearRgba::rgb(0.014, 0.010, 0.028),
         ember_tint: LinearRgba::rgb(0.10, 0.04, 0.22),
@@ -1311,53 +1328,39 @@ fn setup(
     crystal_obstacles.clusters.clear();
     let foreground_clusters = [
         CrystalClusterSpec {
-            origin: cam_point(-356.0, -214.0, 302.0),
-            up_dir: cam_right * 0.42 + cam_up * 0.90 - cam_fwd * 0.08,
-            scale: 114.0,
-            shard_count: 6,
+            origin: cam_point(-348.0, -214.0, 292.0),
+            up_dir: cam_right * 0.56 + cam_up * 0.82 - cam_fwd * 0.12,
+            scale: 138.0,
+            shard_count: 7,
             primary_mat: 1,
         },
         CrystalClusterSpec {
-            origin: cam_point(-268.0, -246.0, 342.0),
-            up_dir: cam_right * 0.26 + cam_up * 0.96 - cam_fwd * 0.08,
-            scale: 78.0,
-            shard_count: 5,
+            origin: cam_point(-254.0, -242.0, 336.0),
+            up_dir: cam_right * 0.44 + cam_up * 0.89 - cam_fwd * 0.10,
+            scale: 98.0,
+            shard_count: 6,
             primary_mat: 0,
         },
         CrystalClusterSpec {
-            origin: cam_point(-462.0, -148.0, 416.0),
-            up_dir: cam_right * 0.28 + cam_up * 0.95 - cam_fwd * 0.06,
-            scale: 132.0,
-            shard_count: 6,
+            origin: cam_point(-452.0, -138.0, 392.0),
+            up_dir: cam_right * 0.48 + cam_up * 0.87 - cam_fwd * 0.08,
+            scale: 162.0,
+            shard_count: 7,
             primary_mat: 2,
         },
         CrystalClusterSpec {
-            origin: cam_point(348.0, -206.0, 314.0),
-            up_dir: -cam_right * 0.34 + cam_up * 0.93 - cam_fwd * 0.10,
-            scale: 92.0,
+            origin: cam_point(-404.0, -248.0, 268.0),
+            up_dir: cam_right * 0.62 + cam_up * 0.77 - cam_fwd * 0.14,
+            scale: 112.0,
             shard_count: 5,
             primary_mat: 3,
         },
         CrystalClusterSpec {
-            origin: cam_point(446.0, -142.0, 412.0),
-            up_dir: -cam_right * 0.20 + cam_up * 0.97 - cam_fwd * 0.06,
-            scale: 126.0,
-            shard_count: 6,
-            primary_mat: 0,
-        },
-        CrystalClusterSpec {
-            origin: cam_point(286.0, 194.0, 326.0),
-            up_dir: -cam_right * 0.46 - cam_up * 0.88 - cam_fwd * 0.08,
-            scale: 66.0,
+            origin: cam_point(374.0, -258.0, 382.0),
+            up_dir: -cam_right * 0.56 + cam_up * 0.81 - cam_fwd * 0.12,
+            scale: 78.0,
             shard_count: 5,
-            primary_mat: 1,
-        },
-        CrystalClusterSpec {
-            origin: cam_point(358.0, 168.0, 362.0),
-            up_dir: -cam_right * 0.38 - cam_up * 0.92 - cam_fwd * 0.06,
-            scale: 74.0,
-            shard_count: 4,
-            primary_mat: 0,
+            primary_mat: 3,
         },
     ];
     for spec in foreground_clusters {
@@ -1368,38 +1371,38 @@ fn setup(
 
     let floor_basalt_ridges: [(Vec3, Vec3, f32); 7] = [
         (
-            Vec3::new(-232.0, -184.0, 238.0),
-            Vec3::new(98.0, 46.0, 74.0),
+            Vec3::new(-248.0, -184.0, 244.0),
+            Vec3::new(106.0, 48.0, 78.0),
             0.35,
         ),
         (
-            Vec3::new(-148.0, -182.0, 256.0),
-            Vec3::new(88.0, 42.0, 68.0),
+            Vec3::new(-162.0, -182.0, 262.0),
+            Vec3::new(94.0, 44.0, 72.0),
             1.20,
         ),
         (
-            Vec3::new(-64.0, -188.0, 268.0),
-            Vec3::new(94.0, 38.0, 66.0),
+            Vec3::new(-78.0, -188.0, 272.0),
+            Vec3::new(98.0, 40.0, 68.0),
             2.15,
         ),
         (
-            Vec3::new(18.0, -190.0, 258.0),
-            Vec3::new(102.0, 36.0, 72.0),
+            Vec3::new(8.0, -190.0, 264.0),
+            Vec3::new(104.0, 38.0, 74.0),
             0.80,
         ),
         (
-            Vec3::new(104.0, -182.0, 244.0),
-            Vec3::new(92.0, 40.0, 68.0),
+            Vec3::new(96.0, -184.0, 248.0),
+            Vec3::new(94.0, 40.0, 68.0),
             2.75,
         ),
         (
-            Vec3::new(186.0, -184.0, 218.0),
-            Vec3::new(84.0, 44.0, 64.0),
+            Vec3::new(178.0, -186.0, 224.0),
+            Vec3::new(86.0, 42.0, 64.0),
             1.65,
         ),
         (
-            Vec3::new(-16.0, -202.0, 198.0),
-            Vec3::new(124.0, 42.0, 78.0),
+            Vec3::new(-32.0, -202.0, 204.0),
+            Vec3::new(130.0, 44.0, 82.0),
             0.50,
         ),
     ];
@@ -1416,44 +1419,44 @@ fn setup(
 
     let floor_ridge_clusters = [
         CrystalClusterSpec {
-            origin: Vec3::new(-244.0, -182.0, 232.0),
-            up_dir: Vec3::new(0.42, 0.88, -0.22).normalize(),
-            scale: 72.0,
-            shard_count: 5,
+            origin: Vec3::new(-258.0, -180.0, 238.0),
+            up_dir: Vec3::new(0.54, 0.82, -0.20).normalize(),
+            scale: 86.0,
+            shard_count: 6,
             primary_mat: 1,
         },
         CrystalClusterSpec {
-            origin: Vec3::new(-182.0, -178.0, 254.0),
-            up_dir: Vec3::new(0.50, 0.84, -0.20).normalize(),
-            scale: 46.0,
-            shard_count: 4,
+            origin: Vec3::new(-194.0, -176.0, 258.0),
+            up_dir: Vec3::new(0.58, 0.79, -0.18).normalize(),
+            scale: 58.0,
+            shard_count: 5,
             primary_mat: 0,
         },
         CrystalClusterSpec {
-            origin: Vec3::new(-52.0, -186.0, 266.0),
-            up_dir: Vec3::new(-0.46, 0.86, -0.22).normalize(),
-            scale: 44.0,
+            origin: Vec3::new(-64.0, -186.0, 270.0),
+            up_dir: Vec3::new(-0.48, 0.85, -0.22).normalize(),
+            scale: 46.0,
             shard_count: 4,
             primary_mat: 2,
         },
         CrystalClusterSpec {
-            origin: Vec3::new(-10.0, -184.0, 252.0),
-            up_dir: Vec3::new(0.32, 0.92, -0.22).normalize(),
-            scale: 34.0,
+            origin: Vec3::new(-16.0, -184.0, 256.0),
+            up_dir: Vec3::new(0.38, 0.90, -0.22).normalize(),
+            scale: 36.0,
             shard_count: 3,
             primary_mat: 1,
         },
         CrystalClusterSpec {
-            origin: Vec3::new(118.0, -176.0, 242.0),
-            up_dir: Vec3::new(-0.44, 0.88, -0.18).normalize(),
-            scale: 52.0,
-            shard_count: 5,
+            origin: Vec3::new(108.0, -178.0, 246.0),
+            up_dir: Vec3::new(-0.46, 0.87, -0.18).normalize(),
+            scale: 48.0,
+            shard_count: 4,
             primary_mat: 1,
         },
         CrystalClusterSpec {
-            origin: Vec3::new(172.0, -182.0, 224.0),
-            up_dir: Vec3::new(-0.56, 0.81, -0.18).normalize(),
-            scale: 40.0,
+            origin: Vec3::new(164.0, -184.0, 228.0),
+            up_dir: Vec3::new(-0.58, 0.79, -0.18).normalize(),
+            scale: 38.0,
             shard_count: 4,
             primary_mat: 3,
         },
@@ -1464,25 +1467,87 @@ fn setup(
         spawn_crystal_cluster(&mut commands, &fg_palette, spec, &mut rng);
     }
 
-    let midground_specs: [(f32, f32, f32, f32, usize, usize); 13] = [
-        (-545.0, -352.0, -295.0, 218.0, 6, 1),
-        (-610.0, -310.0, -125.0, 244.0, 6, 2),
-        (-590.0, -280.0, 55.0, 196.0, 5, 0),
-        (-478.0, -368.0, -455.0, 228.0, 5, 1),
-        (-685.0, -258.0, -245.0, 252.0, 6, 0),
-        (-405.0, -392.0, -565.0, 208.0, 5, 2),
-        (-530.0, -295.0, 210.0, 178.0, 5, 1),
-        (515.0, -365.0, -340.0, 192.0, 5, 3),
-        (612.0, -328.0, -165.0, 230.0, 6, 0),
-        (560.0, -275.0, 35.0, 184.0, 5, 1),
-        (445.0, -388.0, -505.0, 214.0, 5, 3),
-        (672.0, -292.0, -280.0, 236.0, 6, 2),
-        (508.0, -312.0, 195.0, 172.0, 4, 0),
+    let midground_specs: [(Vec3, Vec3, f32, usize, usize); 11] = [
+        (
+            Vec3::new(-535.0, -330.0, -265.0),
+            Vec3::new(0.46, 0.87, 0.16),
+            258.0,
+            7,
+            1,
+        ),
+        (
+            Vec3::new(-605.0, -285.0, -105.0),
+            Vec3::new(0.54, 0.83, -0.14),
+            274.0,
+            7,
+            2,
+        ),
+        (
+            Vec3::new(-575.0, -262.0, 75.0),
+            Vec3::new(0.42, 0.88, -0.22),
+            224.0,
+            6,
+            0,
+        ),
+        (
+            Vec3::new(-462.0, -350.0, -435.0),
+            Vec3::new(0.38, 0.91, 0.18),
+            246.0,
+            6,
+            1,
+        ),
+        (
+            Vec3::new(-675.0, -238.0, -235.0),
+            Vec3::new(0.58, 0.80, 0.12),
+            286.0,
+            7,
+            0,
+        ),
+        (
+            Vec3::new(-385.0, -378.0, -545.0),
+            Vec3::new(0.36, 0.92, 0.16),
+            222.0,
+            5,
+            2,
+        ),
+        (
+            Vec3::new(-508.0, -278.0, 215.0),
+            Vec3::new(0.52, 0.83, -0.18),
+            204.0,
+            6,
+            1,
+        ),
+        (
+            Vec3::new(565.0, -398.0, -375.0),
+            Vec3::new(-0.46, 0.87, 0.16),
+            168.0,
+            5,
+            3,
+        ),
+        (
+            Vec3::new(665.0, -365.0, -175.0),
+            Vec3::new(-0.56, 0.82, -0.12),
+            188.0,
+            5,
+            0,
+        ),
+        (
+            Vec3::new(595.0, -352.0, 55.0),
+            Vec3::new(-0.52, 0.84, -0.18),
+            154.0,
+            4,
+            1,
+        ),
+        (
+            Vec3::new(498.0, -412.0, -545.0),
+            Vec3::new(-0.38, 0.91, 0.16),
+            174.0,
+            4,
+            3,
+        ),
     ];
-    for (x, y, z, scale, shard_count, primary_mat) in midground_specs {
-        let origin = Vec3::new(x, y, z);
-        let inward = Vec3::new(-x, 0.0, -z).normalize_or_zero();
-        let up_dir = (Vec3::Y + inward * rng.random_range(0.08..0.24)).normalize();
+    for (origin, up_raw, scale, shard_count, primary_mat) in midground_specs {
+        let up_dir = up_raw.normalize();
         let center = origin + up_dir * (scale * 0.55);
         crystal_obstacles.clusters.push((center, scale * 0.85));
         spawn_crystal_cluster(
@@ -1499,25 +1564,87 @@ fn setup(
         );
     }
 
-    let far_specs: [(f32, f32, f32, f32, usize, usize); 13] = [
-        (-960.0, -425.0, -1040.0, 435.0, 5, 0),
-        (-745.0, -470.0, -1180.0, 395.0, 4, 2),
-        (-555.0, -495.0, -985.0, 355.0, 5, 1),
-        (-360.0, -520.0, -1240.0, 340.0, 4, 0),
-        (-195.0, -565.0, -1340.0, 305.0, 4, 2),
-        (115.0, -575.0, -1310.0, 290.0, 4, 1),
-        (310.0, -515.0, -1060.0, 348.0, 5, 3),
-        (485.0, -478.0, -1210.0, 388.0, 4, 0),
-        (685.0, -445.0, -960.0, 415.0, 5, 1),
-        (880.0, -415.0, -1150.0, 448.0, 5, 3),
-        (-835.0, -455.0, -1350.0, 410.0, 4, 1),
-        (565.0, -500.0, -1370.0, 368.0, 4, 2),
-        (-420.0, -490.0, -1120.0, 375.0, 4, 3),
+    let far_specs: [(Vec3, Vec3, f32, usize, usize); 11] = [
+        (
+            Vec3::new(-950.0, -405.0, -1020.0),
+            Vec3::new(0.38, 0.92, 0.08),
+            475.0,
+            6,
+            0,
+        ),
+        (
+            Vec3::new(-740.0, -445.0, -1160.0),
+            Vec3::new(0.32, 0.94, 0.10),
+            430.0,
+            5,
+            2,
+        ),
+        (
+            Vec3::new(-545.0, -475.0, -970.0),
+            Vec3::new(0.42, 0.90, 0.08),
+            390.0,
+            5,
+            1,
+        ),
+        (
+            Vec3::new(-355.0, -505.0, -1220.0),
+            Vec3::new(0.28, 0.95, 0.08),
+            365.0,
+            5,
+            0,
+        ),
+        (
+            Vec3::new(-825.0, -430.0, -1320.0),
+            Vec3::new(0.34, 0.93, 0.10),
+            445.0,
+            5,
+            1,
+        ),
+        (
+            Vec3::new(-415.0, -475.0, -1100.0),
+            Vec3::new(0.36, 0.93, 0.06),
+            405.0,
+            5,
+            3,
+        ),
+        (
+            Vec3::new(-185.0, -555.0, -1330.0),
+            Vec3::new(0.24, 0.96, 0.08),
+            315.0,
+            4,
+            2,
+        ),
+        (
+            Vec3::new(265.0, -565.0, -1180.0),
+            Vec3::new(-0.34, 0.93, 0.08),
+            275.0,
+            4,
+            3,
+        ),
+        (
+            Vec3::new(515.0, -525.0, -1260.0),
+            Vec3::new(-0.42, 0.90, 0.08),
+            305.0,
+            4,
+            0,
+        ),
+        (
+            Vec3::new(745.0, -495.0, -1040.0),
+            Vec3::new(-0.46, 0.88, 0.08),
+            330.0,
+            4,
+            1,
+        ),
+        (
+            Vec3::new(925.0, -470.0, -1220.0),
+            Vec3::new(-0.38, 0.92, 0.08),
+            345.0,
+            4,
+            3,
+        ),
     ];
-    for (x, y, z, scale, shard_count, primary_mat) in far_specs {
-        let side = x.signum();
-        let origin = Vec3::new(x, y, z);
-        let up_dir = Vec3::new(-side * rng.random_range(0.03..0.12), 1.0, 0.04).normalize();
+    for (origin, up_raw, scale, shard_count, primary_mat) in far_specs {
+        let up_dir = up_raw.normalize();
         spawn_crystal_cluster(
             &mut commands,
             &far_palette,
@@ -1860,13 +1987,10 @@ fn spawn_ship_entity(commands: &mut Commands, art: &Art, slot: usize, ship: &Shi
     let hull = &ship.hull;
     let is_evolved =
         !hull.hidden_pods.is_empty() || !hull.gyros.is_empty() || !hull.forward_links.is_empty();
-    let complexity = hull_complexity(hull);
     let glass = if !is_evolved {
         art.glass_starter.clone()
-    } else if complexity >= 8 {
-        art.glass_elite.clone()
     } else {
-        art.glass_evolved.clone()
+        art.glass_lineages[slot % art.glass_lineages.len()].clone()
     };
     let frame_mat = if is_evolved {
         art.brass_metal.clone()
@@ -2065,21 +2189,21 @@ fn spawn_ship_entity(commands: &mut Commands, art: &Art, slot: usize, ship: &Shi
                                 NotShadowCaster,
                             ));
 
-                            let plume_base = nozzle_pos + Vec3::Z * 0.65;
+                            let plume_base = nozzle_pos + Vec3::Z * 0.90;
                             let phase = slot as f32 * 1.3 + side_idx as f32 * 2.1;
                             root.spawn((
                                 ThrusterMesh {
                                     slot,
                                     base_offset: plume_base,
-                                    width_scale: 2.15,
-                                    length_scale: 1.78,
+                                    width_scale: 1.85,
+                                    length_scale: 1.55,
                                     phase,
                                 },
                                 Mesh3d(art.thruster_plume.clone()),
                                 MeshMaterial3d(art.thruster_plume_outer.clone()),
                                 Transform::from_translation(plume_base)
                                     .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
-                                    .with_scale(Vec3::new(2.15, 16.5, 2.15)),
+                                    .with_scale(Vec3::new(1.85, 14.5, 1.85)),
                                 Visibility::Inherited,
                                 NotShadowCaster,
                             ));
@@ -2087,15 +2211,15 @@ fn spawn_ship_entity(commands: &mut Commands, art: &Art, slot: usize, ship: &Shi
                                 ThrusterMesh {
                                     slot,
                                     base_offset: plume_base,
-                                    width_scale: 1.12,
-                                    length_scale: 1.18,
+                                    width_scale: 0.92,
+                                    length_scale: 1.08,
                                     phase: phase + 0.9,
                                 },
                                 Mesh3d(art.thruster_plume.clone()),
                                 MeshMaterial3d(art.thruster_plume_inner.clone()),
                                 Transform::from_translation(plume_base)
                                     .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
-                                    .with_scale(Vec3::new(1.12, 11.4, 1.12)),
+                                    .with_scale(Vec3::new(0.92, 10.2, 0.92)),
                                 Visibility::Inherited,
                                 NotShadowCaster,
                             ));
@@ -2165,21 +2289,21 @@ fn spawn_ship_entity(commands: &mut Commands, art: &Art, slot: usize, ship: &Shi
                             NotShadowCaster,
                         ));
 
-                        let plume_base = nozzle_pos + Vec3::Z * 0.58;
+                        let plume_base = nozzle_pos + Vec3::Z * 0.80;
                         let phase = slot as f32 * 1.3;
                         root.spawn((
                             ThrusterMesh {
                                 slot,
                                 base_offset: plume_base,
-                                width_scale: 1.82,
-                                length_scale: 1.48,
+                                width_scale: 1.55,
+                                length_scale: 1.28,
                                 phase,
                             },
                             Mesh3d(art.thruster_plume.clone()),
                             MeshMaterial3d(art.thruster_plume_outer.clone()),
                             Transform::from_translation(plume_base)
                                 .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
-                                .with_scale(Vec3::new(1.82, 14.0, 1.82)),
+                                .with_scale(Vec3::new(1.55, 12.2, 1.55)),
                             Visibility::Inherited,
                             NotShadowCaster,
                         ));
@@ -2187,15 +2311,15 @@ fn spawn_ship_entity(commands: &mut Commands, art: &Art, slot: usize, ship: &Shi
                             ThrusterMesh {
                                 slot,
                                 base_offset: plume_base,
-                                width_scale: 0.94,
-                                length_scale: 0.98,
+                                width_scale: 0.76,
+                                length_scale: 0.88,
                                 phase: phase + 0.9,
                             },
                             Mesh3d(art.thruster_plume.clone()),
                             MeshMaterial3d(art.thruster_plume_inner.clone()),
                             Transform::from_translation(plume_base)
                                 .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
-                                .with_scale(Vec3::new(0.94, 9.2, 0.94)),
+                                .with_scale(Vec3::new(0.76, 8.2, 0.76)),
                             Visibility::Inherited,
                             NotShadowCaster,
                         ));
@@ -2365,6 +2489,8 @@ fn sync_boundary(
     mut boundaries: Query<&mut Transform, BoundaryFilter>,
     mut boundary_materials: ResMut<Assets<BoundaryFieldMaterial>>,
     mut vortex_materials: ResMut<Assets<PortalVortexMaterial>>,
+    mut thruster_materials: ResMut<Assets<ThrusterPlumeMaterial>>,
+    mut beam_materials: ResMut<Assets<PlasmaBeamMaterial>>,
 ) {
     let radius = game.world.current_radius.max(1.0);
     let scale = Vec3::splat(radius);
@@ -2383,6 +2509,24 @@ fn sync_boundary(
 
     if let Some(mut mat) = vortex_materials.get_mut(&art.portal_vortex_mat) {
         mat.params.x = game.world.tick as f32 * 0.035;
+    }
+
+    let plume_time = game.world.tick as f32 * 0.16;
+    for handle in [&art.thruster_plume_outer, &art.thruster_plume_inner] {
+        if let Some(mut mat) = thruster_materials.get_mut(handle) {
+            mat.flow.x = plume_time;
+        }
+    }
+
+    let beam_time = game.world.tick as f32 * 0.24;
+    for handle in [
+        &art.beam_core_mat,
+        &art.beam_sheath_mat,
+        &art.lightning_magenta,
+    ] {
+        if let Some(mut mat) = beam_materials.get_mut(handle) {
+            mat.params.w = beam_time;
+        }
     }
 }
 
@@ -3439,7 +3583,7 @@ fn sync_vfx_lightning(
         &LightningSegment,
         &mut Transform,
         &mut Visibility,
-        &mut MeshMaterial3d<StandardMaterial>,
+        &mut MeshMaterial3d<PlasmaBeamMaterial>,
     )>,
 ) {
     let nebula = &game.world;
@@ -4065,6 +4209,16 @@ fn hero_camera_pose(
     (best_eye, up)
 }
 
+fn point_to_segment_distance_2d(p: Vec2, a: Vec2, b: Vec2) -> f32 {
+    let ab = b - a;
+    let len_sq = ab.length_squared();
+    if len_sq < 1e-6 {
+        return p.distance(a);
+    }
+    let t = ((p - a).dot(ab) / len_sq).clamp(0.0, 1.0);
+    p.distance(a + ab * t)
+}
+
 fn impact_beam_camera_pose(
     attacker_slot: usize,
     attacker_muzzle: Vec3,
@@ -4075,7 +4229,7 @@ fn impact_beam_camera_pose(
 ) -> (Vec3, Vec3) {
     let mid = (attacker_muzzle + target_pos) * 0.5;
     let span = attacker_muzzle.distance(target_pos);
-    let dist = (span * 0.92 + 68.0).clamp(84.0, 152.0);
+    let dist = (span * 1.08 + 88.0).clamp(112.0, 186.0);
     let beam_dir = unit_or_zero(target_pos - attacker_muzzle);
     let horiz_beam = Vec3::new(beam_dir.x, 0.0, beam_dir.z);
     let side_base = if horiz_beam.length_squared() > 1e-4 {
@@ -4086,34 +4240,41 @@ fn impact_beam_camera_pose(
     let attacker_pos = ships
         .get(attacker_slot)
         .map_or(attacker_muzzle, |ship| ship.pos);
+    let portal_center = Vec3::new(0.0, -148.0, -405.0);
     let clearance_sq = IMPACT_SHIP_CLEARANCE * IMPACT_SHIP_CLEARANCE;
-    let ray_clearance_sq = 26.0 * 26.0;
-    let mut best_eye = mid + side_base * dist + Vec3::Y * 34.0;
+    let ray_clearance_sq = 28.0 * 28.0;
+    let mut best_eye = mid + side_base * dist + Vec3::Y * 36.0;
     let mut best_score = f32::NEG_INFINITY;
 
     for side in [1.0_f32, -1.0] {
-        for yaw in [0.0_f32, 0.24, -0.24, 0.48, -0.48] {
-            for elev in [34.0_f32, 28.0, 42.0] {
+        for yaw in [0.0_f32, 0.22, -0.22, 0.44, -0.44, 0.66, -0.66] {
+            for elev in [36.0_f32, 24.0, 48.0, 14.0] {
                 let horiz_r = (dist * dist - elev * elev).max(36.0 * 36.0).sqrt();
                 let radial = Quat::from_rotation_y(yaw) * (side_base * side);
                 let candidate = mid + radial * horiz_r + Vec3::Y * elev;
                 let seg = mid - candidate;
                 let seg_len_sq = seg.length_squared().max(1.0);
 
-                let Some(atk_ndc) = project_ndc(attacker_pos, candidate, mid) else {
+                let Some((atk_ndc, _)) = project_ndc_with_up(attacker_pos, candidate, mid, Vec3::Y)
+                else {
                     continue;
                 };
-                let Some(muz_ndc) = project_ndc(attacker_muzzle, candidate, mid) else {
+                let Some((muz_ndc, muz_depth)) =
+                    project_ndc_with_up(attacker_muzzle, candidate, mid, Vec3::Y)
+                else {
                     continue;
                 };
-                let Some(tgt_ndc) = project_ndc(target_pos, candidate, mid) else {
+                let Some((tgt_ndc, tgt_depth)) =
+                    project_ndc_with_up(target_pos, candidate, mid, Vec3::Y)
+                else {
                     continue;
                 };
+                let beam_max_depth = muz_depth.max(tgt_depth) + 32.0;
 
-                let mut score = (atk_ndc.x - tgt_ndc.x).abs() * 2000.0
-                    + (atk_ndc.y - tgt_ndc.y).abs() * 500.0
-                    - yaw.abs() * 350.0
-                    - (elev - 34.0).abs() * 8.0;
+                let mut score = atk_ndc.distance(tgt_ndc) * 2200.0
+                    + (atk_ndc.x - tgt_ndc.x).abs() * 600.0
+                    - yaw.abs() * 280.0
+                    - (elev - 36.0).abs() * 7.0;
 
                 for ndc in [atk_ndc, muz_ndc, tgt_ndc] {
                     if ndc.x.abs() > 0.72 || ndc.y.abs() > 0.68 {
@@ -4122,6 +4283,15 @@ fn impact_beam_camera_pose(
                     if in_hud_margin(ndc) {
                         score -= 50_000.0;
                     }
+                }
+
+                if let Some((portal_ndc, _)) =
+                    project_ndc_with_up(portal_center, candidate, mid, Vec3::Y)
+                    && portal_ndc.x.abs() < 0.76
+                    && portal_ndc.y.abs() < 0.68
+                    && !in_hud_margin(portal_ndc)
+                {
+                    score += 1_500.0;
                 }
 
                 for (slot, ship) in ships.iter().enumerate() {
@@ -4134,17 +4304,44 @@ fn impact_beam_camera_pose(
                         score -= 30_000.0 + (clearance_sq - eye_d2);
                     }
                     let t = to_ship.dot(seg) / seg_len_sq;
-                    if (0.0..0.75).contains(&t) {
+                    if (0.0..0.78).contains(&t) {
                         let closest = candidate + seg * t;
                         let ray_d2 = ship.pos.distance_squared(closest);
                         if ray_d2 < ray_clearance_sq {
                             score -= 22_000.0 + (ray_clearance_sq - ray_d2);
                         }
                     }
-                    if let Some(ndc) = project_ndc(ship.pos, candidate, mid)
-                        && in_hud_margin(ndc)
+                    if let Some((ndc, depth)) =
+                        project_ndc_with_up(ship.pos, candidate, mid, Vec3::Y)
                     {
-                        score -= 8_000.0;
+                        if in_hud_margin(ndc) {
+                            score -= 8_000.0;
+                        }
+                        if depth < beam_max_depth {
+                            let beam_ndc_dist = point_to_segment_distance_2d(ndc, muz_ndc, tgt_ndc);
+                            if beam_ndc_dist < 0.26 {
+                                let depth_weight = if depth < muz_depth.min(tgt_depth) {
+                                    1.45
+                                } else {
+                                    1.0
+                                };
+                                score -= 24_000.0 * depth_weight * (1.0 - beam_ndc_dist / 0.26);
+                            }
+                            let atk_d = ndc.distance(atk_ndc);
+                            if atk_d < 0.20 {
+                                score -= 12_000.0 * (1.0 - atk_d / 0.20);
+                            }
+                            let tgt_d = ndc.distance(tgt_ndc);
+                            if tgt_d < 0.20 {
+                                score -= 12_000.0 * (1.0 - tgt_d / 0.20);
+                            }
+                        }
+                        if depth < dist * 1.15
+                            && (ndc.x.abs() > 0.80 && ndc.x.abs() < 1.14
+                                || ndc.y.abs() > 0.78 && ndc.y.abs() < 1.14)
+                        {
+                            score -= 4_500.0;
+                        }
                     }
                 }
 
@@ -4278,8 +4475,21 @@ fn sync_bench_camera(
                     ) && nebula.tick.saturating_sub(ev.tick) <= BEAM_LIFETIME
                 })
                 .max_by_key(|ev| {
-                    let has_close_attacker = impact_event_attacker_muzzle(nebula, ev).is_some();
-                    (has_close_attacker, event_priority(ev.kind), ev.tick, ev.id)
+                    let span_info = impact_event_attacker_muzzle(nebula, ev)
+                        .map(|(_, muzzle)| muzzle.distance(ev.pos));
+                    let span_tier: u8 = match span_info {
+                        Some(d) if (48.0..=155.0).contains(&d) => 2,
+                        Some(d) if d >= 24.0 => 1,
+                        _ => 0,
+                    };
+                    let has_close_attacker = span_info.is_some();
+                    (
+                        span_tier,
+                        has_close_attacker,
+                        event_priority(ev.kind),
+                        ev.tick,
+                        ev.id,
+                    )
                 })
                 .or_else(|| {
                     nebula
@@ -4331,7 +4541,7 @@ fn sync_rings(
         match wearer {
             Some(ship) => {
                 let cam_dist = eye.distance(ship.pos);
-                let want_mesh = if cam_dist < 120.0 {
+                let want_mesh = if cam_dist < 280.0 {
                     &art.ring_torus_closeup
                 } else {
                     &art.ring_torus
@@ -4339,13 +4549,20 @@ fn sync_rings(
                 if mesh.0 != *want_mesh {
                     mesh.0 = want_mesh.clone();
                 }
-                let target = billboard_ring_transform_from(
-                    ship.pos,
-                    ship.hull.bounding_radius * SHIP_VISUAL_SCALE * 1.14,
-                    eye,
-                );
+                let base_radius = ship.hull.bounding_radius * SHIP_VISUAL_SCALE * 1.14;
+                let clamped_radius = if cam_dist >= 260.0 {
+                    base_radius * ((cam_dist - 260.0) / 140.0).clamp(0.80, 1.0)
+                } else {
+                    base_radius
+                };
+                let target = billboard_ring_transform_from(ship.pos, clamped_radius, eye);
                 tf.set_if_neq(target);
-                vis.set_if_neq(Visibility::Inherited);
+                let show = if cam_dist < 260.0 {
+                    Visibility::Hidden
+                } else {
+                    Visibility::Inherited
+                };
+                vis.set_if_neq(show);
             }
             None => {
                 vis.set_if_neq(Visibility::Hidden);

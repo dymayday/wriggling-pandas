@@ -71,10 +71,27 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let edge_dist = min(face_u, 1.0 - face_u);
     let facet_ridge = pow(clamp(1.0 - edge_dist * 13.5, 0.0, 1.0), 2.4) * gem_mask;
     let facet_glint = facet_ridge * (0.55 + 0.85 * key_wrap + 0.65 * rim_ndotl);
-    let striation_wave = 0.5 + 0.5 * sin(h * 46.0 + floor(in.uv.x * 6.0) * 1.7);
-    let striation = pow(striation_wave, 8.0) * smoothstep(0.22, 0.92, h) * gem_mask;
-    let vein_wave = sin(in.uv.x * 18.849556 + h * 14.0) * sin(h * 26.0 - in.uv.x * 12.56637);
-    let internal_vein = pow(clamp(vein_wave * 0.5 + 0.5, 0.0, 1.0), 7.5)
+    let wp = in.world_position.xyz * 0.017;
+    let warp_a = sin(dot(wp, vec3<f32>(1.73, 0.89, -1.41))) * 1.45
+        + cos(dot(wp, vec3<f32>(-1.12, 2.31, 0.77))) * 0.85;
+    let warp_b = cos(dot(wp, vec3<f32>(0.94, -1.67, 2.09))) * 1.35
+        + sin(dot(wp, vec3<f32>(2.41, 0.53, 1.29))) * 0.70;
+    let cleavage_coord = dot(wp, vec3<f32>(1.18, 2.63, -0.97)) + warp_a * 0.65;
+    let cleavage_ridge = 1.0 - abs(sin(cleavage_coord * 1.37 + cos(cleavage_coord * 0.61) * 1.1));
+    let cleavage_secondary = 1.0 - abs(sin(dot(wp, vec3<f32>(-2.05, 1.44, 1.79)) + warp_b * 0.75));
+    let striation = pow(cleavage_ridge, 7.0)
+        * (0.45 + 0.55 * cleavage_secondary)
+        * smoothstep(0.18, 0.92, h)
+        * gem_mask;
+    let fracture_a = 1.0 - abs(sin(dot(wp, vec3<f32>(1.53, -1.19, 1.87)) + warp_b * 0.92));
+    let fracture_b = 1.0 - abs(sin(dot(wp, vec3<f32>(-0.83, 2.11, -1.63)) + warp_a * 0.84));
+    let mineral_mask = smoothstep(
+        0.25,
+        0.85,
+        0.5 + 0.5 * sin(dot(wp, vec3<f32>(0.47, 0.31, -0.59))),
+    );
+    let internal_vein = pow(fracture_a * fracture_b, 5.5)
+        * (0.35 + 0.65 * mineral_mask)
         * smoothstep(0.14, 0.94, h)
         * gem_mask;
     let refract_axis = normalize(vec3<f32>(0.42, 0.84, -0.34));
