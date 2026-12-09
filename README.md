@@ -99,6 +99,9 @@ The same in every mode:
 - `P`: screenshot to `tmp/screenshot.png`
 - `?`: show or hide the controls panel
 
+In sumo only: the mouse wheel zooms in and out, up to about 4 times closer; holding the left
+mouse button and dragging moves the view over the platform; `Z` shows the whole platform again.
+
 The three best-scoring pandas, bees or bots of the round wear a gold, a silver and a bronze
 ring, and the HUD gives their specimen numbers and scores; one whose score is not above zero
 wears none. A bot's ring hides while the bot is off the platform. A specimen's number is the
