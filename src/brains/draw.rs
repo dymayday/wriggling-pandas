@@ -47,6 +47,7 @@ pub fn plugin(app: &mut App) {
             brightness: AMBIENT_BRIGHTNESS,
             ..default()
         })
+        .insert_resource(BenchView::from_env())
         .init_resource::<Art>()
         .add_systems(Startup, setup)
         .add_systems(
@@ -65,6 +66,7 @@ pub fn plugin(app: &mut App) {
                 ),
                 sync_bolts,
                 sync_vfx,
+                sync_bench_camera,
                 sync_rings,
             )
                 .chain()
@@ -84,6 +86,26 @@ pub fn camera(camera: &mut EntityCommands) {
         Tonemapping::None,
         DebandDither::Disabled,
     ));
+}
+
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+enum BenchView {
+    Wide,
+    Hero,
+    Impact,
+}
+
+impl BenchView {
+    fn from_env() -> Self {
+        match std::env::var("WRIGGLING_PANDAS_BRAINS_VIEW")
+            .ok()
+            .as_deref()
+        {
+            Some("hero") => Self::Hero,
+            Some("impact") => Self::Impact,
+            _ => Self::Wide,
+        }
+    }
 }
 
 #[derive(Component)]
@@ -1076,17 +1098,107 @@ fn sync_vfx(
     }
 }
 
-pub fn billboard_ring_transform(ship_pos: Vec3, radius: f32) -> Transform {
-    let mut tf = Transform::from_translation(ship_pos).looking_at(EYE, Vec3::Y);
+pub fn billboard_ring_transform_from(ship_pos: Vec3, radius: f32, eye: Vec3) -> Transform {
+    let mut tf = Transform::from_translation(ship_pos).looking_at(eye, Vec3::Y);
     tf.rotation *= Quat::from_rotation_x(-FRAC_PI_2);
     tf.scale = Vec3::splat(radius);
     tf
 }
 
+#[cfg(test)]
+pub fn billboard_ring_transform(ship_pos: Vec3, radius: f32) -> Transform {
+    billboard_ring_transform_from(ship_pos, radius, EYE)
+}
+
+fn event_priority(kind: EventKind) -> u8 {
+    match kind {
+        EventKind::Absorb => 0,
+        EventKind::Vital => 1,
+        EventKind::Core => 2,
+        EventKind::Destroy => 3,
+    }
+}
+
+fn closest_alive_pair_centroid(ships: &[Ship]) -> Option<Vec3> {
+    let alive: Vec<Vec3> = ships
+        .iter()
+        .filter(|ship| ship.is_alive())
+        .map(|ship| ship.pos)
+        .collect();
+    let mut best: Option<(f32, Vec3)> = None;
+    for (i, &a) in alive.iter().enumerate() {
+        for &b in &alive[i + 1..] {
+            let dist_sq = a.distance_squared(b);
+            if best.is_none_or(|(best_d, _)| dist_sq < best_d) {
+                best = Some((dist_sq, (a + b) * 0.5));
+            }
+        }
+    }
+    best.map(|(_, center)| center)
+        .or_else(|| alive.first().copied())
+}
+
+fn sync_bench_camera(
+    game: Res<Game<Nebula>>,
+    view: Res<BenchView>,
+    mut cameras: Query<&mut Transform, With<Camera3d>>,
+) {
+    if *view == BenchView::Wide {
+        return;
+    }
+    let Some(mut cam_tf) = cameras.iter_mut().next() else {
+        return;
+    };
+    let nebula = &game.world;
+    match *view {
+        BenchView::Wide => {}
+        BenchView::Hero => {
+            let target_ship = game
+                .top(0, 3)
+                .into_iter()
+                .map(|specimen| &nebula.ships[game.actor(0, specimen)])
+                .find(|ship| ship.is_alive())
+                .or_else(|| {
+                    nebula
+                        .ships
+                        .iter()
+                        .filter(|ship| ship.is_alive())
+                        .max_by_key(|ship| {
+                            ship.hull.hidden_pods.len()
+                                + ship.hull.gyros.len() * 2
+                                + ship.hull.forward_links.len()
+                        })
+                });
+            if let Some(ship) = target_ship {
+                let basis = ship.basis();
+                let eye = ship.pos + basis.right * 24.0 + basis.up * 18.0 - basis.forward * 48.0;
+                let target = Transform::from_translation(eye).looking_at(ship.pos, Vec3::Y);
+                cam_tf.set_if_neq(target);
+            }
+        }
+        BenchView::Impact => {
+            let focus = nebula
+                .events
+                .iter()
+                .filter(|ev| nebula.tick.saturating_sub(ev.tick) <= 8)
+                .max_by_key(|ev| (event_priority(ev.kind), ev.tick, ev.id))
+                .map(|ev| ev.pos)
+                .or_else(|| closest_alive_pair_centroid(&nebula.ships));
+            if let Some(pos) = focus {
+                let eye = pos + Vec3::new(0.0, 42.0, 96.0);
+                let target = Transform::from_translation(eye).looking_at(pos, Vec3::Y);
+                cam_tf.set_if_neq(target);
+            }
+        }
+    }
+}
+
 fn sync_rings(
     game: Res<Game<Nebula>>,
+    cameras: Query<&Transform, (With<Camera3d>, Without<TopRing>)>,
     mut rings: Query<(&TopRing, &mut Transform, &mut Visibility)>,
 ) {
+    let eye = cameras.iter().next().map_or(EYE, |tf| tf.translation);
     let top = game.top(0, RING_COLORS.len());
     for (ring, mut tf, mut vis) in &mut rings {
         let wearer = top
@@ -1095,7 +1207,8 @@ fn sync_rings(
             .filter(|ship| ship.is_alive());
         match wearer {
             Some(ship) => {
-                let target = billboard_ring_transform(ship.pos, ship.hull.bounding_radius * 1.35);
+                let target =
+                    billboard_ring_transform_from(ship.pos, ship.hull.bounding_radius * 1.35, eye);
                 tf.set_if_neq(target);
                 vis.set_if_neq(Visibility::Inherited);
             }
@@ -1321,5 +1434,73 @@ mod tests {
             .iter(app.world())
             .count();
         assert_eq!(shrunk_count, 12);
+    }
+
+    #[test]
+    fn bench_camera_and_ring_billboard_track_hero_and_impact_views() {
+        let custom_eye = Vec3::new(-140.0, 95.0, 180.0);
+        let ring_tf = billboard_ring_transform_from(Vec3::new(20.0, -10.0, 30.0), 15.0, custom_eye);
+        let normal = (ring_tf.rotation * Vec3::Y).normalize();
+        let to_eye = (custom_eye - Vec3::new(20.0, -10.0, 30.0)).normalize();
+        assert!(normal.dot(to_eye) > 0.999);
+
+        let mut app = test_app();
+        app.insert_resource(BenchView::Hero);
+        let cam_entity = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                Transform::from_translation(EYE).looking_at(AIM, Vec3::Y),
+            ))
+            .id();
+        {
+            let mut game = app.world_mut().resource_mut::<Game<Nebula>>();
+            game.world.ships[0].combat_points = 120.0;
+            game.world.ships[0].pos = Vec3::new(40.0, 12.0, -25.0);
+        }
+        app.update();
+
+        let ship0_pos = app.world().resource::<Game<Nebula>>().world.ships[0].pos;
+        let ship0_basis = app.world().resource::<Game<Nebula>>().world.ships[0].basis();
+        let expected_hero_eye = ship0_pos + ship0_basis.right * 24.0 + ship0_basis.up * 18.0
+            - ship0_basis.forward * 48.0;
+        let cam_tf = *app.world().entity(cam_entity).get::<Transform>().unwrap();
+        assert!((cam_tf.translation - expected_hero_eye).length() < 1e-3);
+
+        let gold_tf = *app
+            .world_mut()
+            .query::<(&TopRing, &Transform)>()
+            .iter(app.world())
+            .find(|(r, _)| r.0 == 0)
+            .unwrap()
+            .1;
+        let gold_normal = (gold_tf.rotation * Vec3::Y).normalize();
+        let to_cam = (cam_tf.translation - ship0_pos).normalize();
+        assert!(gold_normal.dot(to_cam) > 0.999);
+
+        app.insert_resource(BenchView::Impact);
+        {
+            let mut game = app.world_mut().resource_mut::<Game<Nebula>>();
+            game.world.tick = 100;
+            game.world.events.push(CombatEvent {
+                id: 1,
+                tick: 97,
+                pos: Vec3::new(10.0, 20.0, 30.0),
+                kind: EventKind::Vital,
+                victim_slot: 1,
+            });
+            game.world.events.push(CombatEvent {
+                id: 2,
+                tick: 95,
+                pos: Vec3::new(-30.0, 15.0, 25.0),
+                kind: EventKind::Destroy,
+                victim_slot: 2,
+            });
+        }
+        app.update();
+
+        let impact_tf = *app.world().entity(cam_entity).get::<Transform>().unwrap();
+        let expected_impact_eye = Vec3::new(-30.0, 15.0, 25.0) + Vec3::new(0.0, 42.0, 96.0);
+        assert!((impact_tf.translation - expected_impact_eye).length() < 1e-3);
     }
 }
