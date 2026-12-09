@@ -181,6 +181,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     cloud_rgb += mat.nebula_cyan.rgb * (ambient_cyan_mask * 0.44 + cyan_vortex * 1.12);
     cloud_rgb *= (1.0 - dust_lane) * sky_vignette;
 
+    let floor_band = smoothstep(-0.15, -0.58, dir.y);
+    let floor_wisps = fbm4(dir * 3.8 + warp * 0.75 + vec3<f32>(1.4, -2.2, 0.9));
+    let floor_filaments = fbm4(dir * 7.4 - warp * 0.55 + vec3<f32>(4.1, 0.8, 2.7));
+    let floor_mist_density = floor_band
+        * (0.45 + 0.55 * smoothstep(0.26, 0.82, floor_wisps))
+        * (0.70 + 0.30 * floor_filaments);
+    let floor_indigo = vec3<f32>(0.018, 0.024, 0.092);
+    let floor_teal = vec3<f32>(0.012, 0.078, 0.132);
+    let floor_mist_color = mix(floor_indigo, floor_teal, smoothstep(0.32, 0.76, floor_filaments));
+    cloud_rgb += floor_mist_color * floor_mist_density * 1.18;
+
     cloud_rgb = min(cloud_rgb, vec3<f32>(0.64));
 
     let hero_stars = star_layer(dir, 145.0, 0.962, 0.19, 1.52);
