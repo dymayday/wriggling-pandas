@@ -41,6 +41,9 @@ pub(crate) struct MortalBoot {
 }
 
 #[derive(Component)]
+pub(crate) struct MortalAllegianceSash(pub(crate) usize);
+
+#[derive(Component)]
 pub(crate) struct MortalCargo(pub(crate) usize);
 
 #[derive(Component)]
@@ -80,6 +83,8 @@ pub(crate) struct MortalMeshes {
     pub(crate) robe_upper: Handle<Mesh>,
     pub(crate) capelet: Handle<Mesh>,
     pub(crate) sash: Handle<Mesh>,
+    pub(crate) shoulder_sash: Handle<Mesh>,
+    pub(crate) canal_outer_ring: Handle<Mesh>,
     pub(crate) hood: Handle<Mesh>,
     pub(crate) sleeve: Handle<Mesh>,
     pub(crate) basket_body: Handle<Mesh>,
@@ -99,6 +104,8 @@ pub(crate) struct MortalMaterials {
     pub(crate) dash_wind_mat: Handle<StandardMaterial>,
     pub(crate) panic_red_mat: Handle<StandardMaterial>,
     pub(crate) panic_white_mat: Handle<StandardMaterial>,
+    pub(crate) bless_heart_mat: Handle<StandardMaterial>,
+    pub(crate) canal_foam_mat: Handle<StandardMaterial>,
 }
 
 pub(crate) fn init_mortal_meshes(meshes: &mut Assets<Mesh>) -> MortalMeshes {
@@ -134,8 +141,16 @@ pub(crate) fn init_mortal_meshes(meshes: &mut Assets<Mesh>) -> MortalMeshes {
             .build(),
         )),
         sash: meshes.add(faceted(
-            Cylinder::new(3.52, 0.95).mesh().resolution(12).build(),
+            Cylinder::new(3.58, 1.15).mesh().resolution(12).build(),
         )),
+        shoulder_sash: meshes.add(faceted(
+            Torus::new(3.05, 3.85)
+                .mesh()
+                .minor_resolution(6)
+                .major_resolution(18)
+                .build(),
+        )),
+        canal_outer_ring: meshes.add(Annulus::new(8.2, 10.1)),
         hood: meshes.add(sculpted_pilgrim_hood_mesh()),
         sleeve: meshes.add(faceted(
             ConicalFrustum {
@@ -149,23 +164,23 @@ pub(crate) fn init_mortal_meshes(meshes: &mut Assets<Mesh>) -> MortalMeshes {
         )),
         basket_body: meshes.add(faceted(
             ConicalFrustum {
-                radius_top: 3.15,
-                radius_bottom: 2.20,
-                height: 2.85,
+                radius_top: 3.82,
+                radius_bottom: 2.64,
+                height: 3.30,
             }
             .mesh()
             .resolution(10)
             .build(),
         )),
         basket_rim: meshes.add(faceted(
-            Torus::new(2.75, 3.30)
+            Torus::new(3.32, 3.98)
                 .mesh()
                 .minor_resolution(6)
                 .major_resolution(14)
                 .build(),
         )),
         bless_halo: meshes.add(faceted(
-            Torus::new(2.55, 3.30)
+            Torus::new(2.75, 3.72)
                 .mesh()
                 .minor_resolution(8)
                 .major_resolution(20)
@@ -188,27 +203,27 @@ pub(crate) fn init_mortal_meshes(meshes: &mut Assets<Mesh>) -> MortalMeshes {
 pub(crate) fn init_mortal_materials(materials: &mut Assets<StandardMaterial>) -> MortalMaterials {
     MortalMaterials {
         robe_ivory: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(252, 247, 238),
-            perceptual_roughness: 0.72,
-            reflectance: 0.26,
+            base_color: Color::srgb_u8(253, 250, 244),
+            perceptual_roughness: 0.68,
+            reflectance: 0.28,
             ..default()
         }),
         hem_chestnut: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(112, 68, 42),
-            perceptual_roughness: 0.80,
-            reflectance: 0.20,
+            base_color: Color::srgb_u8(76, 40, 22),
+            perceptual_roughness: 0.82,
+            reflectance: 0.18,
             ..default()
         }),
         sash_taupe: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(148, 94, 56),
+            base_color: Color::srgb_u8(126, 74, 42),
             perceptual_roughness: 0.76,
             reflectance: 0.22,
             ..default()
         }),
         hood_shadow: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(42, 24, 18),
-            perceptual_roughness: 0.92,
-            reflectance: 0.08,
+            base_color: Color::srgb_u8(18, 9, 8),
+            perceptual_roughness: 0.95,
+            reflectance: 0.05,
             ..default()
         }),
         eye_catchlight: materials.add(StandardMaterial {
@@ -218,26 +233,39 @@ pub(crate) fn init_mortal_materials(materials: &mut Assets<StandardMaterial>) ->
             ..default()
         }),
         basket_rim_wood: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(118, 68, 30),
+            base_color: Color::srgb_u8(98, 54, 22),
             perceptual_roughness: 0.76,
             reflectance: 0.22,
             ..default()
         }),
         dash_wind_mat: materials.add(StandardMaterial {
-            base_color: Color::srgba_u8(255, 246, 196, 176),
-            emissive: LinearRgba::rgb(1.85, 1.52, 0.65),
+            base_color: Color::srgba_u8(255, 246, 196, 196),
+            emissive: LinearRgba::rgb(3.6, 2.8, 1.05),
             alpha_mode: AlphaMode::Blend,
             unlit: true,
             ..default()
         }),
         panic_red_mat: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(255, 28, 38),
-            emissive: LinearRgba::rgb(4.4, 0.18, 0.22),
+            base_color: Color::srgb_u8(255, 22, 34),
+            emissive: LinearRgba::rgb(6.4, 0.22, 0.28),
             ..default()
         }),
         panic_white_mat: materials.add(StandardMaterial {
             base_color: Color::WHITE,
-            emissive: LinearRgba::rgb(3.6, 3.2, 2.2),
+            emissive: LinearRgba::rgb(5.4, 5.0, 4.2),
+            ..default()
+        }),
+        bless_heart_mat: materials.add(StandardMaterial {
+            base_color: Color::srgb_u8(255, 92, 138),
+            emissive: LinearRgba::rgb(6.2, 1.25, 2.35),
+            ..default()
+        }),
+        canal_foam_mat: materials.add(StandardMaterial {
+            base_color: Color::srgba_u8(248, 254, 255, 242),
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            double_sided: true,
+            cull_mode: None,
             ..default()
         }),
     }
@@ -325,18 +353,38 @@ pub(crate) fn spawn_mortal_slot(commands: &mut Commands, art: &Art, slot: usize)
                 MortalContactShadow(slot),
                 Mesh3d(env_art.contact_shadow.clone()),
                 MeshMaterial3d(env_art.contact_shadow_mat.clone()),
-                Transform::from_xyz(0.0, 0.06, -0.35).with_scale(Vec3::splat(7.1)),
+                Transform::from_xyz(0.0, 0.06, -0.35).with_scale(Vec3::splat(8.5)),
                 NotShadowCaster,
             ));
-            mortal.spawn((
-                MortalCanalRing(slot),
-                Mesh3d(art.mortal_canal_ring.clone()),
-                MeshMaterial3d(art.canal_ripple_mat.clone()),
-                Transform::from_xyz(0.0, 0.24, 0.0)
-                    .with_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
-                Visibility::Hidden,
-                NotShadowCaster,
-            ));
+            mortal
+                .spawn((
+                    MortalCanalRing(slot),
+                    Mesh3d(art.mortal_canal_ring.clone()),
+                    MeshMaterial3d(mmat.canal_foam_mat.clone()),
+                    Transform::from_xyz(0.0, 0.24, 0.0)
+                        .with_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
+                    Visibility::Hidden,
+                    NotShadowCaster,
+                ))
+                .with_children(|splash| {
+                    splash.spawn((
+                        Mesh3d(mm.canal_outer_ring.clone()),
+                        MeshMaterial3d(art.canal_ripple_mat.clone()),
+                        Transform::from_xyz(0.0, 0.0, -0.03),
+                        NotShadowCaster,
+                    ));
+                    for k in 0..6 {
+                        let ang = k as f32 * TAU / 6.0 + 0.25;
+                        let (s, c) = ops::sin_cos(ang);
+                        splash.spawn((
+                            Mesh3d(art.ico1.clone()),
+                            MeshMaterial3d(mmat.canal_foam_mat.clone()),
+                            Transform::from_xyz(6.3 * c, 6.3 * s, 0.42)
+                                .with_scale(Vec3::new(0.85, 0.85, 0.55)),
+                            NotShadowCaster,
+                        ));
+                    }
+                });
             mortal.spawn((
                 MortalBlessRing(slot),
                 Mesh3d(art.mortal_bless_ring.clone()),
@@ -346,14 +394,43 @@ pub(crate) fn spawn_mortal_slot(commands: &mut Commands, art: &Art, slot: usize)
                 Visibility::Hidden,
                 NotShadowCaster,
             ));
-            mortal.spawn((
-                MortalBlessHalo(slot),
-                Mesh3d(mm.bless_halo.clone()),
-                MeshMaterial3d(art.gold_unlit.clone()),
-                Transform::from_xyz(0.0, 16.5, 0.0),
-                Visibility::Hidden,
-                NotShadowCaster,
-            ));
+            mortal
+                .spawn((
+                    MortalBlessHalo(slot),
+                    Mesh3d(mm.bless_halo.clone()),
+                    MeshMaterial3d(art.bless_spark_mat.clone()),
+                    Transform::from_xyz(0.0, 16.8, 0.0),
+                    Visibility::Hidden,
+                    NotShadowCaster,
+                ))
+                .with_children(|halo| {
+                    for side in [-1.0_f32, 1.0] {
+                        halo.spawn((
+                            Mesh3d(art.octahedron.clone()),
+                            MeshMaterial3d(art.bless_spark_mat.clone()),
+                            Transform::from_xyz(side * 4.5, 0.85, 0.0)
+                                .with_scale(Vec3::new(0.68, 1.15, 0.68)),
+                            NotShadowCaster,
+                        ));
+                    }
+                    for side in [-1.0_f32, 1.0] {
+                        halo.spawn((
+                            Mesh3d(art.ico1.clone()),
+                            MeshMaterial3d(mmat.bless_heart_mat.clone()),
+                            Transform::from_xyz(side * 0.48, 2.25, -0.8)
+                                .with_scale(Vec3::new(0.62, 0.68, 0.45)),
+                            NotShadowCaster,
+                        ));
+                    }
+                    halo.spawn((
+                        Mesh3d(art.cone.clone()),
+                        MeshMaterial3d(mmat.bless_heart_mat.clone()),
+                        Transform::from_xyz(0.0, 1.65, -0.8)
+                            .with_rotation(Quat::from_rotation_x(std::f32::consts::PI))
+                            .with_scale(Vec3::new(0.88, 1.10, 0.44)),
+                        NotShadowCaster,
+                    ));
+                });
 
             mortal
                 .spawn((
@@ -466,15 +543,32 @@ pub(crate) fn spawn_mortal_slot(commands: &mut Commands, art: &Art, slot: usize)
                         Transform::from_xyz(0.0, 5.75, 0.0),
                     ));
                     body.spawn((
+                        MortalAllegianceSash(slot),
                         Mesh3d(mm.sash.clone()),
                         MeshMaterial3d(mmat.sash_taupe.clone()),
                         Transform::from_xyz(0.0, 5.15, 0.0),
                     ));
                     body.spawn((
+                        MortalAllegianceSash(slot),
+                        Mesh3d(mm.shoulder_sash.clone()),
+                        MeshMaterial3d(mmat.sash_taupe.clone()),
+                        Transform::from_xyz(0.0, 7.1, -0.1)
+                            .with_rotation(Quat::from_euler(EulerRot::XYZ, 0.20, 0.0, 0.62))
+                            .with_scale(Vec3::new(1.02, 1.35, 1.06)),
+                    ));
+                    body.spawn((
+                        MortalAllegianceSash(slot),
+                        Mesh3d(art.block.clone()),
+                        MeshMaterial3d(mmat.sash_taupe.clone()),
+                        Transform::from_xyz(0.0, 3.25, -3.95)
+                            .with_rotation(Quat::from_rotation_x(-0.18))
+                            .with_scale(Vec3::new(1.95, 2.85, 0.36)),
+                    ));
+                    body.spawn((
                         Mesh3d(art.block.clone()),
                         MeshMaterial3d(art.gold_metal.clone()),
-                        Transform::from_xyz(0.0, 5.15, -3.55)
-                            .with_scale(Vec3::new(1.15, 1.10, 0.42)),
+                        Transform::from_xyz(0.0, 5.15, -3.65)
+                            .with_scale(Vec3::new(1.32, 1.24, 0.48)),
                     ));
                     body.spawn((
                         Mesh3d(mm.capelet.clone()),
@@ -490,8 +584,8 @@ pub(crate) fn spawn_mortal_slot(commands: &mut Commands, art: &Art, slot: usize)
                     body.spawn((
                         Mesh3d(art.ico1.clone()),
                         MeshMaterial3d(mmat.hood_shadow.clone()),
-                        Transform::from_xyz(0.0, 10.75, -1.65)
-                            .with_scale(Vec3::new(3.15, 2.85, 2.25)),
+                        Transform::from_xyz(0.0, 10.75, -1.78)
+                            .with_scale(Vec3::new(3.45, 3.15, 2.45)),
                     ));
                     body.spawn((
                         Mesh3d(art.block.clone()),
@@ -582,7 +676,7 @@ pub(crate) fn spawn_mortal_slot(commands: &mut Commands, art: &Art, slot: usize)
                         cargo.spawn((
                             Mesh3d(mm.basket_rim.clone()),
                             MeshMaterial3d(mmat.basket_rim_wood.clone()),
-                            Transform::from_xyz(0.0, 1.38, 0.0),
+                            Transform::from_xyz(0.0, 1.62, 0.0),
                         ));
                         for rib in 0..4 {
                             let ang = rib as f32 * FRAC_PI_2 + 0.38;
@@ -590,18 +684,20 @@ pub(crate) fn spawn_mortal_slot(commands: &mut Commands, art: &Art, slot: usize)
                             cargo.spawn((
                                 Mesh3d(art.block.clone()),
                                 MeshMaterial3d(mmat.basket_rim_wood.clone()),
-                                Transform::from_xyz(2.68 * cr, 0.0, 2.68 * sr)
+                                Transform::from_xyz(3.22 * cr, 0.0, 3.22 * sr)
                                     .with_rotation(Quat::from_rotation_y(-ang))
-                                    .with_scale(Vec3::new(0.36, 2.75, 0.45)),
+                                    .with_scale(Vec3::new(0.42, 3.15, 0.50)),
                             ));
                         }
 
-                        let fruit_offsets: [(Vec3, f32); 5] = [
-                            (Vec3::new(0.0, 2.25, -0.10), 1.48),
-                            (Vec3::new(-1.35, 1.85, -0.85), 1.32),
-                            (Vec3::new(1.35, 1.85, -0.80), 1.32),
-                            (Vec3::new(-1.15, 1.88, 0.95), 1.28),
-                            (Vec3::new(1.20, 1.88, 0.90), 1.28),
+                        let fruit_offsets: [(Vec3, f32); 7] = [
+                            (Vec3::new(0.0, 2.95, -0.05), 1.82),
+                            (Vec3::new(-1.62, 2.22, -1.02), 1.56),
+                            (Vec3::new(1.62, 2.22, -0.96), 1.56),
+                            (Vec3::new(-1.45, 2.25, 1.10), 1.52),
+                            (Vec3::new(1.48, 2.25, 1.05), 1.52),
+                            (Vec3::new(0.0, 2.28, -1.55), 1.48),
+                            (Vec3::new(0.05, 2.30, 1.48), 1.48),
                         ];
                         for (idx, (f_pos, f_rad)) in fruit_offsets.into_iter().enumerate() {
                             cargo.spawn((
@@ -615,9 +711,9 @@ pub(crate) fn spawn_mortal_slot(commands: &mut Commands, art: &Art, slot: usize)
                             MortalCargoLeaf { mortal: slot },
                             Mesh3d(art.cone.clone()),
                             MeshMaterial3d(art.jade_leaf.clone()),
-                            Transform::from_xyz(0.45, 3.55, -0.25)
+                            Transform::from_xyz(0.55, 4.35, -0.25)
                                 .with_rotation(Quat::from_rotation_z(-0.55))
-                                .with_scale(Vec3::new(0.72, 1.55, 0.52)),
+                                .with_scale(Vec3::new(0.85, 1.85, 0.62)),
                         ));
 
                         cargo
@@ -803,7 +899,11 @@ pub(crate) fn sync_mortal_bless_rings(
             .is_some_and(|m| m.blessed_ticks > 0);
         if blessed {
             let (bob_s, _) = ops::sin_cos(tick as f32 * 0.16 + halo.0 as f32 * 0.9);
-            at.set_if_neq(Transform::from_xyz(0.0, 16.5 + 0.45 * bob_s, 0.0));
+            let spin = tick as f32 * 0.045 + halo.0 as f32 * 0.7;
+            at.set_if_neq(
+                Transform::from_xyz(0.0, 16.8 + 0.50 * bob_s, 0.0)
+                    .with_rotation(Quat::from_rotation_y(spin)),
+            );
             shown.set_if_neq(Visibility::Inherited);
         } else {
             shown.set_if_neq(Visibility::Hidden);
@@ -898,28 +998,34 @@ pub(crate) fn sync_mortal_cargo_fruits(
         &mut Transform,
         &mut MeshMaterial3d<StandardMaterial>,
     )>,
+    mut sashes: Query<
+        (&MortalAllegianceSash, &mut MeshMaterial3d<StandardMaterial>),
+        Without<MortalCargoFruit>,
+    >,
     mut leaves: Query<(&MortalCargoLeaf, &mut Visibility)>,
 ) {
     let world = &game.world;
-    let base_offsets: [(Vec3, f32); 5] = [
-        (Vec3::new(0.0, 2.25, -0.10), 1.48),
-        (Vec3::new(-1.35, 1.85, -0.85), 1.32),
-        (Vec3::new(1.35, 1.85, -0.80), 1.32),
-        (Vec3::new(-1.15, 1.88, 0.95), 1.28),
-        (Vec3::new(1.20, 1.88, 0.90), 1.28),
+    let base_offsets: [(Vec3, f32); 7] = [
+        (Vec3::new(0.0, 2.95, -0.05), 1.82),
+        (Vec3::new(-1.62, 2.22, -1.02), 1.56),
+        (Vec3::new(1.62, 2.22, -0.96), 1.56),
+        (Vec3::new(-1.45, 2.25, 1.10), 1.52),
+        (Vec3::new(1.48, 2.25, 1.05), 1.52),
+        (Vec3::new(0.0, 2.28, -1.55), 1.48),
+        (Vec3::new(0.05, 2.30, 1.48), 1.48),
     ];
 
     for (fruit, mut at, mut mat) in &mut fruits {
         let Some(m) = world.mortals.get(fruit.mortal) else {
             continue;
         };
-        let (base_pos, base_r) = base_offsets[fruit.idx % 5];
+        let (base_pos, base_r) = base_offsets[fruit.idx % 7];
         match m.carrying {
             Some(FruitOrigin::Wild) => {
                 at.set_if_neq(
                     Transform::from_translation(base_pos).with_scale(Vec3::splat(base_r)),
                 );
-                let target = if fruit.idx == 2 || fruit.idx == 3 {
+                let target = if fruit.idx == 2 || fruit.idx == 5 {
                     &art.wild_leaf
                 } else {
                     &art.wild_fruit
@@ -930,8 +1036,8 @@ pub(crate) fn sync_mortal_cargo_fruits(
             }
             Some(FruitOrigin::Blessed(d)) if d < art.palettes.len() => {
                 at.set_if_neq(
-                    Transform::from_translation(base_pos + Vec3::Y * 0.18)
-                        .with_scale(Vec3::splat(base_r * 1.16)),
+                    Transform::from_translation(base_pos + Vec3::Y * 0.26)
+                        .with_scale(Vec3::splat(base_r * 1.24)),
                 );
                 let glow = &art.palettes[d].glow_unlit;
                 if mat.0 != *glow {
@@ -939,6 +1045,24 @@ pub(crate) fn sync_mortal_cargo_fruits(
                 }
             }
             _ => {}
+        }
+    }
+
+    if let (Some(mmat), Some(pmat)) = (art.mortal_mats.as_ref(), art.pantheon_mats.as_ref()) {
+        for (sash, mut mat) in &mut sashes {
+            let target = match world.mortals.get(sash.0).and_then(|m| m.carrying) {
+                Some(FruitOrigin::Blessed(d)) if d < art.palettes.len() => {
+                    if d % 8 == 5 {
+                        &pmat.royal_blue
+                    } else {
+                        &art.palettes[d].primary
+                    }
+                }
+                _ => &mmat.sash_taupe,
+            };
+            if mat.0 != *target {
+                mat.0 = target.clone();
+            }
         }
     }
 

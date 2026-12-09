@@ -162,10 +162,10 @@ fn cumulus_puff_mesh(sun_dir: Vec3) -> Mesh {
                 let up_t = ((nv.y + 0.52) / 1.42).clamp(0.0, 1.0);
                 let up_smooth = up_t * up_t * (3.0 - 2.0 * up_t);
                 let sun_kiss = nv.dot(sun).max(0.0);
-                let base_periwinkle = Vec3::new(0.26, 0.48, 0.86);
-                let mid_azure_pearl = Vec3::new(0.70, 0.83, 0.98);
-                let top_warm_ivory = Vec3::new(1.02, 0.99, 0.93);
-                let rim_golden = Vec3::new(1.05, 0.94, 0.77);
+                let base_periwinkle = Vec3::new(0.28, 0.52, 0.90);
+                let mid_azure_pearl = Vec3::new(0.78, 0.89, 1.00);
+                let top_warm_ivory = Vec3::new(1.06, 1.02, 0.96);
+                let rim_golden = Vec3::new(1.10, 0.97, 0.80);
                 let body = base_periwinkle
                     .lerp(mid_azure_pearl, (up_smooth * 1.28).min(1.0))
                     .lerp(top_warm_ivory, up_smooth.powi(2));
@@ -201,32 +201,28 @@ pub(crate) fn spawn_sky_clouds_and_citadel(
 
     let puff_mesh = meshes.add(cumulus_puff_mesh(-light_way));
     let near_cloud_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.96, 0.98, 1.0),
-        emissive: LinearRgba::rgb(0.11, 0.20, 0.38),
-        perceptual_roughness: 0.90,
-        reflectance: 0.14,
+        base_color: Color::srgb(0.98, 0.99, 1.0),
+        perceptual_roughness: 0.88,
+        reflectance: 0.16,
         ..default()
     });
     let mid_cloud_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.76, 0.86, 0.99),
-        emissive: LinearRgba::rgb(0.09, 0.20, 0.44),
-        perceptual_roughness: 0.93,
-        reflectance: 0.10,
+        base_color: Color::srgb(0.84, 0.91, 1.0),
+        perceptual_roughness: 0.92,
+        reflectance: 0.12,
         ..default()
     });
     let far_cloud_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.52, 0.72, 0.97),
-        emissive: LinearRgba::rgb(0.07, 0.19, 0.46),
-        perceptual_roughness: 0.95,
+        base_color: Color::srgb(0.62, 0.80, 0.99),
+        perceptual_roughness: 0.94,
         reflectance: 0.08,
         ..default()
     });
     let wispy_high_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.95, 0.98, 1.0, 0.90),
-        emissive: LinearRgba::rgb(0.16, 0.27, 0.48),
+        base_color: Color::srgba(0.97, 0.99, 1.0, 0.88),
         alpha_mode: AlphaMode::Blend,
-        perceptual_roughness: 0.90,
-        reflectance: 0.10,
+        perceptual_roughness: 0.88,
+        reflectance: 0.12,
         ..default()
     });
 
@@ -488,36 +484,34 @@ fn spawn_celestial_citadel(
     materials: &mut Assets<StandardMaterial>,
 ) {
     let crag_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(118, 142, 198),
-        emissive: LinearRgba::rgb(0.05, 0.10, 0.22),
+        base_color: Color::srgb_u8(126, 152, 208),
         perceptual_roughness: 0.84,
         reflectance: 0.22,
         ..default()
     });
     let ivory_palace = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(248, 242, 230),
-        emissive: LinearRgba::rgb(0.18, 0.17, 0.13),
-        perceptual_roughness: 0.48,
-        reflectance: 0.38,
+        base_color: Color::srgb_u8(252, 246, 236),
+        perceptual_roughness: 0.44,
+        reflectance: 0.42,
         ..default()
     });
     let palace_gold = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(255, 206, 76),
-        emissive: LinearRgba::rgb(0.45, 0.30, 0.07),
-        metallic: 0.80,
-        perceptual_roughness: 0.26,
+        base_color: Color::srgb_u8(255, 208, 72),
+        emissive: LinearRgba::rgb(0.65, 0.42, 0.08),
+        metallic: 0.86,
+        perceptual_roughness: 0.22,
         ..default()
     });
     let halo_glow = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(255, 228, 116),
-        emissive: LinearRgba::rgb(1.85, 1.35, 0.44),
-        perceptual_roughness: 0.26,
+        base_color: Color::srgb_u8(255, 236, 132),
+        emissive: LinearRgba::rgb(4.8, 3.5, 0.95),
+        perceptual_roughness: 0.20,
         ..default()
     });
     let golden_window = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(255, 234, 148),
-        emissive: LinearRgba::rgb(2.20, 1.62, 0.50),
-        perceptual_roughness: 0.22,
+        base_color: Color::srgb_u8(255, 240, 156),
+        emissive: LinearRgba::rgb(5.4, 3.9, 1.15),
+        perceptual_roughness: 0.18,
         ..default()
     });
 
@@ -631,9 +625,9 @@ fn spawn_celestial_citadel(
             cit.spawn((
                 Mesh3d(block.clone()),
                 MeshMaterial3d(halo_glow.clone()),
-                Transform::from_xyz(0.0, 134.5, 0.0)
+                Transform::from_xyz(0.0, 136.0, 0.0)
                     .with_rotation(Quat::from_euler(EulerRot::YXZ, 0.4, 0.78, 0.78))
-                    .with_scale(Vec3::splat(7.5)),
+                    .with_scale(Vec3::splat(9.5)),
                 NotShadowCaster,
             ));
 

@@ -43,16 +43,23 @@ impl WaterSurfaceMaterial {
         }
     }
 
-    pub(crate) fn blessing_cone(opacity: f32) -> Self {
+    pub(crate) fn blessing_cone(phase_offset: f32, opacity: f32) -> Self {
         Self {
             water_params: Vec4::new(0.0, 2.0, 0.0, 0.0),
-            sun_and_bridge: Vec4::new(0.0, 0.0, 0.0, opacity),
+            sun_and_bridge: Vec4::new(0.0, 0.0, phase_offset, opacity),
         }
     }
 
     pub(crate) fn waterfall_mist(phase_offset: f32, opacity: f32) -> Self {
         Self {
             water_params: Vec4::new(0.0, 3.0, 0.0, 0.0),
+            sun_and_bridge: Vec4::new(0.0, 0.0, phase_offset, opacity),
+        }
+    }
+
+    pub(crate) fn smite_funnel(phase_offset: f32, opacity: f32) -> Self {
+        Self {
+            water_params: Vec4::new(0.0, 4.0, 0.0, 0.0),
             sun_and_bridge: Vec4::new(0.0, 0.0, phase_offset, opacity),
         }
     }
@@ -281,11 +288,10 @@ pub(crate) fn waterfall_spray_sheet_mesh(
 }
 
 pub(crate) struct WaterfallKit<'a> {
-    pub(crate) block_mesh: &'a Handle<Mesh>,
     pub(crate) ico_mesh: &'a Handle<Mesh>,
-    pub(crate) stone_mat: &'a Handle<StandardMaterial>,
     pub(crate) wet_stone_mat: &'a Handle<StandardMaterial>,
     pub(crate) moss_mat: &'a Handle<StandardMaterial>,
+    pub(crate) clover_mat: &'a Handle<StandardMaterial>,
 }
 
 pub(crate) fn spawn_cascading_waterfalls(
@@ -303,23 +309,22 @@ pub(crate) fn spawn_cascading_waterfalls(
     let mist_orb = meshes.add(Sphere::new(1.0).mesh().uv(20, 14));
 
     let sluice_water_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(20, 186, 232, 238),
-        emissive: LinearRgba::rgb(0.06, 0.28, 0.42),
+        base_color: Color::srgba_u8(16, 178, 228, 224),
         alpha_mode: AlphaMode::Blend,
-        perceptual_roughness: 0.12,
+        perceptual_roughness: 0.14,
         reflectance: 0.72,
         ..default()
     });
     let crest_foam_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(250, 255, 255, 244),
-        emissive: LinearRgba::rgb(0.55, 0.64, 0.74),
+        base_color: Color::srgba_u8(238, 248, 255, 178),
         alpha_mode: AlphaMode::Blend,
-        perceptual_roughness: 0.30,
+        perceptual_roughness: 0.46,
+        reflectance: 0.28,
         ..default()
     });
     let droplet_glint_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(230, 248, 255, 64),
-        emissive: LinearRgba::rgb(0.28, 0.40, 0.52),
+        base_color: Color::srgba_u8(224, 246, 255, 54),
+        emissive: LinearRgba::rgb(0.18, 0.28, 0.38),
         alpha_mode: AlphaMode::Add,
         unlit: true,
         ..default()
@@ -354,71 +359,79 @@ pub(crate) fn spawn_cascading_waterfalls(
             ))
             .with_children(|wf| {
                 wf.spawn((
-                    Mesh3d(kit.block_mesh.clone()),
+                    Mesh3d(kit.ico_mesh.clone()),
                     MeshMaterial3d(kit.wet_stone_mat.clone()),
-                    Transform::from_xyz(0.0, -2.3, -2.2).with_scale(Vec3::new(
-                        11.2 * w_scale,
-                        2.8,
-                        6.4,
+                    Transform::from_xyz(0.0, -2.15, -1.55).with_scale(Vec3::new(
+                        5.8 * w_scale,
+                        1.45,
+                        3.4,
                     )),
                 ));
                 wf.spawn((
-                    Mesh3d(kit.block_mesh.clone()),
+                    Mesh3d(kit.ico_mesh.clone()),
                     MeshMaterial3d(sluice_water_mat.clone()),
-                    Transform::from_xyz(0.0, -0.98, -2.1).with_scale(Vec3::new(
-                        9.4 * w_scale,
-                        0.72,
-                        6.0,
-                    )),
+                    Transform::from_xyz(0.0, -0.92, -1.15)
+                        .with_rotation(Quat::from_rotation_x(0.24))
+                        .with_scale(Vec3::new(4.8 * w_scale, 0.46, 3.1)),
                     NotShadowCaster,
                 ));
 
                 for side in [-1.0_f32, 1.0] {
                     wf.spawn((
-                        Mesh3d(kit.block_mesh.clone()),
-                        MeshMaterial3d(kit.stone_mat.clone()),
-                        Transform::from_xyz(side * 6.1 * w_scale, -0.80, -1.5)
-                            .with_rotation(Quat::from_rotation_y(side * 0.14))
-                            .with_scale(Vec3::new(2.9, 3.3, 6.6)),
-                    ));
-                    wf.spawn((
-                        Mesh3d(kit.block_mesh.clone()),
+                        Mesh3d(kit.ico_mesh.clone()),
                         MeshMaterial3d(kit.wet_stone_mat.clone()),
-                        Transform::from_xyz(side * 5.5 * w_scale, -3.5, 0.3)
-                            .with_rotation(Quat::from_rotation_z(-side * 0.20))
-                            .with_scale(Vec3::new(2.7, 4.5, 3.4)),
+                        Transform::from_xyz(side * 5.6 * w_scale, -1.35, -0.9)
+                            .with_rotation(Quat::from_euler(
+                                EulerRot::YXZ,
+                                side * 0.26,
+                                0.12,
+                                -side * 0.18,
+                            ))
+                            .with_scale(Vec3::new(2.3, 1.85, 2.8)),
+                    ));
+                    wf.spawn((
+                        Mesh3d(kit.ico_mesh.clone()),
+                        MeshMaterial3d(kit.wet_stone_mat.clone()),
+                        Transform::from_xyz(side * 4.9 * w_scale, -3.2, 0.55)
+                            .with_rotation(Quat::from_rotation_z(-side * 0.24))
+                            .with_scale(Vec3::new(1.95, 2.65, 2.1)),
                     ));
                     wf.spawn((
                         Mesh3d(kit.ico_mesh.clone()),
                         MeshMaterial3d(kit.moss_mat.clone()),
-                        Transform::from_xyz(side * 6.3 * w_scale, 0.92, -1.1)
-                            .with_scale(Vec3::new(2.7, 1.45, 3.0)),
+                        Transform::from_xyz(side * 5.9 * w_scale, 0.18, -1.15)
+                            .with_scale(Vec3::new(2.55, 0.92, 2.45)),
                     ));
                     wf.spawn((
                         Mesh3d(kit.ico_mesh.clone()),
-                        MeshMaterial3d(kit.moss_mat.clone()),
-                        Transform::from_xyz(side * 5.3 * w_scale, -0.75, 1.2)
-                            .with_scale(Vec3::new(1.85, 1.28, 1.75)),
+                        MeshMaterial3d(kit.clover_mat.clone()),
+                        Transform::from_xyz(side * 4.8 * w_scale, -0.45, 0.65)
+                            .with_scale(Vec3::new(1.65, 0.85, 1.55)),
                     ));
                 }
 
-                for k in 0..7 {
-                    let u = (k as f32 / 6.0) * 2.0 - 1.0;
+                for k in 0..9 {
+                    let u = (k as f32 / 8.0) * 2.0 - 1.0;
+                    let arch_drop = (1.0 - u * u) * 0.95 + (k % 2) as f32 * 0.24;
                     let base_pos = Vec3::new(
-                        u * 4.3 * w_scale,
-                        -0.88 - 0.14 * u.abs(),
-                        0.82 + (1.0 - u * u) * 0.55,
+                        u * 4.2 * w_scale,
+                        -0.95 - arch_drop,
+                        0.68 + (1.0 - u * u) * 0.92,
                     );
-                    let base_scale = Vec3::new((1.55 - 0.26 * u.abs()) * w_scale, 1.18, 1.38);
+                    let feather = 0.68 + 0.34 * (1.0 - u.abs());
+                    let base_scale =
+                        Vec3::new(0.86 * feather * w_scale, 0.58 * feather, 1.18 * feather);
                     wf.spawn((
                         WaterfallLipRoller {
-                            phase: phase_base + k as f32 * 0.95,
+                            phase: phase_base + k as f32 * 0.85,
                             base_pos,
                             base_scale,
                         },
                         Mesh3d(kit.ico_mesh.clone()),
                         MeshMaterial3d(crest_foam_mat.clone()),
-                        Transform::from_translation(base_pos).with_scale(base_scale),
+                        Transform::from_translation(base_pos)
+                            .with_rotation(Quat::from_rotation_x(0.58))
+                            .with_scale(base_scale),
                         NotShadowCaster,
                     ));
                 }

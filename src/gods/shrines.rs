@@ -9,6 +9,7 @@ use crate::gods::archipelago::{Archipelago, totem_axes};
 use crate::gods::draw::{
     Art, SACRIFICE_PULSE_TICKS, SectorCohortPip, SectorEntity, faceted, ground,
 };
+use crate::gods::pantheon::spawn_domain_sigil;
 
 #[derive(Component)]
 pub(crate) struct TotemSprite(pub(crate) usize);
@@ -165,13 +166,19 @@ pub(crate) fn spawn_totem_shrine(
                     body.spawn((
                         Mesh3d(art.ico1.clone()),
                         MeshMaterial3d(env_art.lantern_glow.clone()),
-                        Transform::from_xyz(0.0, 5.75, 9.6).with_scale(Vec3::new(1.65, 1.35, 1.65)),
+                        Transform::from_xyz(0.0, 5.85, 9.6).with_scale(Vec3::new(2.05, 1.72, 2.05)),
+                        NotShadowCaster,
+                    ));
+                    body.spawn((
+                        Mesh3d(art.cone.clone()),
+                        MeshMaterial3d(env_art.lantern_glow.clone()),
+                        Transform::from_xyz(0.0, 7.25, 9.6).with_scale(Vec3::new(1.35, 2.65, 1.35)),
                         NotShadowCaster,
                     ));
                     body.spawn((
                         Mesh3d(art.octahedron.clone()),
                         MeshMaterial3d(palette.glow_unlit.clone()),
-                        Transform::from_xyz(0.0, 6.8, 9.6).with_scale(Vec3::new(0.95, 1.55, 0.95)),
+                        Transform::from_xyz(0.0, 8.2, 9.6).with_scale(Vec3::new(1.15, 1.85, 1.15)),
                         NotShadowCaster,
                     ));
 
@@ -273,60 +280,77 @@ pub(crate) fn spawn_totem_shrine(
                         TotemCore(deity),
                         Mesh3d(art.octahedron.clone()),
                         MeshMaterial3d(palette.glow_unlit.clone()),
-                        Transform::from_xyz(0.0, 23.6, 0.0).with_scale(Vec3::new(2.7, 3.7, 2.7)),
+                        Transform::from_xyz(0.0, 24.4, 0.0).with_scale(Vec3::new(3.15, 4.35, 3.15)),
                         NotShadowCaster,
-                    ));
+                    ))
+                    .with_children(|core| {
+                        core.spawn((
+                            Mesh3d(art.octahedron.clone()),
+                            MeshMaterial3d(art.bless_spark_mat.clone()),
+                            Transform::from_scale(Vec3::splat(0.54)),
+                            NotShadowCaster,
+                        ));
+                    });
 
-                    spawn_tier3_emblem_crown(body, art, sm, pm, deity);
+                    body.spawn((
+                        Transform::from_xyz(0.0, 20.0, 0.0).with_scale(Vec3::splat(1.16)),
+                        Visibility::default(),
+                    ))
+                    .with_children(|crown| {
+                        spawn_tier3_emblem_crown(crown, art, sm, pm, deity);
+                    });
 
                     if deity_count <= 16 {
+                        let pmat = art.pantheon_mats.as_ref().expect("pantheon materials");
                         for side in [-1.0_f32, 1.0] {
-                            let px = side * 12.8;
-                            let pz = 3.2;
+                            let px = side * 13.4;
+                            let pz = 3.4;
                             body.spawn((
                                 Mesh3d(art.cylinder.clone()),
                                 MeshMaterial3d(art.cedar_wood.clone()),
-                                Transform::from_xyz(px, 7.2, pz)
-                                    .with_scale(Vec3::new(0.48, 14.4, 0.48)),
+                                Transform::from_xyz(px, 8.2, pz)
+                                    .with_scale(Vec3::new(0.54, 16.4, 0.54)),
                             ));
                             body.spawn((
                                 Mesh3d(art.octahedron.clone()),
                                 MeshMaterial3d(art.gold_metal.clone()),
-                                Transform::from_xyz(px, 15.0, pz)
-                                    .with_scale(Vec3::new(0.85, 1.35, 0.85)),
+                                Transform::from_xyz(px, 17.0, pz)
+                                    .with_scale(Vec3::new(0.98, 1.56, 0.98)),
                             ));
                             body.spawn((
                                 Mesh3d(art.cylinder.clone()),
                                 MeshMaterial3d(art.gold_metal.clone()),
-                                Transform::from_xyz(px, 13.4, pz + 0.35)
+                                Transform::from_xyz(px, 15.2, pz + 0.42)
                                     .with_rotation(Quat::from_rotation_z(FRAC_PI_2))
-                                    .with_scale(Vec3::new(0.32, 5.4, 0.32)),
+                                    .with_scale(Vec3::new(0.38, 6.4, 0.38)),
                             ));
                             body.spawn((
                                 Mesh3d(pm.banner_frame.clone()),
                                 MeshMaterial3d(art.gold_metal.clone()),
-                                Transform::from_xyz(px, 13.3, pz + 0.35)
-                                    .with_scale(Vec3::new(0.33, 0.48, 0.36)),
+                                Transform::from_xyz(px, 15.1, pz + 0.42)
+                                    .with_scale(Vec3::new(0.31, 0.44, 0.38)),
                             ));
-                            let field_mat = if deity % 8 == 5 {
-                                art.dark_obsidian.clone()
-                            } else {
-                                palette.primary.clone()
+                            let field_mat = match deity % 8 {
+                                0 => pmat.amber_cloth.clone(),
+                                5 => pmat.blindfold_silk.clone(),
+                                7 => pmat.golem_crystal_dark.clone(),
+                                _ => palette.primary.clone(),
                             };
                             body.spawn((
                                 Mesh3d(pm.banner_cloth.clone()),
                                 MeshMaterial3d(field_mat),
-                                Transform::from_xyz(px, 13.0, pz + 0.35)
-                                    .with_scale(Vec3::new(0.32, 0.46, 0.48)),
+                                Transform::from_xyz(px, 14.8, pz + 0.42)
+                                    .with_scale(Vec3::new(0.30, 0.43, 0.52)),
                             ));
-                            for z_face in [-0.42_f32, 0.42] {
+                            for (z_off, yaw) in [(0.50_f32, 0.0_f32), (-0.50_f32, PI)] {
                                 body.spawn((
-                                    Mesh3d(art.octahedron.clone()),
-                                    MeshMaterial3d(palette.glow_unlit.clone()),
-                                    Transform::from_xyz(px, 9.8, pz + 0.35 + z_face)
-                                        .with_scale(Vec3::new(1.05, 1.45, 0.30)),
-                                    NotShadowCaster,
-                                ));
+                                    Transform::from_xyz(px, 11.4, pz + 0.42 + z_off)
+                                        .with_rotation(Quat::from_rotation_y(yaw)),
+                                    Visibility::default(),
+                                ))
+                                .with_children(|sig| {
+                                    spawn_domain_sigil(sig, art, deity, 0.42);
+                                });
                             }
                         }
                     }
@@ -335,6 +359,20 @@ pub(crate) fn spawn_totem_shrine(
 }
 
 fn spawn_tier3_emblem_crown(
+    crown_parent: &mut ChildSpawnerCommands,
+    art: &Art,
+    sm: &ShrineMeshes,
+    pm: &crate::gods::pantheon::PantheonMeshes,
+    deity: usize,
+) {
+    crown_parent
+        .spawn((Transform::from_xyz(0.0, -20.0, 0.0), Visibility::default()))
+        .with_children(|body| {
+            spawn_tier3_emblem_crown_inner(body, art, sm, pm, deity);
+        });
+}
+
+fn spawn_tier3_emblem_crown_inner(
     body: &mut ChildSpawnerCommands,
     art: &Art,
     sm: &ShrineMeshes,
@@ -579,9 +617,9 @@ pub(crate) fn sync_totem_cores(
         let d = core.0;
         let (bob_s, _) = ops::sin_cos(tick as f32 * 0.07 + d as f32 * 0.8);
         at.set_if_neq(
-            Transform::from_xyz(0.0, 23.6 + 0.85 * bob_s, 0.0)
+            Transform::from_xyz(0.0, 24.4 + 0.85 * bob_s, 0.0)
                 .with_rotation(Quat::from_rotation_y(tick as f32 * 0.05 + d as f32))
-                .with_scale(Vec3::new(2.7, 3.7, 2.7)),
+                .with_scale(Vec3::new(3.15, 4.35, 3.15)),
         );
     }
 }
