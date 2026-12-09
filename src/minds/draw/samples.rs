@@ -1,3 +1,5 @@
+use fluffy_penguin::genetic_algorithm::Population;
+
 use crate::minds::abyss::{CONTROL_COUNT, FRESH_GENES, SENSE_COUNT};
 use crate::minds::body::{BodyPlan, Link, Neuron, Shape, Source};
 
@@ -106,6 +108,15 @@ pub(super) fn looped(n: usize) -> Shape {
     shape
 }
 
+pub(super) fn senseless() -> Shape {
+    let mut shape = fresh();
+    shape.sensors.clear();
+    shape.links = (0..CONTROL_COUNT)
+        .map(|control| (Source::Bias, output(&shape, control), false))
+        .collect();
+    shape
+}
+
 pub(super) fn plan(shape: &Shape) -> BodyPlan {
     let roots = shape
         .neurons
@@ -174,4 +185,28 @@ pub(super) fn grown(genes: usize, recurrent: usize) -> BodyPlan {
     let plan = plan(&shape);
     assert_eq!(plan.genes, genes);
     plan
+}
+
+pub(super) fn mean_genome(population: &Population<f32>) -> f32 {
+    let brains = population.species();
+    let genes: usize = brains.iter().map(|brain| brain.ann().genome().len()).sum();
+    genes as f32 / brains.len() as f32
+}
+
+pub(super) fn grown_population(brains: usize, mean_genes: usize, seed: u64) -> Population<f32> {
+    const MOST_EVOLUTIONS: usize = 500;
+    let mut population = Population::with_seed(brains, SENSE_COUNT, CONTROL_COUNT, seed);
+    let mut evolutions = 0;
+    while mean_genome(&population) < mean_genes as f32 {
+        assert!(
+            evolutions < MOST_EVOLUTIONS,
+            "the brains did not reach {mean_genes} genes in {MOST_EVOLUTIONS} evolutions"
+        );
+        for brain in population.species_mut() {
+            brain.fitness = brain.ann().genome().len() as f32;
+        }
+        population.evolve();
+        evolutions += 1;
+    }
+    population
 }
