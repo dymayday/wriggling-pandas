@@ -16,6 +16,8 @@ const BOUNDARY_FIELD_SHADER: Handle<Shader> = uuid_handle!("2d68a5c3-9f14-4b7e-b
 const GLASS_DOME_SHADER: Handle<Shader> = uuid_handle!("9b4e2f71-6d38-4a9c-8e15-3c7f1a2d8b4e");
 const THRUSTER_PLUME_SHADER: Handle<Shader> = uuid_handle!("5d8a2c14-3e71-4b9f-9a26-7f4e1c8d3b52");
 const BRASS_SHADER: Handle<Shader> = uuid_handle!("6f3b9e21-8c42-4a7d-b513-9e2a6f8c1d40");
+const NEURAL_ORB_SHADER: Handle<Shader> = uuid_handle!("3c7a1f48-9e25-4d6b-8a14-5f9e2b7c4a83");
+const SMOKE_PUFF_SHADER: Handle<Shader> = uuid_handle!("a41d8c62-5b37-4e91-9f08-2c6b4e8d1a75");
 
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 pub struct NebulaSkyMaterial {
@@ -89,7 +91,7 @@ pub struct CrystalMaterial {
 impl Default for CrystalMaterial {
     fn default() -> Self {
         Self {
-            base_color: LinearRgba::rgb(0.018, 0.010, 0.095),
+            base_color: LinearRgba::rgb(0.008, 0.004, 0.042),
             tip_color: LinearRgba::rgb(0.46, 0.14, 0.92),
             rim_color: LinearRgba::rgb(0.28, 0.88, 1.18),
             params: Vec4::new(2.5, 0.88, 0.72, 0.0),
@@ -344,9 +346,9 @@ impl Default for MetallicBrassMaterial {
     fn default() -> Self {
         Self {
             base_metal: LinearRgba::rgb(0.56, 0.34, 0.055),
-            highlight_metal: LinearRgba::rgb(1.24, 0.92, 0.32),
-            rim_tint: LinearRgba::rgb(0.35, 0.88, 1.05),
-            params: Vec4::new(0.20, 1.25, 1.18, 0.58),
+            highlight_metal: LinearRgba::rgb(1.38, 1.04, 0.36),
+            rim_tint: LinearRgba::rgb(1.42, 1.12, 0.48),
+            params: Vec4::new(0.18, 1.25, 1.18, 0.54),
         }
     }
 }
@@ -366,6 +368,94 @@ impl Material for MetallicBrassMaterial {
 
     fn enable_prepass() -> bool {
         false
+    }
+}
+
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct NeuralOrbMaterial {
+    #[uniform(0)]
+    pub core_color: LinearRgba,
+    #[uniform(0)]
+    pub rim_color: LinearRgba,
+    #[uniform(0)]
+    pub params: Vec4,
+}
+
+impl Default for NeuralOrbMaterial {
+    fn default() -> Self {
+        Self {
+            core_color: LinearRgba::rgb(2.2, 6.2, 8.2),
+            rim_color: LinearRgba::rgb(0.0, 2.4, 5.2),
+            params: Vec4::new(0.68, 1.15, 2.2, 0.0),
+        }
+    }
+}
+
+impl Material for NeuralOrbMaterial {
+    fn fragment_shader() -> ShaderRef {
+        NEURAL_ORB_SHADER.into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Opaque
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+}
+
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct SmokePuffMaterial {
+    #[uniform(0)]
+    pub smoke_color: LinearRgba,
+    #[uniform(0)]
+    pub ember_tint: LinearRgba,
+    #[uniform(0)]
+    pub params: Vec4,
+}
+
+impl Default for SmokePuffMaterial {
+    fn default() -> Self {
+        Self {
+            smoke_color: LinearRgba::rgb(0.025, 0.012, 0.045),
+            ember_tint: LinearRgba::rgb(0.65, 0.14, 0.22),
+            params: Vec4::new(0.62, 0.22, 2.25, 0.42),
+        }
+    }
+}
+
+impl Material for SmokePuffMaterial {
+    fn fragment_shader() -> ShaderRef {
+        SMOKE_PUFF_SHADER.into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn specialize(
+        _pipeline: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if let Some(depth_stencil) = descriptor.depth_stencil.as_mut() {
+            depth_stencil.depth_write_enabled = Some(false);
+        }
+        Ok(())
     }
 }
 
@@ -421,6 +511,20 @@ pub fn register_materials(app: &mut App) {
                     "wriggling_pandas/brains/shaders/brass.wgsl",
                 ),
             );
+            let _ = shaders.insert(
+                NEURAL_ORB_SHADER.id(),
+                Shader::from_wgsl(
+                    include_str!("shaders/neural_orb.wgsl"),
+                    "wriggling_pandas/brains/shaders/neural_orb.wgsl",
+                ),
+            );
+            let _ = shaders.insert(
+                SMOKE_PUFF_SHADER.id(),
+                Shader::from_wgsl(
+                    include_str!("shaders/smoke_puff.wgsl"),
+                    "wriggling_pandas/brains/shaders/smoke_puff.wgsl",
+                ),
+            );
         }
         app.add_plugins((
             MaterialPlugin::<NebulaSkyMaterial>::default(),
@@ -430,6 +534,8 @@ pub fn register_materials(app: &mut App) {
             MaterialPlugin::<GlassDomeMaterial>::default(),
             MaterialPlugin::<ThrusterPlumeMaterial>::default(),
             MaterialPlugin::<MetallicBrassMaterial>::default(),
+            MaterialPlugin::<NeuralOrbMaterial>::default(),
+            MaterialPlugin::<SmokePuffMaterial>::default(),
         ));
     } else {
         app.init_resource::<Assets<NebulaSkyMaterial>>()
@@ -438,6 +544,8 @@ pub fn register_materials(app: &mut App) {
             .init_resource::<Assets<BoundaryFieldMaterial>>()
             .init_resource::<Assets<GlassDomeMaterial>>()
             .init_resource::<Assets<ThrusterPlumeMaterial>>()
-            .init_resource::<Assets<MetallicBrassMaterial>>();
+            .init_resource::<Assets<MetallicBrassMaterial>>()
+            .init_resource::<Assets<NeuralOrbMaterial>>()
+            .init_resource::<Assets<SmokePuffMaterial>>();
     }
 }
