@@ -949,7 +949,7 @@ fn fit_lens(target: Res<Target>, mut cameras: Query<&mut Projection, With<Camera
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use bevy::camera::primitives::MeshAabb;
     use bevy::camera::{CameraProjection, CameraUpdateSystems};
@@ -2334,6 +2334,40 @@ mod tests {
                 assert!(!config.line.perspective && config.enabled);
             }
         }
+    }
+
+    #[test]
+    #[ignore = "times 600 drawing updates of grown brains; run with --ignored --nocapture"]
+    fn minds_drawing_time_report() {
+        const FRAMES: usize = 600;
+        let mut app = test_app();
+        adopt(&mut app, grown_population(40, 100, 1));
+        let genes = mean_genome(&minds(&mut app).populations[0]);
+        assert!(genes >= 100.0, "{genes}");
+
+        let mut updates = Vec::with_capacity(FRAMES);
+        let (mut fewest, mut most) = (usize::MAX, 0);
+        for _ in 0..FRAMES {
+            minds(&mut app).play_tick();
+            let start = Instant::now();
+            app.update();
+            updates.push(start.elapsed().as_secs_f64() * 1_000.0);
+            let strokes = app.world().resource::<Strokes>().0.len();
+            (fewest, most) = (fewest.min(strokes), most.max(strokes));
+        }
+        updates.sort_by(f64::total_cmp);
+        let mean = updates.iter().sum::<f64>() / FRAMES as f64;
+        println!(
+            "drawing systems, windowless, {FRAMES} updates of 40 grown brains: mean {mean:.3} ms, \
+             99th percentile {:.3} ms, worst {:.3} ms",
+            updates[FRAMES * 99 / 100],
+            updates[FRAMES - 1],
+        );
+        println!(
+            "strokes per frame {fewest} to {most}, mean genome {genes:.1} genes, {} entities",
+            app.world().entities().count_spawned(),
+        );
+        assert!(most <= 18_000, "{most}");
     }
 
     #[test]
