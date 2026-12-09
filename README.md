@@ -30,9 +30,9 @@ rim falls and is out until the next bout, and the bout ends when at most one bot
 Two bots that meet are thrown apart, never slower than a fixed kick however gently they
 touched, so a crowd that keeps pushing cannot pile up and stand still. A bot can brace: it then
 cannot drive, brakes harder and weighs twice as much in a collision. A bot scores for each
-knockout (a rival that falls within moments of its hit, while the bot itself still stands), for
-the share of each bout it stood and for being the last one standing. Its score is the average
-of that per bout.
+knockout (a rival that falls within moments of its hit; the knockout goes to the last bot to
+hit that rival, if it still stands), for the share of each bout it stood and for being the last
+one standing. Its score is the average of that per bout.
 
 ## Requirements
 
