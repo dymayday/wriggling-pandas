@@ -1,6 +1,10 @@
-use bevy::math::Vec3;
+use std::f32::consts::TAU;
 
-use crate::minds::abyss::{BOX, Frame, frame};
+use bevy::math::Vec3;
+use rand::RngExt;
+use rand::rngs::StdRng;
+
+use crate::minds::abyss::{BOX, Frame, frame, random_spot};
 
 pub const ANGLERS: usize = 2;
 pub const ANGLER_RADIUS: f32 = 30.0;
@@ -40,6 +44,22 @@ pub struct Angler {
 }
 
 impl Angler {
+    /// A round's start: a random spot inset by its radius, hungry, level, facing a random yaw.
+    pub(super) fn placed(rng: &mut StdRng) -> Self {
+        let pos = random_spot(rng, ANGLER_RADIUS);
+        let yaw = rng.random_range(0.0..TAU);
+        let wander = random_spot(rng, ANGLER_RADIUS);
+        Angler {
+            pos,
+            yaw,
+            pitch: 0.0,
+            state: AnglerState::Cruising,
+            ticks: 0,
+            lunge: None,
+            wander,
+        }
+    }
+
     pub fn frame(&self) -> Frame {
         frame(self.yaw, self.pitch)
     }

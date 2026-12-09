@@ -1,7 +1,10 @@
+use std::f32::consts::TAU;
+
 use bevy::math::{Vec2, Vec3, ops};
 use rand::rngs::StdRng;
+use rand::{RngExt, SeedableRng};
 
-use crate::minds::angler::Angler;
+use crate::minds::angler::{ANGLERS, Angler};
 use crate::world::{Side, World};
 
 /// The box of water, from the origin: width, height (seabed to ceiling), depth (back to front).
@@ -18,6 +21,18 @@ pub const THRUST: f32 = 0.08;
 pub const DRAG: f32 = 0.03;
 /// The top speed of a body of mass 1.
 pub const TOP_SPEED: f32 = THRUST * (1.0 - DRAG) / DRAG;
+/// Radians per tick at full yaw or pitch, at mass 1.
+pub const TURN_RATE: f32 = 0.08;
+/// How far a mote sinks each tick.
+pub const MOTE_SINK: f32 = 0.15;
+/// The fewest motes a round has: as many as creatures, and never fewer than this.
+pub const MIN_MOTES: usize = 8;
+/// How far from every angler's mouth a creature is put back.
+pub const RESPAWN_CLEARANCE: f32 = 250.0;
+/// How many spots are drawn for a creature before the last one is kept.
+pub const START_TRIES: u32 = 100;
+pub const MOTE_POINTS: i32 = 10;
+pub const CATCH_POINTS: i32 = 50;
 
 /// A body's mass from its network's length: 1 for a fresh network.
 pub fn mass(genes: usize) -> f32 {
@@ -72,12 +87,87 @@ impl Creature {
     pub fn frame(&self) -> Frame {
         frame(self.yaw, self.pitch)
     }
+
+    fn swim(&mut self, controls: [f32; CONTROL_COUNT]) {
+        let [yaw, pitch, thrust] = sanitized(controls);
+        self.yaw = (self.yaw + yaw * TURN_RATE / self.mass).rem_euclid(TAU);
+        self.pitch = (self.pitch + pitch * TURN_RATE / self.mass).clamp(-MAX_PITCH, MAX_PITCH);
+        self.vel += self.frame().forward * (thrust * THRUST / self.mass);
+        self.vel *= 1.0 - DRAG;
+        (self.pos, self.vel) = walled(self.pos + self.vel, self.vel, CREATURE_RADIUS);
+    }
+}
+
+/// A random spot in the box inset by `inset`.
+pub(super) fn random_spot(rng: &mut StdRng, inset: f32) -> Vec3 {
+    let hi = BOX - inset;
+    Vec3::new(
+        rng.random_range(inset..=hi.x),
+        rng.random_range(inset..=hi.y),
+        rng.random_range(inset..=hi.z),
+    )
+}
+
+/// `pos` cut at the walls of the box inset by `inset`, and `vel` without its part into a wall
+/// it was cut at.
+pub(super) fn walled(pos: Vec3, vel: Vec3, inset: f32) -> (Vec3, Vec3) {
+    let (lo, hi) = (Vec3::splat(inset), BOX - inset);
+    let into_wall =
+        (pos.cmplt(lo) & vel.cmplt(Vec3::ZERO)) | (pos.cmpgt(hi) & vel.cmpgt(Vec3::ZERO));
+    (pos.clamp(lo, hi), Vec3::select(into_wall, Vec3::ZERO, vel))
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mote {
     pub pos: Vec3,
     moved_on: Option<u32>,
+}
+
+impl Mote {
+    fn at_random(rng: &mut StdRng, moved_on: Option<u32>) -> Self {
+        Mote {
+            pos: random_spot(rng, 0.0),
+            moved_on,
+        }
+    }
+}
+
+impl Abyss {
+    fn put_back(&mut self, creature: usize) {
+        let mut spot = random_spot(&mut self.rng, CREATURE_RADIUS);
+        for _ in 0..START_TRIES {
+            let clear = |a: &Angler| a.mouth().distance(spot) >= RESPAWN_CLEARANCE;
+            if self.anglers.iter().all(clear) {
+                break;
+            }
+            spot = random_spot(&mut self.rng, CREATURE_RADIUS);
+        }
+        let yaw = self.rng.random_range(0.0..TAU);
+        let c = &mut self.creatures[creature];
+        (c.pos, c.vel, c.yaw, c.pitch) = (spot, Vec3::ZERO, yaw, 0.0);
+    }
+
+    fn eat(&mut self) {
+        let tick = self.tick;
+        for creature in &mut self.creatures {
+            for mote in &mut self.motes {
+                if mote.moved_on != Some(tick) && mote.pos.distance(creature.pos) <= EAT_REACH {
+                    creature.motes += 1;
+                    creature.last_meal = Some((tick, mote.pos));
+                    *mote = Mote::at_random(&mut self.rng, Some(tick));
+                }
+            }
+        }
+    }
+
+    fn sink(&mut self) {
+        for mote in &mut self.motes {
+            mote.pos.y -= MOTE_SINK;
+            if mote.pos.y <= 0.0 {
+                mote.pos.y = BOX.y;
+            }
+        }
+    }
 }
 
 pub struct Abyss {
@@ -104,42 +194,88 @@ impl World for Abyss {
     type Senses = [f32; SENSE_COUNT];
     type Controls = [f32; CONTROL_COUNT];
 
-    fn new(_counts: &[usize], _size: Vec2, _seed: u64) -> Self {
-        todo!()
+    fn new(counts: &[usize], _size: Vec2, seed: u64) -> Self {
+        let mut abyss = Abyss {
+            creatures: Vec::new(),
+            motes: Vec::new(),
+            anglers: Vec::new(),
+            tick: 0,
+            lures_hidden: false,
+            rng: StdRng::seed_from_u64(seed),
+        };
+        abyss.reset(counts);
+        abyss
     }
 
-    fn reset(&mut self, _counts: &[usize]) {
-        todo!()
+    fn reset(&mut self, counts: &[usize]) {
+        self.tick = 0;
+        self.anglers = (0..ANGLERS)
+            .map(|_| Angler::placed(&mut self.rng))
+            .collect();
+        self.motes = (0..counts[0].max(MIN_MOTES))
+            .map(|_| Mote::at_random(&mut self.rng, None))
+            .collect();
+        let fresh = Creature {
+            pos: BOX / 2.0,
+            vel: Vec3::ZERO,
+            yaw: 0.0,
+            pitch: 0.0,
+            mass: 1.0,
+            motes: 0,
+            caught: 0,
+            last_meal: None,
+            last_catch: None,
+        };
+        self.creatures = vec![fresh; counts[0]];
+        for creature in 0..counts[0] {
+            self.put_back(creature);
+        }
     }
 
-    fn begin_round(&mut self, _genes: &[usize]) {
-        todo!()
+    fn begin_round(&mut self, genes: &[usize]) {
+        assert_eq!(
+            genes.len(),
+            self.creatures.len(),
+            "one network length per creature"
+        );
+        for (creature, &length) in self.creatures.iter_mut().zip(genes) {
+            creature.mass = mass(length);
+        }
     }
 
     fn senses(&self, _actor: usize) -> [f32; SENSE_COUNT] {
         todo!()
     }
 
-    fn advance(&mut self, _controls: &[Self::Controls]) {
-        todo!()
+    fn advance(&mut self, controls: &[Self::Controls]) {
+        assert_eq!(controls.len(), self.creatures.len());
+        self.tick += 1;
+        for (creature, &control) in self.creatures.iter_mut().zip(controls) {
+            creature.swim(control);
+        }
+        self.eat();
+        self.sink();
     }
 
-    fn score(&self, _actor: usize) -> i32 {
-        todo!()
+    fn score(&self, actor: usize) -> i32 {
+        let c = &self.creatures[actor];
+        MOTE_POINTS * c.motes as i32 - CATCH_POINTS * c.caught as i32
     }
 
     fn position(&self, actor: usize) -> Vec2 {
         self.creatures[actor].pos.truncate()
     }
 
-    fn tally_of(&self, _actor: usize) -> u32 {
-        todo!()
+    fn tally_of(&self, actor: usize) -> u32 {
+        self.creatures[actor].motes
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::minds::angler::{ANGLER_RADIUS, ANGLERS, AnglerState};
+    use crate::world::{ROUND_TICKS, WORLD_SIZE};
 
     const PITCHES: [f32; 5] = [-1.2, -0.5, 0.0, 0.5, 1.2];
     const YAWS: [f32; 6] = [-3.0, -1.0, 0.0, 0.7, 2.0, 3.1];
@@ -192,5 +328,352 @@ mod tests {
     fn top_speed_and_max_pitch() {
         assert!((TOP_SPEED - 2.586_666_7).abs() < 1e-5);
         assert!((MAX_PITCH - 1.221_730_5).abs() < 1e-6);
+    }
+
+    const MIDDLE: Vec3 = Vec3::new(480.0, 270.0, 270.0);
+    const FAR_MOTE: Vec3 = Vec3::new(40.0, 500.0, 40.0);
+    const STILL: [f32; CONTROL_COUNT] = [0.0; CONTROL_COUNT];
+    const FULL_THRUST: [f32; CONTROL_COUNT] = [0.0, 0.0, 1.0];
+
+    fn park(abyss: &mut Abyss) {
+        for (angler, at) in abyss
+            .anglers
+            .iter_mut()
+            .zip([Vec3::new(930.0, 30.0, 30.0), Vec3::new(930.0, 30.0, 510.0)])
+        {
+            angler.pos = at;
+            angler.state = AnglerState::Digesting;
+            angler.ticks = 0;
+        }
+    }
+
+    fn scene(spots: &[Vec3]) -> Abyss {
+        let mut abyss = Abyss::new(&[spots.len()], WORLD_SIZE, 1);
+        for (c, &spot) in abyss.creatures.iter_mut().zip(spots) {
+            (c.pos, c.vel, c.yaw, c.pitch) = (spot, Vec3::ZERO, 0.0, 0.0);
+        }
+        for mote in &mut abyss.motes {
+            mote.pos = FAR_MOTE;
+        }
+        park(&mut abyss);
+        abyss
+    }
+
+    fn tick_with(abyss: &mut Abyss, controls: [f32; CONTROL_COUNT]) {
+        let all = vec![controls; abyss.creatures.len()];
+        abyss.advance(&all);
+    }
+
+    fn busy(t: u32, creatures: usize) -> Vec<[f32; CONTROL_COUNT]> {
+        (0..creatures)
+            .map(|i| {
+                let a = t as f32 * 0.01 + i as f32;
+                [(a * 1.3).cos(), (a * 0.9).sin(), (a * 0.7).sin() + 0.4]
+            })
+            .collect()
+    }
+
+    fn inside(pos: Vec3, inset: f32) -> bool {
+        pos.cmpge(Vec3::splat(inset)).all() && pos.cmple(BOX - inset).all()
+    }
+
+    #[test]
+    fn control_signs_match_the_frame() {
+        let start = |abyss: &mut Abyss| {
+            (abyss.creatures[0].yaw, abyss.creatures[0].pitch) = (0.3, 0.2);
+            abyss.creatures[0].frame()
+        };
+        let mut abyss = scene(&[MIDDLE]);
+        let before = start(&mut abyss);
+        tick_with(&mut abyss, [1.0, 0.0, 0.0]);
+        assert!((abyss.creatures[0].frame().forward - before.forward).dot(before.right) > 0.0);
+        let mut abyss = scene(&[MIDDLE]);
+        let before = start(&mut abyss);
+        tick_with(&mut abyss, [0.0, 1.0, 0.0]);
+        assert!((abyss.creatures[0].frame().forward - before.forward).dot(before.up) > 0.0);
+    }
+
+    #[test]
+    fn controls_go_through_sanitized_and_pitch_stops_at_70_degrees() {
+        let mut calm = scene(&[MIDDLE]);
+        let mut wild = scene(&[MIDDLE]);
+        for _ in 0..50 {
+            tick_with(&mut calm, [0.0, 0.0, 0.0]);
+            tick_with(&mut wild, [f32::NAN, f32::INFINITY, f32::NAN]);
+            assert_eq!(calm.creatures, wild.creatures);
+        }
+        let mut up = scene(&[MIDDLE]);
+        let mut down = scene(&[MIDDLE]);
+        for _ in 0..200 {
+            tick_with(&mut up, [0.0, 1.0, 0.0]);
+            tick_with(&mut down, [0.0, -5.0, 0.0]);
+        }
+        assert_eq!(up.creatures[0].pitch, MAX_PITCH);
+        assert_eq!(down.creatures[0].pitch, -MAX_PITCH);
+    }
+
+    #[test]
+    fn top_speed_and_the_mass_relation() {
+        let mut light = scene(&[Vec3::new(100.0, 270.0, 270.0)]);
+        let mut heavy = scene(&[Vec3::new(100.0, 270.0, 270.0)]);
+        heavy.begin_round(&[72]);
+        for _ in 0..200 {
+            tick_with(&mut light, FULL_THRUST);
+            tick_with(&mut heavy, FULL_THRUST);
+        }
+        let speed = |abyss: &Abyss| abyss.creatures[0].vel.length();
+        assert!(
+            (speed(&light) / TOP_SPEED - 1.0).abs() < 0.01,
+            "{}",
+            speed(&light)
+        );
+        assert!(
+            (speed(&heavy) / (TOP_SPEED * 2.0 / 3.0) - 1.0).abs() < 0.01,
+            "{}",
+            speed(&heavy)
+        );
+        let turned = |abyss: &mut Abyss| {
+            abyss.creatures[0].yaw = 1.0;
+            tick_with(abyss, [1.0, 0.0, 0.0]);
+            abyss.creatures[0].yaw - 1.0
+        };
+        assert!((turned(&mut light) - TURN_RATE).abs() < 1e-6);
+        assert!((turned(&mut heavy) - TURN_RATE * 2.0 / 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn masses_follow_the_hook() {
+        let masses =
+            |abyss: &Abyss| -> Vec<f32> { abyss.creatures.iter().map(|c| c.mass).collect() };
+        let mut abyss = Abyss::new(&[3], WORLD_SIZE, 2);
+        assert_eq!(masses(&abyss), [1.0; 3]);
+        abyss.begin_round(&[36, 72, 18]);
+        assert_eq!(masses(&abyss), [1.0, 1.5, 0.75]);
+        abyss.reset(&[3]);
+        assert_eq!(masses(&abyss), [1.0; 3]);
+        for wrong in [&[36, 36][..], &[36, 36, 36, 36][..]] {
+            let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                abyss.begin_round(wrong);
+            }));
+            assert!(refused.is_err(), "{wrong:?}");
+        }
+    }
+
+    #[test]
+    fn walls_keep_creatures_inside_and_let_them_slide() {
+        let (lo, hi) = (Vec3::splat(CREATURE_RADIUS), BOX - CREATURE_RADIUS);
+        let faces = [
+            (Vec3::X, 0.0, 0.0, Vec3::Z),
+            (Vec3::NEG_X, std::f32::consts::PI, 0.0, Vec3::Z),
+            (Vec3::Z, std::f32::consts::FRAC_PI_2, 0.0, Vec3::X),
+            (Vec3::NEG_Z, -std::f32::consts::FRAC_PI_2, 0.0, Vec3::X),
+            (Vec3::Y, 0.0, MAX_PITCH, Vec3::Z),
+            (Vec3::NEG_Y, 0.0, -MAX_PITCH, Vec3::Z),
+        ];
+        for (normal, yaw, pitch, along) in faces {
+            let wall = Vec3::select(normal.cmpgt(Vec3::ZERO), hi, lo);
+            let axis = normal.abs();
+            let start = MIDDLE * (Vec3::ONE - axis) + (wall - normal) * axis;
+            let mut abyss = scene(&[start]);
+            let c = &mut abyss.creatures[0];
+            (c.yaw, c.pitch, c.vel) = (yaw, pitch, normal * 3.0 + along);
+            tick_with(&mut abyss, FULL_THRUST);
+            let c = &abyss.creatures[0];
+            assert_eq!(c.pos.dot(axis), wall.dot(axis), "{normal}");
+            assert_eq!(c.vel.dot(axis), 0.0, "{normal}");
+            assert!(c.vel.dot(along) > 0.9, "{normal} {}", c.vel);
+            for _ in 0..200 {
+                tick_with(&mut abyss, FULL_THRUST);
+                assert!(
+                    inside(abyss.creatures[0].pos, CREATURE_RADIUS),
+                    "{normal} {}",
+                    abyss.creatures[0].pos
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn eating() {
+        let near = |offset: f32| {
+            let mut abyss = scene(&[MIDDLE + Vec3::X * offset]);
+            abyss.motes[0].pos = MIDDLE;
+            tick_with(&mut abyss, STILL);
+            abyss
+        };
+        let fed = near(11.9);
+        let c = &fed.creatures[0];
+        assert_eq!((c.motes, c.last_meal), (1, Some((1, MIDDLE))));
+        assert_ne!(fed.motes[0].pos, MIDDLE - Vec3::Y * MOTE_SINK);
+        let hungry = near(12.1);
+        assert_eq!(
+            (hungry.creatures[0].motes, hungry.creatures[0].last_meal),
+            (0, None)
+        );
+        assert_eq!(hungry.motes[0].pos, MIDDLE - Vec3::Y * MOTE_SINK);
+
+        let mut shared = scene(&[MIDDLE + Vec3::X * 5.0, MIDDLE - Vec3::X * 5.0]);
+        shared.motes[0].pos = MIDDLE;
+        tick_with(&mut shared, STILL);
+        assert_eq!(
+            (shared.creatures[0].motes, shared.creatures[1].motes),
+            (1, 0)
+        );
+
+        let sunk = {
+            let mut probe = scene(&[MIDDLE, FAR_MOTE + Vec3::X * 300.0]);
+            probe.motes[0].pos = MIDDLE;
+            tick_with(&mut probe, STILL);
+            probe.motes[0].pos
+        };
+        assert!(sunk.distance(MIDDLE) > 2.0 * EAT_REACH, "{sunk}");
+        assert!(inside(sunk, CREATURE_RADIUS), "{sunk}");
+        let mut again = scene(&[MIDDLE, sunk]);
+        again.motes[0].pos = MIDDLE;
+        tick_with(&mut again, STILL);
+        assert_eq!(again.motes[0].pos, sunk);
+        assert_eq!((again.creatures[0].motes, again.creatures[1].motes), (1, 0));
+        tick_with(&mut again, STILL);
+        assert_eq!(
+            (again.creatures[1].motes, again.creatures[1].last_meal),
+            (1, Some((2, sunk)))
+        );
+    }
+
+    #[test]
+    fn motes_sink_and_wrap() {
+        let mut abyss = scene(&[MIDDLE]);
+        abyss.motes[0].pos = Vec3::new(100.0, 0.1, 200.0);
+        abyss.motes[1].pos = Vec3::new(300.0, 300.0, 400.0);
+        tick_with(&mut abyss, STILL);
+        assert_eq!(abyss.motes[0].pos, Vec3::new(100.0, BOX.y, 200.0));
+        assert_eq!(
+            abyss.motes[1].pos,
+            Vec3::new(300.0, 300.0 - MOTE_SINK, 400.0)
+        );
+    }
+
+    #[test]
+    fn a_lure_is_not_a_meal() {
+        let mut abyss = scene(&[MIDDLE]);
+        abyss.anglers[0].pos = MIDDLE + Vec3::new(100.0, 0.0, 0.0);
+        abyss.anglers[0].yaw = std::f32::consts::PI;
+        let lure = abyss.anglers[0].lure();
+        abyss.creatures[0].pos = lure - Vec3::X * 30.0;
+        let mut closest = f32::INFINITY;
+        for _ in 0..30 {
+            tick_with(&mut abyss, FULL_THRUST);
+            closest = closest.min(abyss.creatures[0].pos.distance(abyss.anglers[0].lure()));
+        }
+        assert!(closest < EAT_REACH, "{closest}");
+        assert_eq!(
+            (abyss.creatures[0].motes, abyss.creatures[0].last_meal),
+            (0, None)
+        );
+    }
+
+    fn assert_round_start(abyss: &Abyss, creatures: usize) {
+        assert_eq!(abyss.tick, 0);
+        assert_eq!(abyss.anglers.len(), ANGLERS);
+        for a in &abyss.anglers {
+            assert!(inside(a.pos, ANGLER_RADIUS), "{}", a.pos);
+            assert_eq!(
+                (a.state, a.ticks, a.pitch, &a.lunge),
+                (AnglerState::Cruising, 0, 0.0, &None)
+            );
+            assert!(a.hungry());
+        }
+        assert_eq!(abyss.motes.len(), creatures.max(8));
+        for m in &abyss.motes {
+            assert!(inside(m.pos, 0.0), "{}", m.pos);
+        }
+        assert_eq!(abyss.creatures.len(), creatures);
+        let mut placed_far = 0;
+        for c in &abyss.creatures {
+            assert!(inside(c.pos, CREATURE_RADIUS), "{}", c.pos);
+            assert_eq!((c.vel, c.pitch, c.mass), (Vec3::ZERO, 0.0, 1.0));
+            assert_eq!(
+                (c.motes, c.caught, c.last_meal, c.last_catch),
+                (0, 0, None, None)
+            );
+            if abyss
+                .anglers
+                .iter()
+                .all(|a| a.mouth().distance(c.pos) >= RESPAWN_CLEARANCE)
+            {
+                placed_far += 1;
+            }
+        }
+        assert_eq!(placed_far, creatures);
+    }
+
+    #[test]
+    fn round_start() {
+        let mut abyss = Abyss::new(&[40], WORLD_SIZE, 3);
+        assert_round_start(&abyss, 40);
+        assert!(!abyss.lures_hidden);
+        for t in 0..300 {
+            abyss.advance(&busy(t, 40));
+        }
+        abyss.creatures[0].motes = 4;
+        abyss.creatures[1].caught = 2;
+        abyss.creatures[1].last_catch = Some((5, MIDDLE));
+        abyss.creatures[2].last_meal = Some((6, MIDDLE));
+        abyss.begin_round(&[72; 40]);
+        abyss.reset(&[40]);
+        assert_round_start(&abyss, 40);
+        abyss.reset(&[3]);
+        assert_round_start(&abyss, 3);
+        abyss.begin_round(&[36, 40, 50]);
+        abyss.reset(&[60]);
+        assert_round_start(&abyss, 60);
+    }
+
+    #[test]
+    fn score_and_tally() {
+        let mut abyss = scene(&[MIDDLE, MIDDLE + Vec3::X * 100.0]);
+        (abyss.creatures[0].motes, abyss.creatures[0].caught) = (7, 1);
+        (abyss.creatures[1].motes, abyss.creatures[1].caught) = (1, 2);
+        assert_eq!((abyss.score(0), abyss.score(1)), (20, -90));
+        assert_eq!((abyss.tally_of(0), abyss.tally_of(1)), (7, 1));
+        assert_eq!(abyss.position(1), Vec2::new(580.0, 270.0));
+    }
+
+    fn played(seed: u64, ticks: u32) -> Abyss {
+        let mut abyss = Abyss::new(&[12], WORLD_SIZE, seed);
+        abyss.begin_round(&[18, 36, 72, 40, 36, 36, 50, 36, 36, 20, 36, 90]);
+        for t in 0..ticks {
+            abyss.advance(&busy(t, 12));
+        }
+        abyss
+    }
+
+    #[test]
+    fn same_seed_same_round() {
+        let (a, b) = (played(9, 500), played(9, 500));
+        assert_eq!(
+            (&a.creatures, &a.motes, &a.anglers, a.tick),
+            (&b.creatures, &b.motes, &b.anglers, b.tick)
+        );
+        let other = played(10, 500);
+        assert_ne!(a.creatures, other.creatures);
+    }
+
+    #[test]
+    fn populations_of_2_and_500_play_a_round() {
+        for creatures in [2, 500] {
+            let mut abyss = Abyss::new(&[creatures], WORLD_SIZE, 4);
+            abyss.begin_round(&vec![FRESH_GENES; creatures]);
+            for t in 0..ROUND_TICKS {
+                abyss.advance(&busy(t, creatures));
+            }
+            assert_eq!(abyss.tick, ROUND_TICKS);
+            assert!(
+                abyss
+                    .creatures
+                    .iter()
+                    .all(|c| inside(c.pos, CREATURE_RADIUS))
+            );
+        }
     }
 }
