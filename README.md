@@ -56,11 +56,19 @@ exits with an error.
 The reef takes options after its word, in any order: `--prey <count>` and `--hunters <count>`
 set each population's size at the start, from 2 to 200 fish (40 prey and 16 hunters when not
 set), and `--size <width>x<height>` sets the board. Each side must be between 400 and 4000,
-and the board must be large enough for the six coral clumps (960x540 when not set). The other
-modes take no options.
+and the board must be large enough for the six coral clumps (960x540 when not set).
+
+The sumo takes one option: `--bout <ticks>` sets how many ticks the platform takes to crumble
+from its full size to nothing, which is how long a bout lasts at most. The fewer the ticks, the
+faster the ground breaks. It must be between 300 and 4940 (1000 when not set). A loaded save
+keeps the bout length the game started with. With or without the option, a bout that starts
+with fewer ticks left in the round is shortened to fit them, so its ground breaks faster.
+
+The fighter and the bees take no options.
 
 ```bash
 cargo run --release -- reef --prey 150 --hunters 40 --size 1920x1080
+cargo run --release -- sumo --bout 500    # the ground breaks twice as fast
 ```
 
 Without `--size`, the reef prints a list of boards in the window's shape, from 960x540 to

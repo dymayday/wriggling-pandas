@@ -25,7 +25,7 @@ use crate::bees::garden::Garden;
 use crate::fighter::arena::Arena;
 use crate::game::{Game, default_counts};
 use crate::reef::lagoon::{FISH_PER_SIDE, Lagoon};
-use crate::sumo::platform::Platform;
+use crate::sumo::platform::{BOUT_TICKS, BOUT_TICKS_RANGE, Platform};
 use crate::world::{ROUND_TICKS, WORLD_SIZE, World};
 
 /// Ticks between two shots of a burst.
@@ -114,10 +114,19 @@ fn main() -> AppExit {
             if !options.iter().any(|option| option == "--size") {
                 print!("{}", board_suggestions());
             }
-            run::<Lagoon>(reef::draw::plugin, View::Flat, counts, size)
+            run::<Lagoon>(reef::draw::plugin, View::Flat, counts, size, |_| {})
+        }),
+        Ok(Mode::Sumo) => sumo_options(options).map(|bout_ticks| {
+            run::<Platform>(
+                sumo::draw::plugin,
+                View::Own(sumo::draw::camera),
+                default_counts::<Platform>(),
+                WORLD_SIZE,
+                |platform| platform.set_bout_ticks(bout_ticks),
+            )
         }),
         Ok(_) if !options.is_empty() => Err(format!(
-            "Unknown option '{}'. Only the reef mode takes options.",
+            "Unknown option '{}'. Only the reef and sumo modes take options.",
             options[0]
         )),
         Ok(Mode::Fighter) => Ok(run::<Arena>(
@@ -125,18 +134,14 @@ fn main() -> AppExit {
             View::Flat,
             default_counts::<Arena>(),
             WORLD_SIZE,
+            |_| {},
         )),
         Ok(Mode::Bees) => Ok(run::<Garden>(
             bees::draw::plugin,
             View::Flat,
             default_counts::<Garden>(),
             WORLD_SIZE,
-        )),
-        Ok(Mode::Sumo) => Ok(run::<Platform>(
-            sumo::draw::plugin,
-            View::Own(sumo::draw::camera),
-            default_counts::<Platform>(),
-            WORLD_SIZE,
+            |_| {},
         )),
         Err(e) => Err(e),
     };
@@ -228,9 +233,42 @@ fn reef_options(options: &[String]) -> Result<(Vec<usize>, Vec2), String> {
     Ok((counts, size))
 }
 
+fn sumo_options(options: &[String]) -> Result<u32, String> {
+    let mut bout_ticks = BOUT_TICKS;
+    let mut options = options.iter();
+    while let Some(option) = options.next() {
+        if option != "--bout" {
+            return Err(format!(
+                "Unknown option '{option}'. The sumo takes --bout <ticks>."
+            ));
+        }
+        let value = options
+            .next()
+            .ok_or_else(|| format!("'{option}' needs a value."))?;
+        bout_ticks = value
+            .parse()
+            .ok()
+            .filter(|ticks| BOUT_TICKS_RANGE.contains(ticks))
+            .ok_or_else(|| {
+                format!(
+                    "'--bout {value}': a bout must last between {} and {} ticks.",
+                    BOUT_TICKS_RANGE.start(),
+                    BOUT_TICKS_RANGE.end()
+                )
+            })?;
+    }
+    Ok(bout_ticks)
+}
+
 /// The whole app for one mode, with `counts` and `size` as `Game::start` takes them. The
 /// window title is `wriggling-pandas: <W::NAME>`.
-fn run<W: World>(drawing: fn(&mut App), view: View, counts: Vec<usize>, size: Vec2) -> AppExit {
+fn run<W: World>(
+    drawing: fn(&mut App),
+    view: View,
+    counts: Vec<usize>,
+    size: Vec2,
+    setup: impl FnOnce(&mut W),
+) -> AppExit {
     let shot_path = std::env::var_os("WRIGGLING_PANDAS_SHOT").filter(|p| !p.is_empty());
     let mut app = App::new();
     app.add_plugins((
@@ -258,6 +296,7 @@ fn run<W: World>(drawing: fn(&mut App), view: View, counts: Vec<usize>, size: Ve
     ))
     .insert_resource(view)
     .add_systems(Startup, spawn_camera::<W>);
+    setup(&mut app.world_mut().resource_mut::<Game<W>>().world);
     if let View::Flat = view {
         app.add_plugins(rings::plugin::<W>);
     }
@@ -594,6 +633,40 @@ mod tests {
             Lagoon::SIDES[0].actors,
             Lagoon::SIDES[1].actors
         )));
+    }
+
+    fn sumo(words: &str) -> Result<u32, String> {
+        let words: Vec<String> = words.split_whitespace().map(String::from).collect();
+        sumo_options(&words)
+    }
+
+    #[test]
+    fn the_sumo_takes_a_bout_length() {
+        let (shortest, longest) = (*BOUT_TICKS_RANGE.start(), *BOUT_TICKS_RANGE.end());
+        assert_eq!(sumo(""), Ok(BOUT_TICKS));
+        assert_eq!(sumo("--bout 2000"), Ok(2000));
+        assert_eq!(sumo(&format!("--bout {shortest}")), Ok(shortest));
+        assert_eq!(sumo(&format!("--bout 900 --bout {longest}")), Ok(longest));
+        for words in [
+            "--bout".to_string(),
+            format!("--bout {}", shortest - 1),
+            format!("--bout {}", longest + 1),
+            "--bout -500".into(),
+            "--bout fast".into(),
+            "--bout 1.5".into(),
+            "--prey 3".into(),
+            "bout 500".into(),
+        ] {
+            assert!(sumo(&words).is_err(), "{words}");
+        }
+        assert_eq!(
+            sumo("--bout 100").unwrap_err(),
+            format!("'--bout 100': a bout must last between {shortest} and {longest} ticks.")
+        );
+        assert_eq!(
+            sumo("--prey 3").unwrap_err(),
+            "Unknown option '--prey'. The sumo takes --bout <ticks>."
+        );
     }
 
     #[test]
