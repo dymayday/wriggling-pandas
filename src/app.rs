@@ -415,11 +415,10 @@ fn not_saved(path: &Path) -> String {
 
 /// Writes `population` to `file` and reads it back.
 fn write_checked(population: &Population<f32>, file: &Path) -> Result<(), String> {
-    let name = file.to_string_lossy();
     population
-        .save_to_file(&name)
+        .save_to_file(file)
         .map_err(|e| format!("{e:?}"))?;
-    Population::<f32>::load_from_file(&name)
+    Population::<f32>::load_from_file(file)
         .map(drop)
         .map_err(|e| format!("it does not read back: {e:?}"))
 }
@@ -427,7 +426,7 @@ fn write_checked(population: &Population<f32>, file: &Path) -> Result<(), String
 /// `save_as` under the clock's date and the settled populations' generation.
 fn save_to<W: World>(dir: &Path, game: &Game<W>) -> Result<PathBuf, String> {
     let date = jiff::ZonedDateTime::now().strftime("%FT%Hh%Mm%Ss");
-    let generation = game.settled[0].generation_counter * EVOLVE_INTERVAL;
+    let generation = game.settled[0].generation() * EVOLVE_INTERVAL;
     save_as(dir, &save_stem(&date.to_string(), generation), game)
 }
 
@@ -547,7 +546,7 @@ fn load_last<W: World>(dir: &Path, game: &mut Game<W>) -> Result<PathBuf, String
             if !file.is_file() {
                 return Err(format!("Fail to load '{}': not a file", file.display()));
             }
-            Population::load_from_file(&file.to_string_lossy())
+            Population::load_from_file(file)
                 .map_err(|e| format!("Fail to load '{}': {e:?}", file.display()))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -685,7 +684,9 @@ fn keys<W: World>(
                         warn!("Fail to create '{dir}' for the rendering: {e}");
                     } else {
                         info!("Rendering Specimens to '{dir}'...");
-                        population.render(&dir, false, false);
+                        if let Err(e) = population.render(&dir, false, false) {
+                            warn!("Fail to render to '{dir}': {e:?}");
+                        }
                     }
                 }
             }
@@ -716,12 +717,13 @@ mod tests {
     use super::*;
     use crate::bees::garden::{CONTROL_COUNT, Garden, ROUND_TICKS, SENSE_COUNT};
     use crate::fighter::arena::Arena;
+    use crate::game::evolved;
     use crate::pair::Pair;
     use crate::reef::lagoon::Lagoon;
     use crate::world::WORLD_SIZE;
     use bevy::input::ButtonState;
     use bevy::input::keyboard::{Key, KeyCode, KeyboardInput};
-    use fluffy_penguin::genetic_algorithm::Population;
+    use fluffy_penguin::genetic_algorithm::{Population, Specimen};
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir =
@@ -753,11 +755,9 @@ mod tests {
     /// The last save, which must be of the first structure step and hold a settled population:
     /// no tick of the next round has proposed new weights (which would make the fitness NaN).
     fn assert_settled_evolve_save(dir: &Path) {
-        let saved =
-            Population::<f32>::load_from_file(&last_save::<Garden>(dir).unwrap().to_string_lossy())
-                .unwrap();
-        assert_eq!(saved.generation_counter, 1);
-        assert!(!saved.species[0].fitness.is_nan());
+        let saved = Population::<f32>::load_from_file(last_save::<Garden>(dir).unwrap()).unwrap();
+        assert_eq!(saved.generation(), 1);
+        assert!(!saved.species()[0].fitness.is_nan());
     }
 
     fn press(app: &mut App, key: Key) {
@@ -848,9 +848,9 @@ mod tests {
         assert!(load_last(&dir, &mut game).is_err());
         // Within one second, saves order by generation, across a change in the number of digits.
         assert!(save_stem("2026-12-07T10h00m00s", 999) < save_stem("2026-12-07T10h00m00s", 1_000));
-        game.settled[0].generation_counter = 19;
+        game.settled[0] = evolved(game.settled[0].clone(), 19);
         let first = save_to(&dir, &game).unwrap();
-        game.settled[0].generation_counter = 20;
+        game.settled[0] = evolved(game.settled[0].clone(), 1);
         let second = save_to(&dir, &game).unwrap();
         assert!(first != second && last_save::<Garden>(&dir) == Some(second.clone()));
         let files: Vec<PathBuf> = std::fs::read_dir(&dir)
@@ -885,14 +885,19 @@ mod tests {
         game.world.bees[0].score = 5;
         assert!(game.step()); // an evolve round: the settled copy holds scored brains
         game.play_tick(); // the live population now holds trials
-        assert!(game.populations[0].species[0].fitness.is_nan());
+        assert!(game.populations[0].species()[0].fitness.is_nan());
 
         let path = save_to(&dir, &game).unwrap();
-        let saved = Population::<f32>::load_from_file(&path.to_string_lossy()).unwrap();
+        let saved = Population::<f32>::load_from_file(&path).unwrap();
         let weights = |p: &Population<f32>| -> Vec<f32> {
-            p.species[0].ann.genome.iter().map(|n| n.w).collect()
+            p.species()[0]
+                .ann()
+                .genome()
+                .iter()
+                .map(|n| n.weight())
+                .collect()
         };
-        assert!(!saved.species[0].fitness.is_nan());
+        assert!(!saved.species()[0].fitness.is_nan());
         assert_eq!(weights(&saved), weights(&game.settled[0]));
         assert_ne!(weights(&saved), weights(&game.populations[0]));
     }
@@ -905,19 +910,18 @@ mod tests {
         game.generation = 5;
         assert!(load_last(&dir, &mut game).is_err());
         assert_eq!(
-            (game.generation, game.populations[0].species.len()),
+            (game.generation, game.populations[0].species().len()),
             (5, Garden::SIDES[0].actors)
         );
 
-        // A readable save of an unsafe size is refused the same way.
+        // A readable save of brains for another world is refused the same way.
         let dir = temp_dir("unsafe");
-        Population::new(2, SENSE_COUNT, CONTROL_COUNT)
-            .shrink_to(1)
-            .save_to_file(&dir.join("9999_Population-gen000000.bc").to_string_lossy())
+        Population::new(2, SENSE_COUNT + 1, CONTROL_COUNT)
+            .save_to_file(dir.join("9999_Population-gen000000.bc"))
             .unwrap();
         assert!(load_last(&dir, &mut game).is_err());
         assert_eq!(
-            (game.generation, game.populations[0].species.len()),
+            (game.generation, game.populations[0].species().len()),
             (5, Garden::SIDES[0].actors)
         );
     }
@@ -1098,7 +1102,7 @@ mod tests {
         }
         assert_eq!(game(&app).generation, EVOLVE_INTERVAL);
         assert!(game(&app).countdown < ROUND_TICKS); // the next round has started in the game...
-        assert!(game(&app).populations[0].species[0].fitness.is_nan());
+        assert!(game(&app).populations[0].species()[0].fitness.is_nan());
         assert_settled_evolve_save(&dir); // ...but not in the save
     }
 
@@ -1112,16 +1116,16 @@ mod tests {
     }
 
     fn specimen_0(population: &Population<f32>) -> Vec<f32> {
-        population.species[0]
-            .ann
-            .genome
+        population.species()[0]
+            .ann()
+            .genome()
             .iter()
-            .map(|n| n.w)
+            .map(|n| n.weight())
             .collect()
     }
 
     fn load(file: &Path) -> Population<f32> {
-        Population::load_from_file(&file.to_string_lossy()).unwrap()
+        Population::load_from_file(file).unwrap()
     }
 
     /// The names of what is directly in `dir`, sorted.
@@ -1368,7 +1372,7 @@ mod tests {
         let stem = save_stem("2026-12-07T10h00m00s", 10);
         let mut game = Game::<Pair>::new(1);
         for settled in &mut game.settled {
-            settled.generation_counter = 1;
+            *settled = evolved(settled.clone(), 1);
         }
         assert_eq!(save_as(&dir, &stem, &game), Ok(dir.join(&stem)));
         assert_eq!(names(&dir.join(&stem)), ["left.bc", "right.bc"]);
@@ -1429,11 +1433,11 @@ mod tests {
         game.world.scores = vec![5, -1, 9, 7, 2];
         assert!(game.step()); // an evolve round: the settled copies hold scored brains
         game.play_tick(); // the live populations now hold trials
-        for side in 0..Pair::SIDES.len() {
-            assert!(game.populations[side].species[0].fitness.is_nan());
+        for population in &mut game.populations {
+            assert!(population.species()[0].fitness.is_nan());
             // The engine may have proposed no change: make one.
-            let settled = game.settled[side].species[0].ann.genome[0].w;
-            game.populations[side].species[0].ann.genome[0].w = settled + 1.0;
+            let live = &mut population.species_mut()[0];
+            *live = Specimen::new(live.input_size(), live.output_size());
         }
         let folder = save_as(&dir, &save_stem("2026-12-07T10h00m00s", 10), &game).unwrap();
         for (side, named) in Pair::SIDES.iter().enumerate() {
@@ -1563,10 +1567,9 @@ mod tests {
         assert_eq!(state(&other), before);
 
         for (side, counter) in [(0, 1), (1, 2)] {
-            let mut population = game.settled[side].clone();
-            population.generation_counter = counter;
+            let population = evolved(game.settled[side].clone(), counter);
             let file = newest.join(format!("{}.bc", Pair::SIDES[side].name));
-            population.save_to_file(&file.to_string_lossy()).unwrap();
+            population.save_to_file(&file).unwrap();
         }
         let err = load_last(&dir, &mut other).unwrap_err();
         assert!(

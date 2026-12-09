@@ -3,6 +3,8 @@ mod bees;
 mod fighter;
 mod game;
 #[cfg(test)]
+mod hand_brain;
+#[cfg(test)]
 mod pair;
 mod reef;
 mod rings;

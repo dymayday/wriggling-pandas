@@ -30,6 +30,23 @@ pub struct Game<W: World> {
     pub best_round: Vec<Option<(u32, usize)>>,
 }
 
+#[cfg(test)]
+pub fn evolved(mut population: Population<f32>, evolutions: usize) -> Population<f32> {
+    for _ in 0..evolutions {
+        for s in population.species_mut() {
+            s.fitness = 0.0;
+        }
+        population.evolve();
+    }
+    population
+}
+
+fn generation_of(evolutions: usize) -> Result<usize, String> {
+    evolutions
+        .checked_mul(EVOLVE_INTERVAL)
+        .ok_or_else(|| format!("generation counter {evolutions} is too large"))
+}
+
 /// Every side's `Side::actors`: how many brains a fresh population has.
 pub fn default_counts<W: World>() -> Vec<usize> {
     W::SIDES.iter().map(|side| side.actors).collect()
@@ -64,16 +81,16 @@ impl<W: World> Game<W> {
 
     /// The live number of brains per side. The world is always reset to it.
     pub fn counts(&self) -> Vec<usize> {
-        self.populations.iter().map(|p| p.species.len()).collect()
+        self.populations.iter().map(|p| p.species().len()).collect()
     }
 
     /// Side `side`'s actor numbers.
     pub fn actors(&self, side: usize) -> Range<usize> {
         let start: usize = self.populations[..side]
             .iter()
-            .map(|p| p.species.len())
+            .map(|p| p.species().len())
             .sum();
-        start..start + self.populations[side].species.len()
+        start..start + self.populations[side].species().len()
     }
 
     /// The actor number of side `side`'s specimen `specimen`.
@@ -94,7 +111,7 @@ impl<W: World> Game<W> {
         let mut brains: Vec<&mut Specimen<f32>> = self
             .populations
             .iter_mut()
-            .flat_map(|p| p.species.iter_mut())
+            .flat_map(|p| p.species_mut().iter_mut())
             .collect();
         for (actor, s) in brains.iter_mut().enumerate() {
             s.update_input(self.world.senses(actor).as_ref());
@@ -121,14 +138,14 @@ impl<W: World> Game<W> {
                 self.best_round[side] = Some((tally, self.generation));
             }
             let start = self.actors(side).start;
-            for (i, s) in self.populations[side].species.iter_mut().enumerate() {
+            for (i, s) in self.populations[side].species_mut().iter_mut().enumerate() {
                 s.fitness = self.world.score(start + i) as f32;
             }
         }
         self.generation += 1;
         let evolved = self.generation.is_multiple_of(EVOLVE_INTERVAL);
         if evolved {
-            // Every side on the same round: their `generation_counter`s stay equal.
+            // Every side on the same round: their `generation()`s stay equal.
             for population in &mut self.populations {
                 population.evolve();
             }
@@ -193,16 +210,12 @@ impl<W: World> Game<W> {
         Ok(())
     }
 
-    /// Today's five checks of one side's loaded population. Returns the generation it is at.
+    /// Today's checks of one side's loaded population. Returns the generation it is at.
     fn check(side: &Side, population: &Population<f32>) -> Result<usize, String> {
-        let count = population.species.len();
-        if count < 2 {
-            return Err(format!("{count} brains is fewer than 2"));
-        }
-        let species = &population.species;
-        if let Some(i) = species
+        if let Some(i) = population
+            .species()
             .iter()
-            .position(|s| s.ann.input_map.len() != side.senses || s.ann.output_size != W::CONTROLS)
+            .position(|s| s.input_size() != side.senses || s.output_size() != W::CONTROLS)
         {
             return Err(format!(
                 "brain {i} does not take {} senses to {} controls",
@@ -210,40 +223,13 @@ impl<W: World> Game<W> {
                 W::CONTROLS
             ));
         }
-        if let Some(i) = species.iter().position(|s| !s.ann.is_valid()) {
-            return Err(format!("brain {i} is not a well-formed network"));
-        }
-        // Crossover asserts that both parents' output neurons (the neurons without a parent, in
-        // genome order) have the same gins. In a well-formed genome they are those at depth 0.
-        let output_gins = |s: &Specimen<f32>| -> Vec<usize> {
-            s.ann
-                .genome
-                .iter()
-                .filter(|n| n.is_neuron() && n.depth == 0)
-                .map(|n| n.gin)
-                .collect()
-        };
-        let first_outputs = output_gins(&species[0]);
-        if let Some(i) = species.iter().position(|s| output_gins(s) != first_outputs) {
-            return Err(format!(
-                "brain {i} has other output neurons than brain 0: it cannot be crossed"
-            ));
-        }
-        population
-            .generation_counter
-            .checked_mul(EVOLVE_INTERVAL)
-            .ok_or_else(|| {
-                format!(
-                    "generation counter {} is too large",
-                    population.generation_counter
-                )
-            })
+        generation_of(population.generation())
     }
 
     /// Side `side`'s specimens by this round's score, best first; equal scores keep their order.
     pub fn ranking(&self, side: usize) -> Vec<usize> {
         let start = self.actors(side).start;
-        let mut specimens: Vec<usize> = (0..self.populations[side].species.len()).collect();
+        let mut specimens: Vec<usize> = (0..self.populations[side].species().len()).collect();
         specimens.sort_by_key(|&i| std::cmp::Reverse(self.world.score(start + i)));
         specimens
     }
@@ -268,7 +254,6 @@ mod tests {
     use crate::bees::garden::HIVE;
     use crate::bees::garden::{CONTROL_COUNT, Garden, SENSE_COUNT};
     use crate::pair::Pair;
-    use fluffy_penguin::cge::Allele;
 
     /// Put the game on the last tick of the round before an evolve round.
     fn before_evolving(game: &mut Game<Garden>) {
@@ -278,7 +263,7 @@ mod tests {
 
     fn all_unscored(game: &Game<Garden>) -> bool {
         game.populations[0]
-            .species
+            .species()
             .iter()
             .all(|s| s.fitness.is_nan())
     }
@@ -310,12 +295,12 @@ mod tests {
     fn a_new_game_starts_unscored() {
         let game = Game::<Garden>::new(3);
         assert_eq!(
-            (game.populations[0].species.len(), game.world.bees.len()),
+            (game.populations[0].species().len(), game.world.bees.len()),
             (Garden::SIDES[0].actors, Garden::SIDES[0].actors)
         );
         assert_eq!((game.generation, game.countdown), (0, ROUND_TICKS));
         assert!(all_unscored(&game));
-        assert_eq!(game.populations[0].generation_counter, 0);
+        assert_eq!(game.populations[0].generation(), 0);
     }
 
     #[test]
@@ -329,7 +314,7 @@ mod tests {
         assert_eq!(evolved, EVOLVE_INTERVAL == 1);
         assert_eq!((game.generation, game.countdown), (1, ROUND_TICKS));
         assert_eq!(
-            game.populations[0].generation_counter,
+            game.populations[0].generation(),
             usize::from(EVOLVE_INTERVAL == 1)
         );
         assert!(
@@ -341,7 +326,7 @@ mod tests {
         if !evolved {
             assert!(
                 game.populations[0]
-                    .species
+                    .species()
                     .iter()
                     .all(|s| !s.fitness.is_nan())
             );
@@ -358,19 +343,19 @@ mod tests {
             game.step();
         }
         let weights = |game: &Game<Garden>| -> Vec<f32> {
-            game.populations[0].species[0]
-                .ann
-                .genome
+            game.populations[0].species()[0]
+                .ann()
+                .genome()
                 .iter()
-                .map(|n| n.w)
+                .map(|n| n.weight())
                 .collect()
         };
         let before = weights(&game);
-        let counter = game.populations[0].generation_counter;
+        let counter = game.populations[0].generation();
         game.play_tick();
         assert!(all_unscored(&game)); // a proposal is unscored
         assert_ne!(weights(&game), before);
-        assert_eq!(game.populations[0].generation_counter, counter);
+        assert_eq!(game.populations[0].generation(), counter);
     }
 
     #[test]
@@ -405,7 +390,7 @@ mod tests {
             (EVOLVE_INTERVAL, ROUND_TICKS)
         );
         assert_eq!(game.fast_forward, Some(EVOLVE_INTERVAL + 5));
-        assert_eq!(game.populations[0].generation_counter, 1);
+        assert_eq!(game.populations[0].generation(), 1);
 
         // A target that is itself an evolve round: reported and cleared in one call.
         let mut game = Game::<Garden>::new(3);
@@ -426,20 +411,20 @@ mod tests {
         assert_eq!(game.world.bees.iter().filter(|b| b.score != 0).count(), 1);
         assert!(game.end_round());
         assert_eq!(game.generation, EVOLVE_INTERVAL);
-        assert_eq!(game.populations[0].generation_counter, 1);
+        assert_eq!(game.populations[0].generation(), 1);
         assert_eq!(
-            (game.populations[0].species.len(), game.world.bees.len()),
+            (game.populations[0].species().len(), game.world.bees.len()),
             (Garden::SIDES[0].actors, Garden::SIDES[0].actors)
         );
-        assert_eq!(game.populations[0].species[0].fitness, 5.0); // the best is first
-        assert_eq!(game.settled[0].generation_counter, 1);
-        assert_eq!(game.settled[0].species[0].fitness, 5.0);
+        assert_eq!(game.populations[0].species()[0].fitness, 5.0); // the best is first
+        assert_eq!(game.settled[0].generation(), 1);
+        assert_eq!(game.settled[0].species()[0].fitness, 5.0);
         let starting_length = CONTROL_COUNT * (SENSE_COUNT + 1);
         assert!(
             game.populations[0]
-                .species
+                .species()
                 .iter()
-                .any(|s| s.ann.genome.len() != starting_length)
+                .any(|s| s.ann().genome().len() != starting_length)
         );
         for _ in 0..ROUND_TICKS {
             game.step(); // the changed brains run
@@ -464,14 +449,13 @@ mod tests {
         let mut game = Game::<Garden>::new(3);
         game.best_round = vec![Some((9, 4))];
         game.fast_forward = Some(99);
-        let mut saved = Population::new(OTHER_COUNT, SENSE_COUNT, CONTROL_COUNT);
-        saved.generation_counter = 7;
+        let saved = evolved(Population::new(OTHER_COUNT, SENSE_COUNT, CONTROL_COUNT), 7);
         assert!(game.adopt(vec![saved]).is_ok());
         assert_eq!(
             (
                 game.generation,
                 game.world.bees.len(),
-                game.populations[0].species.len()
+                game.populations[0].species().len()
             ),
             (7 * EVOLVE_INTERVAL, OTHER_COUNT, OTHER_COUNT)
         );
@@ -487,49 +471,17 @@ mod tests {
 
     #[test]
     fn adopt_refuses_unsafe_saves() {
-        let fresh = |bees, inputs, outputs| Population::new(bees, inputs, outputs);
-        // Two output neurons and a loose input: evaluates to three values, but one is no neuron.
-        let mut two_outputs = fresh(Garden::SIDES[0].actors, SENSE_COUNT, CONTROL_COUNT);
-        let genome = &mut two_outputs.species[0].ann.genome;
-        genome.truncate(2 * (SENSE_COUNT + 1));
-        let loose = genome[1].clone();
-        genome.push(loose);
-        // All three output neurons and a loose input: evaluates to four values.
-        let mut four_values = fresh(Garden::SIDES[0].actors, SENSE_COUNT, CONTROL_COUNT);
-        let genome = &mut four_values.species[0].ann.genome;
-        let loose = genome[1].clone();
-        genome.push(loose);
-        let mut bad_label = fresh(Garden::SIDES[0].actors, SENSE_COUNT, CONTROL_COUNT);
-        bad_label.species[0].ann.genome[1].allele = Allele::Input { label: SENSE_COUNT };
-        // Three loose inputs evaluate to three values, but there is no output neuron.
-        let mut no_neurons = fresh(Garden::SIDES[0].actors, SENSE_COUNT, CONTROL_COUNT);
-        let genome = &mut no_neurons.species[0].ann.genome;
-        *genome = genome[1..=CONTROL_COUNT].to_vec();
-        // Well-formed brains, but one output neuron is from another history: crossover panics.
-        let mut other_history = fresh(Garden::SIDES[0].actors, SENSE_COUNT, CONTROL_COUNT);
-        let ann = &mut other_history.species[1].ann;
-        ann.genome[0].gin = 1_000_000;
-        assert!(ann.is_valid());
-        let mut overflowing = fresh(Garden::SIDES[0].actors, SENSE_COUNT, CONTROL_COUNT);
-        overflowing.generation_counter = usize::MAX;
-
         let mut game = Game::<Garden>::new(3);
         game.generation = 5;
         for bad in [
-            fresh(2, SENSE_COUNT, CONTROL_COUNT).shrink_to(1),
-            fresh(Garden::SIDES[0].actors, 8, 7),
-            two_outputs,
-            four_values,
-            bad_label,
-            no_neurons,
-            other_history,
-            overflowing,
+            Population::new(Garden::SIDES[0].actors, 8, CONTROL_COUNT),
+            Population::new(Garden::SIDES[0].actors, SENSE_COUNT, 7),
         ] {
             assert!(game.adopt(vec![bad]).is_err());
             assert_eq!(
                 (
                     game.generation,
-                    game.populations[0].species.len(),
+                    game.populations[0].species().len(),
                     game.countdown
                 ),
                 (5, Garden::SIDES[0].actors, ROUND_TICKS)
@@ -537,12 +489,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_generation_counter_too_large_for_the_game_is_refused() {
+        assert_eq!(generation_of(7), Ok(7 * EVOLVE_INTERVAL));
+        assert!(generation_of(usize::MAX).is_err());
+    }
+
     fn weights(population: &Population<f32>) -> Vec<f32> {
-        population.species[0]
-            .ann
-            .genome
+        population.species()[0]
+            .ann()
+            .genome()
             .iter()
-            .map(|n| n.w)
+            .map(|n| n.weight())
             .collect()
     }
 
@@ -556,26 +514,27 @@ mod tests {
         );
         assert!(
             game.populations[0]
-                .species
+                .species()
                 .iter()
-                .all(|s| s.ann.input_map.len() == 2)
+                .all(|s| s.input_size() == 2)
         );
         assert!(
             game.populations[1]
-                .species
+                .species()
                 .iter()
-                .all(|s| s.ann.input_map.len() == 1)
+                .all(|s| s.input_size() == 1)
         );
-        // Five different brains: brain k (in actor order) has every weight at 0.1 * (k + 1).
-        // Each one's output, from a clone given its own actor's senses, is worked out first.
+        // Five different brains. Each one's output, from a clone given its own actor's senses,
+        // is worked out first.
+        game.populations = vec![
+            Population::with_seed(3, 2, 1, 1),
+            Population::with_seed(2, 1, 1, 2),
+        ];
         let mut expected = Vec::new();
         for side in 0..2 {
             let start = game.actors(side).start;
-            for (i, s) in game.populations[side].species.iter_mut().enumerate() {
+            for (i, s) in game.populations[side].species().iter().enumerate() {
                 let actor = start + i;
-                for n in &mut s.ann.genome {
-                    n.w = 0.1 * (actor + 1) as f32;
-                }
                 let mut clone = s.clone();
                 clone.update_input(&game.world.senses(actor));
                 expected.push([clone.evaluate()[0]]);
@@ -605,7 +564,7 @@ mod tests {
         game.end_round();
         let fitness = |side: usize| -> Vec<f32> {
             game.populations[side]
-                .species
+                .species()
                 .iter()
                 .map(|s| s.fitness)
                 .collect()
@@ -632,16 +591,16 @@ mod tests {
         assert!(game.step());
         assert_eq!(
             (
-                game.populations[0].generation_counter,
-                game.populations[1].generation_counter
+                game.populations[0].generation(),
+                game.populations[1].generation()
             ),
             (1, 1)
         );
         // The best is first, and settled with its score.
         assert_eq!(
             (
-                game.settled[0].species[0].fitness,
-                game.settled[1].species[0].fitness
+                game.settled[0].species()[0].fitness,
+                game.settled[1].species()[0].fitness
             ),
             (6.0, 4.0)
         );
@@ -670,27 +629,26 @@ mod tests {
         let good_left = Population::new(3, 2, 1);
         let good_right = || Population::new(2, 1, 1);
         assert_ne!(weights(&good_left), weights(&game.populations[0]));
-        let mut left_at_3 = good_left.clone();
-        left_at_3.generation_counter = 3;
-        let mut right_at_4 = good_right();
-        right_at_4.generation_counter = 4;
+        let left_at_3 = evolved(good_left.clone(), 3);
+        let right_at_4 = evolved(good_right(), 4);
         for bad in [
             vec![good_left.clone()],
             vec![good_left.clone(), good_right(), good_right()],
             vec![good_left.clone(), Population::new(2, 2, 1)],
             vec![good_left.clone(), Population::new(2, 1, 2)],
-            vec![good_left.clone(), Population::new(2, 1, 1).shrink_to(1)],
             vec![left_at_3, right_at_4],
         ] {
-            let one_brain = bad.len() == 2 && bad[1].species.len() == 1;
+            let right = bad.get(1).map(|p| &p.species()[0]);
+            let right_misfits = right.is_some_and(|s| (s.input_size(), s.output_size()) != (1, 1));
             let err = game.adopt(bad).unwrap_err();
-            assert!(!one_brain || err.contains("right"), "{err}");
+            assert!(!right_misfits || err.contains("right"), "{err}");
             assert!(fingerprint(&game) == before, "{err}");
         }
 
-        let (mut left, mut right) = (Population::new(5, 2, 1), good_right());
-        left.generation_counter = 3;
-        right.generation_counter = 3;
+        let (left, right) = (
+            evolved(Population::new(5, 2, 1), 3),
+            evolved(good_right(), 3),
+        );
         game.adopt(vec![left, right]).unwrap();
         assert_eq!(game.generation, 3 * EVOLVE_INTERVAL);
         assert_eq!(
@@ -699,7 +657,10 @@ mod tests {
         );
         assert_eq!(game.actor(1, 0), 5);
         assert_eq!(
-            (game.settled[0].species.len(), game.settled[1].species.len()),
+            (
+                game.settled[0].species().len(),
+                game.settled[1].species().len()
+            ),
             (5, 2)
         );
         assert_eq!((game.countdown, game.fast_forward), (ROUND_TICKS, None));

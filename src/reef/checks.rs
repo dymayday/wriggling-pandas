@@ -1,9 +1,10 @@
 //! The reef's checks: reference fish, coral encounters and the learning report.
 
-use bevy::math::Vec2;
-use fluffy_penguin::cge::{Allele, Network};
+use bevy::math::{Vec2, ops};
+use fluffy_penguin::cge::Network;
 
-use crate::game::Game;
+use crate::game::{Game, default_counts};
+use crate::hand_brain::HandBrain;
 use crate::reef::lagoon::{
     CONTROL_COUNT, DANGER_RANGE, HUNGER_POINTS, HUNGER_TICKS, HUNTER_RADIUS, HUNTER_SENSES, Lagoon,
     PREY_RADIUS, PREY_SENSES, SHELTER_RADIUS,
@@ -28,26 +29,6 @@ const HUNTER: HunterWeights = [
     [0.0, 0.0, 3.0],  // thrust: forward on the constant
     [-6.0, 6.0, 0.2], // turn: towards the prey, a slight drift
 ];
-
-/// A fresh one-layer brain whose neuron weights are 1 and whose input weights are
-/// `weights[control][sense]`, control 0 thrust, 1 turn.
-fn hand_brain<const SENSES: usize>(weights: &[[f32; SENSES]; CONTROL_COUNT]) -> Network<f32> {
-    let mut brain = Network::new_simple(SENSES, CONTROL_COUNT);
-    // The genome is `[N0, inputs, N1, inputs]` and `evaluate()` returns `[N1, N0]`, so neuron
-    // `id` drives control `CONTROL_COUNT - 1 - id`.
-    let mut control = 0;
-    for node in &mut brain.genome {
-        match node.allele {
-            Allele::Neuron { id } => {
-                control = CONTROL_COUNT - 1 - id;
-                node.w = 1.0;
-            }
-            Allele::Input { label } => node.w = weights[control][label],
-            _ => unreachable!("new_simple builds only neurons and inputs"),
-        }
-    }
-    brain
-}
 
 fn without<const SENSES: usize>(
     weights: [[f32; SENSES]; CONTROL_COUNT],
@@ -122,33 +103,51 @@ impl Totals {
 
 const HEADER: &str = "pieces  caught    score  sheltered  catches";
 
-/// One full round on `seed`, specimen `i` of each side flown by its side's network `i`.
-fn round(seed: u64, prey: &[Network<f32>], hunters: &[Network<f32>]) -> Totals {
-    let mut game = Game::<Lagoon>::new(seed);
-    for (side, anns) in [prey, hunters].into_iter().enumerate() {
-        let species = &mut game.populations[side].species;
-        assert_eq!(species.len(), anns.len());
-        for (s, ann) in species.iter_mut().zip(anns) {
-            s.ann = ann.clone();
-        }
-    }
+type Controls = [f32; CONTROL_COUNT];
+
+/// One full round on `seed`, prey `i` flown by `prey(i, senses)` and hunter `i` by
+/// `hunters(i, senses)`.
+fn round(
+    seed: u64,
+    mut prey: impl FnMut(usize, &[f32]) -> Controls,
+    mut hunters: impl FnMut(usize, &[f32]) -> Controls,
+) -> Totals {
+    let mut l = Lagoon::new(&default_counts::<Lagoon>(), WORLD_SIZE, seed);
     for _ in 0..ROUND_TICKS {
-        game.play_tick();
+        l.begin_tick();
+        let prey_count = l.prey.len();
+        let controls: Vec<Controls> = (0..prey_count)
+            .map(|i| prey(i, l.senses(i).as_ref()))
+            .chain((0..l.hunters.len()).map(|i| hunters(i, l.senses(prey_count + i).as_ref())))
+            .collect();
+        l.advance(&controls);
     }
-    Totals::of(&game.world)
+    Totals::of(&l)
 }
 
-/// Side `side`'s starting count of copies of one network.
-fn crowd(side: usize, ann: Network<f32>) -> Vec<Network<f32>> {
-    vec![ann; Lagoon::SIDES[side].actors]
+fn hand<const SENSES: usize>(
+    weights: &[[f32; SENSES]; CONTROL_COUNT],
+) -> impl Fn(usize, &[f32]) -> Controls {
+    let brain = HandBrain(*weights);
+    move |_, senses| brain.controls(senses)
+}
+
+fn flown(networks: &[Network<f32>]) -> impl FnMut(usize, &[f32]) -> Controls {
+    let mut networks = networks.to_vec();
+    networks.iter_mut().for_each(Network::reset_state);
+    move |i, senses| {
+        let network = &mut networks[i];
+        network.update_input(senses);
+        let out = network.evaluate();
+        [out[0], out[1]]
+    }
 }
 
 /// A round on each of `SEEDS`, every prey and every hunter flown by its hand brain.
 fn reference_rounds(prey: &PreyWeights, hunters: &HunterWeights) -> Totals {
-    let (prey, hunters) = (crowd(0, hand_brain(prey)), crowd(1, hand_brain(hunters)));
     SEEDS
         .iter()
-        .map(|&seed| round(seed, &prey, &hunters))
+        .map(|&seed| round(seed, hand(prey), hand(hunters)))
         .fold(Totals::default(), Totals::add)
 }
 
@@ -203,12 +202,12 @@ fn reference_fish_can_do_what_evolution_is_asked_to() {
     let never_moves = -((ROUND_TICKS / HUNGER_TICKS) as i32 * HUNGER_POINTS);
     assert!(reference.prey_score > never_moves * prey as i32);
 
-    // Exact totals with the engine at fa0e4b0.
-    assert_eq!(reference.pinned(), (4888, 436, 9540));
-    assert_eq!(no_food.pinned(), (415, 459, -41_930));
-    assert_eq!(flee_only.pinned(), (5058, 541, 3130));
-    assert_eq!(blind.pinned(), (5328, 761, -12_870));
-    assert_eq!(blind_hunters.pinned(), (3702, 65, 25_070));
+    // Exact totals.
+    assert_eq!(reference.pinned(), (4628, 417, 7940));
+    assert_eq!(no_food.pinned(), (523, 449, -39_900));
+    assert_eq!(flee_only.pinned(), (5010, 501, 5780));
+    assert_eq!(blind.pinned(), (5775, 770, -8540));
+    assert_eq!(blind_hunters.pinned(), (3573, 64, 23_480));
 }
 
 /// The middle of the reef: the scenes' one shelter.
@@ -218,7 +217,7 @@ const CORAL: Vec2 = Vec2::new(WORLD_WIDTH / 2.0, WORLD_HEIGHT / 2.0);
 /// of `heading`, for a thing of `thing_radius`.
 fn beside(pos: Vec2, heading: f32, deg: f32, gap: f32, radius: f32, thing_radius: f32) -> Vec2 {
     let a = heading + deg.to_radians();
-    pos + Vec2::new(a.sin(), a.cos()) * (radius + thing_radius + gap)
+    pos + Vec2::new(ops::sin(a), ops::cos(a)) * (radius + thing_radius + gap)
 }
 
 /// After each tick of a coral scene.
@@ -243,22 +242,17 @@ fn coral_scene(
     l.clumps.clear();
     (l.prey[0].pos, l.prey[0].heading) = (prey_pos, prey_heading);
     (l.hunters[0].pos, l.hunters[0].heading) = (hunter_pos, hunter_heading);
-    let mut prey_brain = hand_brain(prey);
-    let mut hunter_brain = hunter.map(hand_brain);
+    let prey_brain = HandBrain(*prey);
+    let hunter_brain = hunter.map(|weights| HandBrain(*weights));
     (0..ticks)
         .map(|_| {
             l.begin_tick();
-            prey_brain.update_input(l.senses(0).as_ref());
-            let p = prey_brain.evaluate().unwrap();
-            let h = match &mut hunter_brain {
-                Some(brain) => {
-                    brain.update_input(l.senses(1).as_ref());
-                    let h = brain.evaluate().unwrap();
-                    [h[0], h[1]]
-                }
+            let p = prey_brain.controls(l.senses(0).as_ref());
+            let h = match &hunter_brain {
+                Some(brain) => brain.controls(l.senses(1).as_ref()),
                 None => [0.0; CONTROL_COUNT],
             };
-            l.advance(&[[p[0], p[1]], h]);
+            l.advance(&[p, h]);
             let (prey, hunter) = (&l.prey[0], &l.hunters[0]);
             Moment {
                 sheltered: l.is_sheltered(prey.pos),
@@ -287,7 +281,7 @@ fn a_hunted_prey_swims_into_coral() {
         HUNTER_RADIUS,
     );
     let to_prey = prey.0 - hunter_pos;
-    let hunter = (hunter_pos, to_prey.x.atan2(to_prey.y));
+    let hunter = (hunter_pos, ops::atan2(to_prey.x, to_prey.y));
     assert!(prey.0.distance(CORAL) > SHELTER_RADIUS);
     const WINDOW: u32 = 200;
 
@@ -348,9 +342,9 @@ fn learning_report() {
     let mut game = Game::<Lagoon>::new(seed);
     let networks = |game: &Game<Lagoon>, side: usize| -> Vec<Network<f32>> {
         game.populations[side]
-            .species
+            .species()
             .iter()
-            .map(|s| s.ann.clone())
+            .map(|s| s.ann().clone())
             .collect()
     };
     let (mut first, mut last) = (Vec::new(), Vec::new());
@@ -383,11 +377,10 @@ fn learning_report() {
         late.pieces as f32 / late.prey as f32
     );
 
-    let (ref_prey, ref_hunters) = (crowd(0, hand_brain(&PREY)), crowd(1, hand_brain(&HUNTER)));
-    let first_prey = round(SEEDS[0], &first[0], &ref_hunters);
-    let last_prey = round(SEEDS[0], &last[0], &ref_hunters);
-    let first_hunters = round(SEEDS[0], &ref_prey, &first[1]);
-    let last_hunters = round(SEEDS[0], &ref_prey, &last[1]);
+    let first_prey = round(SEEDS[0], flown(&first[0]), hand(&HUNTER));
+    let last_prey = round(SEEDS[0], flown(&last[0]), hand(&HUNTER));
+    let first_hunters = round(SEEDS[0], hand(&PREY), flown(&first[1]));
+    let last_hunters = round(SEEDS[0], hand(&PREY), flown(&last[1]));
     println!("{:>37}  {HEADER}", format!("on seed {}:", SEEDS[0]));
     for (name, t) in [
         ("round 1 prey vs reference hunters", first_prey),

@@ -50,7 +50,7 @@ pub const AI_ENGINE_OUTPUT_LEN: usize = 7;
 
 /// Create a unit vector representing the given angle (in radians).
 fn vec_from_angle(angle: f32) -> Vec2 {
-    Vec2::new(angle.sin(), angle.cos())
+    Vec2::new(ops::sin(angle), ops::cos(angle))
 }
 
 /// A circle other actors can collide with or cast a ray upon.
