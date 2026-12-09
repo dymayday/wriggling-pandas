@@ -1,5 +1,5 @@
-use crate::minds::abyss::{CONTROL_COUNT, SENSE_COUNT};
-use crate::minds::body::{Shape, Source};
+use crate::minds::abyss::{CONTROL_COUNT, FRESH_GENES, SENSE_COUNT};
+use crate::minds::body::{BodyPlan, Link, Neuron, Shape, Source};
 
 const FIRST_HIDDEN_ID: usize = CONTROL_COUNT;
 
@@ -104,4 +104,74 @@ pub(super) fn looped(n: usize) -> Shape {
     let mut shape = deep(n);
     shape.links.push((Source::Neuron(1), 2, true));
     shape
+}
+
+pub(super) fn plan(shape: &Shape) -> BodyPlan {
+    let roots = shape
+        .neurons
+        .iter()
+        .filter(|(_, _, control)| control.is_some())
+        .count();
+    BodyPlan {
+        genes: shape.links.len() + roots,
+        sensors: shape.sensors.clone(),
+        neurons: shape
+            .neurons
+            .iter()
+            .map(|&(id, depth, control)| Neuron {
+                id,
+                depth,
+                control,
+                weight: 0.5,
+                value: 0.5,
+            })
+            .collect(),
+        links: shape
+            .links
+            .iter()
+            .map(|&(from, to, recurrent)| Link {
+                from,
+                to,
+                weight: 0.5,
+                recurrent,
+            })
+            .collect(),
+    }
+}
+
+pub(super) fn grown(genes: usize, recurrent: usize) -> BodyPlan {
+    const LAYERS: usize = 3;
+    const GENES_PER_HIDDEN: usize = 2;
+    let spare = genes
+        .checked_sub(FRESH_GENES + recurrent)
+        .filter(|&spare| spare >= LAYERS * GENES_PER_HIDDEN)
+        .expect("room for three layers");
+    let mut shape = fresh();
+    let mut latest = [0; LAYERS + 1];
+    let hidden = spare / GENES_PER_HIDDEN;
+    for nth in 0..hidden {
+        let depth = 1 + nth % LAYERS;
+        let neuron = shape.neurons.len();
+        let parent = match depth {
+            1 => nth % CONTROL_COUNT,
+            _ => latest[depth - 1],
+        };
+        latest[depth] = neuron;
+        shape.neurons.push((FIRST_HIDDEN_ID + nth, depth, None));
+        shape.links.push((Source::Neuron(neuron), parent, false));
+        shape
+            .links
+            .push((Source::Sensor(nth % SENSE_COUNT), neuron, false));
+    }
+    if spare % GENES_PER_HIDDEN == 1 {
+        shape.links.push((Source::Bias, CONTROL_COUNT, false));
+    }
+    for nth in 0..recurrent {
+        let from = CONTROL_COUNT + nth % hidden;
+        let to = CONTROL_COUNT + (7 * nth + 3) % hidden;
+        shape.links.push((Source::Neuron(from), to, true));
+    }
+    let plan = plan(&shape);
+    assert_eq!(plan.genes, genes);
+    plan
 }

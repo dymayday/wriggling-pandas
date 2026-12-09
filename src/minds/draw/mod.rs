@@ -9,6 +9,7 @@ mod layout;
 #[cfg(test)]
 pub(super) mod samples;
 mod space;
+mod strokes;
 
 /// The `minds` mode's look, in 3D.
 pub fn plugin(_app: &mut App) {}
