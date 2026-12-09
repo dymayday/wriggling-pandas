@@ -310,13 +310,13 @@ mod tests {
     #[test]
     fn the_shell_plays_a_fighter_round_through_an_evolve() {
         let mut game = Game::<Arena>::new(1);
-        assert_eq!(game.populations[0].species.len(), Arena::SIDES[0].actors);
+        assert_eq!(game.populations[0].species().len(), Arena::SIDES[0].actors);
         // An ordinary round: no evolve.
         for _ in 0..ROUND_TICKS {
             assert!(!game.step());
         }
         assert_eq!((game.generation, game.countdown), (1, ROUND_TICKS));
-        assert_eq!(game.populations[0].generation_counter, 0);
+        assert_eq!(game.populations[0].generation(), 0);
         // An evolve round.
         game.generation = EVOLVE_INTERVAL - 1;
         let mut ticks = 0;
@@ -331,8 +331,8 @@ mod tests {
         );
         assert_eq!(
             (
-                game.populations[0].generation_counter,
-                game.settled[0].generation_counter
+                game.populations[0].generation(),
+                game.settled[0].generation()
             ),
             (1, 1)
         );
@@ -359,8 +359,8 @@ mod tests {
         );
         assert_eq!(
             (
-                game.populations[0].species.len(),
-                game.settled[0].species.len()
+                game.populations[0].species().len(),
+                game.settled[0].species().len()
             ),
             (Arena::SIDES[0].actors, Arena::SIDES[0].actors)
         );

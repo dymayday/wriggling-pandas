@@ -5,7 +5,7 @@ authors = ["meidhy <dymayday@gmail.com>"]
 edition = "2024"
 
 [dependencies]
-bevy = "0.20.1"
+bevy = { version = "0.20.1", features = ["libm"] }
 rand = "0.10.4"
 rayon = "1.12.0"
 glob = "0.3.4"

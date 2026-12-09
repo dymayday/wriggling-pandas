@@ -1,10 +1,10 @@
-use fluffy_penguin::cge::{Allele, Network};
-
 use crate::game::Game;
+use crate::hand_brain::HandBrain;
 use crate::sumo::platform::{CONTROL_COUNT, Phase, Platform, SENSE_COUNT, TOP_SPEED};
 use crate::world::{ROUND_TICKS, WORLD_SIZE, World};
 
 type Weights = [[f32; SENSE_COUNT]; CONTROL_COUNT];
+type Brain = HandBrain<SENSE_COUNT, CONTROL_COUNT>;
 
 const SEEDS: [u64; 4] = [20_261_208, 20_261_209, 20_261_210, 20_261_211];
 
@@ -24,22 +24,6 @@ const CAMPER: Weights = [
     [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.0],
 ];
 const RIM_SENSES: [usize; 4] = [0, 1, 2, 3];
-
-fn hand_brain(weights: &Weights) -> Network<f32> {
-    let mut brain = Network::new_simple(SENSE_COUNT, CONTROL_COUNT);
-    let mut control = 0;
-    for node in &mut brain.genome {
-        match node.allele {
-            Allele::Neuron { id } => {
-                control = CONTROL_COUNT - 1 - id;
-                node.w = 1.0;
-            }
-            Allele::Input { label } => node.w = weights[control][label],
-            _ => unreachable!("new_simple builds only neurons and inputs"),
-        }
-    }
-    brain
-}
 
 fn without(weights: Weights, senses: &[usize]) -> Weights {
     let mut w = weights;
@@ -205,20 +189,15 @@ impl Totals {
 
 const HEADER: &str = "lone/bout  KOs/bout  speed  stood";
 
-fn round(seed: u64, brains: &[Network<f32>]) -> Field {
+fn round(seed: u64, brains: &[Brain]) -> Field {
     let mut p = Platform::new(&[brains.len()], WORLD_SIZE, seed);
-    let mut brains = brains.to_vec();
     let mut field = Field::default();
     for _ in 0..ROUND_TICKS {
         p.begin_tick();
         let controls: Vec<[f32; CONTROL_COUNT]> = brains
-            .iter_mut()
+            .iter()
             .enumerate()
-            .map(|(i, brain)| {
-                brain.update_input(&p.senses(i));
-                let out = brain.evaluate().unwrap();
-                std::array::from_fn(|c| out[c])
-            })
+            .map(|(i, brain)| brain.controls(&p.senses(i)))
             .collect();
         p.advance(&controls);
         field.watch(&p);
@@ -226,9 +205,9 @@ fn round(seed: u64, brains: &[Network<f32>]) -> Field {
     field.settle(&p)
 }
 
-fn alternating(pair: [&Weights; 2]) -> Vec<Network<f32>> {
+fn alternating(pair: [&Weights; 2]) -> Vec<Brain> {
     (0..Platform::SIDES[0].actors)
-        .map(|i| hand_brain(pair[i % 2]))
+        .map(|i| HandBrain(*pair[i % 2]))
         .collect()
 }
 
@@ -246,22 +225,6 @@ fn pooled(fields: &[Field], keep: impl Fn(usize) -> bool + Copy) -> Totals {
 
 fn halves(fields: &[Field]) -> [Totals; 2] {
     [0, 1].map(|half| pooled(fields, |i| i % 2 == half))
-}
-
-#[test]
-fn a_hand_brain_drives_each_control() {
-    for control in 0..CONTROL_COUNT {
-        let mut weights = [[0.0; SENSE_COUNT]; CONTROL_COUNT];
-        weights[control][SENSE_COUNT - 1] = 3.0;
-        let mut brain = hand_brain(&weights);
-        let mut senses = [0.0; SENSE_COUNT];
-        senses[SENSE_COUNT - 1] = 1.0;
-        brain.update_input(&senses);
-        let out = brain.evaluate().unwrap();
-        for (i, value) in out.iter().enumerate() {
-            assert_eq!(*value > 0.9, i == control, "{out:?}");
-        }
-    }
 }
 
 #[test]

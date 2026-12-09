@@ -1,7 +1,7 @@
-use fluffy_penguin::cge::{Allele, Network};
-
 use crate::bees::garden::{Bee, CONTROL_COUNT, Garden, ROUND_TICKS, SENSE_COUNT};
 use crate::game::Game;
+use crate::hand_brain::HandBrain;
+use crate::world::World;
 
 /// One round's totals over all bees.
 struct RoundStats {
@@ -49,36 +49,18 @@ fn round_stats(garden: &Garden) -> RoundStats {
     }
 }
 
-/// A fresh one-layer brain whose three neuron weights are 1 and whose input weights are
-/// `weights[control][sense]`, with control 0 thrust, 1 turn, 2 sidestep.
-fn hand_brain(weights: &[[f32; SENSE_COUNT]; CONTROL_COUNT]) -> Network<f32> {
-    let mut brain = Network::new_simple(SENSE_COUNT, CONTROL_COUNT);
-    // The genome is `[N0, inputs, N1, inputs, N2, inputs]` and `evaluate()` returns
-    // `[N2, N1, N0]`, so neuron `id` drives control `CONTROL_COUNT - 1 - id`.
-    let mut control = 0;
-    for node in &mut brain.genome {
-        match node.allele {
-            Allele::Neuron { id } => {
-                control = CONTROL_COUNT - 1 - id;
-                node.w = 1.0;
-            }
-            Allele::Input { label } => node.w = weights[control][label],
-            _ => unreachable!("new_simple builds only neurons and inputs"),
-        }
-    }
-    brain
-}
-
 /// Play one full round with every bee using `weights`, without ending the round.
 fn reference_round(weights: &[[f32; SENSE_COUNT]; CONTROL_COUNT]) -> RoundStats {
-    let mut game = Game::<Garden>::new(REFERENCE_SEED);
-    for s in &mut game.populations[0].species {
-        s.ann = hand_brain(weights);
-    }
+    let brain = HandBrain(*weights);
+    let mut garden = Garden::new(Garden::SIDES[0].actors, REFERENCE_SEED);
     for _ in 0..ROUND_TICKS {
-        game.play_tick();
+        garden.begin_tick();
+        let controls: Vec<_> = (0..garden.bees.len())
+            .map(|bee| brain.controls(garden.senses(bee).as_ref()))
+            .collect();
+        garden.advance(&controls);
     }
-    round_stats(&game.world)
+    round_stats(&garden)
 }
 
 const REFERENCE_SEED: u64 = 20_261_207; // chosen before the weights; never changed to get a pass
@@ -141,7 +123,7 @@ fn reference_bee_can_do_what_evolution_is_asked_to() {
     let no_ponds = reference_round(&without(&[1, 4]));
     assert!(!water_floors_met(&no_ponds));
 
-    // Exact totals, with the engine at fa0e4b0.
+    // Exact totals.
     let totals = |s: &RoundStats| {
         (
             s.pickups,
@@ -152,39 +134,9 @@ fn reference_bee_can_do_what_evolution_is_asked_to() {
             s.hydrated_deliveries,
         )
     };
-    assert_eq!(totals(&reference), (338, 323, 167, 0, 29_249, 284));
-    assert_eq!(totals(&no_homing), (77, 28, 169, 1, 13_353, 26));
+    assert_eq!(totals(&reference), (335, 318, 150, 1, 35_703, 261));
+    assert_eq!(totals(&no_homing), (82, 35, 176, 1, 14_057, 32));
     assert_eq!(totals(&no_ponds), (144, 125, 13, 0, 164_750, 0));
-}
-
-#[test]
-fn hand_brain_wires_each_sense_to_each_control() {
-    let isru3 = 3.0 / 10.0_f32.sqrt(); // the neuron's squashing of a sum of 3
-    for control in 0..CONTROL_COUNT {
-        for sense in 0..SENSE_COUNT {
-            let mut weights = [[0.0; SENSE_COUNT]; CONTROL_COUNT];
-            weights[control][sense] = 3.0;
-            let mut brain = hand_brain(&weights);
-            for lit in 0..SENSE_COUNT {
-                let mut input = [0.0; SENSE_COUNT];
-                input[lit] = 1.0;
-                brain.update_input(&input);
-                let out = brain.evaluate().unwrap();
-                assert_eq!(out.len(), CONTROL_COUNT);
-                for (i, v) in out.iter().enumerate() {
-                    let want = if i == control && lit == sense {
-                        isru3
-                    } else {
-                        0.0
-                    };
-                    assert!(
-                        (v - want).abs() < 1e-5,
-                        "control {control} sense {sense} lit {lit} output {i}: {v}"
-                    );
-                }
-            }
-        }
-    }
 }
 
 #[test]

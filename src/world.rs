@@ -1,4 +1,4 @@
-use bevy::math::Vec2;
+use bevy::math::{Vec2, ops};
 
 pub const WORLD_WIDTH: f32 = 960.0;
 pub const WORLD_HEIGHT: f32 = 540.0;
@@ -77,7 +77,7 @@ impl Eyes {
         thing_radius: f32,
         range: f32,
     ) -> [f32; 2] {
-        let (sin, cos) = self.heading.sin_cos();
+        let (sin, cos) = ops::sin_cos(self.heading);
         let (forward, right) = (Vec2::new(sin, cos), Vec2::new(cos, -sin));
         let mut seen = [0.0_f32; 2];
         for t in things {
@@ -89,7 +89,7 @@ impl Eyes {
             let closeness = 1.0 - gap / range;
             let on_top = d.length() < 1e-3;
             // Positive when `d` points to the viewer's right.
-            let deg = d.dot(right).atan2(d.dot(forward)).to_degrees();
+            let deg = ops::atan2(d.dot(right), d.dot(forward)).to_degrees();
             for (eye, wedge) in [
                 -self.outer_deg..=self.inner_deg,
                 -self.inner_deg..=self.outer_deg,

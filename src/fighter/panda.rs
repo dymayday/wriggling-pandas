@@ -123,10 +123,10 @@ impl Panda {
 
         // FOV input handling part.
         // Now it's used to handle the synchronized left and right Sensor movements.
-        let atan_direction_vector = self.direction_vector.y.atan2(self.direction_vector.x);
+        let atan_direction_vector = ops::atan2(self.direction_vector.y, self.direction_vector.x);
         let future_fov_turn = dt * SENSOR_TURN_RATE * input.fov_axis;
         let future_fov_vector = vec_from_angle(self.sensor_right.facing + future_fov_turn);
-        let tan_diff = atan_direction_vector - future_fov_vector.y.atan2(future_fov_vector.x);
+        let tan_diff = atan_direction_vector - ops::atan2(future_fov_vector.y, future_fov_vector.x);
 
         // Only a test on one of the sensor is enough to check if the next movement is in
         // range of the sensors angle limitation.
@@ -137,7 +137,8 @@ impl Panda {
 
             let rs_vector = vec_from_angle(self.sensor_right.facing);
             let ls_vector = vec_from_angle(self.sensor_left.facing);
-            self.fov_length = rs_vector.y.atan2(rs_vector.x) - ls_vector.y.atan2(ls_vector.x);
+            self.fov_length =
+                ops::atan2(rs_vector.y, rs_vector.x) - ops::atan2(ls_vector.y, ls_vector.x);
         }
 
         // Here we handle the fire situations.

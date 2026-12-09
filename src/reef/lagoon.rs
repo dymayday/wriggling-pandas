@@ -1,7 +1,7 @@
 use std::f32::consts::TAU;
 use std::ops::RangeInclusive;
 
-use bevy::math::Vec2;
+use bevy::math::{Vec2, ops};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
@@ -302,7 +302,7 @@ fn swim(
 ) {
     let [thrust, steer] = control.map(|v| if v.is_finite() { v } else { 0.0 });
     *heading = (*heading + steer.clamp(-1.0, 1.0) * turn).rem_euclid(TAU);
-    let step = Vec2::new(heading.sin(), heading.cos()) * thrust.clamp(0.0, 1.0) * speed;
+    let step = Vec2::new(ops::sin(*heading), ops::cos(*heading)) * thrust.clamp(0.0, 1.0) * speed;
     let edge = Vec2::splat(radius);
     *pos = (*pos + step).clamp(edge, size - edge);
 }

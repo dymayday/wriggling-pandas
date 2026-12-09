@@ -1,6 +1,6 @@
 use std::f32::consts::TAU;
 
-use bevy::math::Vec2;
+use bevy::math::{Vec2, ops};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
@@ -141,10 +141,10 @@ impl Garden {
     /// Tick step 2: the 12 inputs of one bee's brain, in the spec's order.
     pub fn senses(&self, bee: usize) -> [f32; SENSE_COUNT] {
         let b = &self.bees[bee];
-        let (sin, cos) = b.heading.sin_cos();
+        let (sin, cos) = ops::sin_cos(b.heading);
         let (forward, right) = (Vec2::new(sin, cos), Vec2::new(cos, -sin));
         // Positive when `d` points to the bee's right.
-        let bearing = |d: Vec2| d.dot(right).atan2(d.dot(forward));
+        let bearing = |d: Vec2| ops::atan2(d.dot(right), d.dot(forward));
         let eyes = Eyes {
             pos: b.pos,
             heading: b.heading,
@@ -160,12 +160,16 @@ impl Garden {
         };
         let want_water = (1.0 - 2.0 * b.thirst()).max(0.0);
         let ponds = eyes
-            .nearest(self.ponds, POND_RADIUS, WORLD_WIDTH.hypot(WORLD_HEIGHT))
+            .nearest(
+                self.ponds,
+                POND_RADIUS,
+                ops::hypot(WORLD_WIDTH, WORLD_HEIGHT),
+            )
             .map(|c| c * want_water);
         let traps = eyes.nearest(self.traps, TRAP_RADIUS, EYE_RANGE);
         let to_hive = HIVE - b.pos;
         let (hive_sin, hive_cos) = if b.carrying && to_hive.length() >= 1e-3 {
-            bearing(to_hive).sin_cos()
+            ops::sin_cos(bearing(to_hive))
         } else {
             (0.0, 0.0)
         };
@@ -201,7 +205,7 @@ impl Garden {
                 cap *= DRY_SPEED;
             }
             b.heading = (b.heading + turn * TURN_RATE).rem_euclid(TAU);
-            let (sin, cos) = b.heading.sin_cos();
+            let (sin, cos) = ops::sin_cos(b.heading);
             let (forward, right) = (Vec2::new(sin, cos), Vec2::new(cos, -sin));
             let step = (forward * thrust + right * sidestep) * TOP_SPEED;
             b.pos = (b.pos + step.clamp_length_max(cap)).clamp(edge, far_edge);

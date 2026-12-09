@@ -1,6 +1,6 @@
 use std::f32::consts::TAU;
 
-use bevy::math::Vec2;
+use bevy::math::{Vec2, ops};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
@@ -187,7 +187,7 @@ impl Platform {
 }
 
 fn axes(heading: f32) -> (Vec2, Vec2) {
-    let (sin, cos) = heading.sin_cos();
+    let (sin, cos) = ops::sin_cos(heading);
     (Vec2::new(sin, cos), Vec2::new(cos, -sin))
 }
 
