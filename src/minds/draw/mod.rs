@@ -3,7 +3,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use bevy::camera::Hdr;
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::mesh::{ConeAnchor, ConeMeshBuilder};
-use bevy::post_process::bloom::Bloom;
+use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
 
 use self::effects::{ANGLER_BODY, catch_flash, ember, gape, meal_flash, respawn_growth, swell};
@@ -37,25 +37,27 @@ mod space;
 mod strokes;
 
 const AMBIENT: Color = Color::srgb(0.25, 0.4, 0.8);
-const AMBIENT_LIGHT: f32 = 160.0;
+const AMBIENT_LIGHT: f32 = 260.0;
 const LAMP_RANGE: f32 = 140.0;
 const LAMP_LIGHT: f32 = 2.0e8;
 const LAMP: Color = Color::srgb(0.55, 0.85, 1.0);
 const LURE_LAMP: Color = Color::srgb(1.0, 0.75, 0.3);
+const LURE_LAMP_LIGHT: f32 = 5.0e8;
 
 const GLASS_TINT: f32 = 0.008;
-const ORB_GLOW: f32 = 3.0;
-const JET_GLOW: f32 = 4.0;
+const ORB_GLOW: f32 = 10.0;
+const JET_GLOW: f32 = 8.0;
 const MOTE_RADIUS: f32 = 2.0;
-const MOTE_GLOW: f32 = 5.0;
+const MOTE_GLOW: f32 = 9.0;
 const FIN_THICKNESS: f32 = 0.3;
 const HALO_TUBE: f32 = 0.7;
 const CATCH_FLASH_SIZE: f32 = 12.0;
 const MEAL_FLASH_SIZE: f32 = 7.0;
-const FLASH_GLOW: f32 = 6.0;
+const FLASH_GLOW: f32 = 10.0;
 
-const ANGLER_SKIN: Color = Color::srgb(0.16, 0.17, 0.3);
-const ANGLER_TOOTH: Color = Color::srgb(0.85, 0.9, 0.75);
+const ANGLER_SKIN: Color = Color::srgb(0.38, 0.24, 0.58);
+const ANGLER_TOOTH: LinearRgba = LinearRgba::rgb(0.9, 0.95, 0.7);
+const TOOTH_GLOW: f32 = 1.6;
 const ANGLER_GIRTH: Vec3 = Vec3::new(0.85, 0.9, 0.8);
 const JAW_HINGE: f32 = 8.0;
 const JAW_LENGTH: f32 = ANGLER_RADIUS - JAW_HINGE + 2.0;
@@ -65,11 +67,20 @@ const TEETH: [f32; 3] = [0.45, 0.65, 0.85];
 const TOOTH_LENGTH: f32 = 7.0;
 const TOOTH_GIRTH: f32 = 1.6;
 const ANGLER_EYE: Vec3 = Vec3::new(14.5, 12.0, -12.5);
-const EYE_SIZE: f32 = 3.4;
-const EYE_GLOW: f32 = 6.0;
+const EYE_SIZE: f32 = 4.2;
+const EYE_GLOW: f32 = 12.0;
 const EMBER_SIZE: f32 = 5.0;
-const EMBER_GLOW: f32 = 4.0;
+const EMBER_GLOW: f32 = 7.0;
 const BROW: Vec3 = Vec3::new(0.0, 22.0, -8.0);
+const BLOOM: Bloom = Bloom {
+    intensity: 0.3,
+    prefilter: BloomPrefilter {
+        threshold: 0.8,
+        threshold_softness: 0.5,
+    },
+    composite_mode: BloomCompositeMode::Additive,
+    ..Bloom::NATURAL
+};
 const PULSE_BIAS: f32 = -4.0e-5;
 const _: () = assert!(PULSE_BIAS > -5.0e-4 && PULSE_BIAS < 0.0);
 
@@ -132,7 +143,7 @@ pub fn camera(camera: &mut EntityCommands) {
         }),
         Transform::from_translation(EYE).looking_at(Vec3::ZERO, Vec3::Y),
         Hdr,
-        Bloom::NATURAL,
+        BLOOM,
         Tonemapping::TonyMcMapface,
         DebandDither::Enabled,
         DistanceFog {
@@ -490,11 +501,7 @@ fn setup(
         reflectance: 0.05,
         ..default()
     });
-    let bone = materials.add(StandardMaterial {
-        base_color: ANGLER_TOOTH,
-        unlit: true,
-        ..default()
-    });
+    let bone = materials.add(glowing(ANGLER_TOOTH, TOOTH_GLOW));
     art.angler = angler_parts(
         &part(facets, skin.clone()),
         &part(spike.clone(), skin.clone()),
@@ -575,7 +582,7 @@ fn setup(
             Visibility::default(),
             PointLight {
                 color: LURE_LAMP,
-                intensity: LAMP_LIGHT,
+                intensity: LURE_LAMP_LIGHT,
                 range: LAMP_RANGE,
                 shadow_maps_enabled: false,
                 ..default()
@@ -2233,7 +2240,7 @@ mod tests {
         assert_eq!(seen_size(&app, eye), Some(wide));
         assert_eq!(app.world().resource::<Target>().0, Some(wide));
         assert_eq!(fov(&app, eye), FIELD_OF_VIEW);
-        assert_eq!(widths(&app), [1.5, 3.5]);
+        assert_eq!(widths(&app), [2.0, 5.0]);
         assert!(same(clip(&app, eye), matrix(FIELD_OF_VIEW, 16.0 / 9.0)));
 
         resize(&mut app, narrow.x, narrow.y);
@@ -2247,7 +2254,7 @@ mod tests {
         );
         assert_eq!(app.world().resource::<Target>().0, Some(wide));
         assert_eq!(fov(&app, eye), FIELD_OF_VIEW);
-        assert_eq!(widths(&app), [1.5, 3.5]);
+        assert_eq!(widths(&app), [2.0, 5.0]);
 
         app.update();
         let opened = field_of_view(4.0 / 3.0);
@@ -2258,7 +2265,7 @@ mod tests {
             assert!(seen.x.abs() <= 0.98 && seen.y.abs() <= 0.98, "{seen}");
         }
         assert_eq!(widths(&app), line_widths(Some(narrow)));
-        assert_eq!(widths(&app), [1.125, 2.625]);
+        assert_eq!(widths(&app), [1.5, 3.75]);
 
         let settled = write_ticks(&app, eye);
         app.update();
@@ -2271,7 +2278,7 @@ mod tests {
                 assert_eq!(seen_size(&app, eye), Some(UVec2::new(width, height)));
                 assert_eq!(app.world().resource::<Target>().0, Some(narrow));
                 assert_eq!(fov(&app, eye), opened);
-                assert_eq!(widths(&app), [1.125, 2.625]);
+                assert_eq!(widths(&app), [1.5, 3.75]);
                 assert!(clip(&app, eye).is_finite());
             }
         }
@@ -2281,7 +2288,7 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<Target>().0, Some(wide));
         assert_eq!(fov(&app, eye), FIELD_OF_VIEW);
-        assert_eq!(widths(&app), [1.5, 3.5]);
+        assert_eq!(widths(&app), [2.0, 5.0]);
         assert!(same(clip(&app, eye), matrix(FIELD_OF_VIEW, 16.0 / 9.0)));
 
         let (mut app, eye) = resizing_app(false);
@@ -2290,7 +2297,7 @@ mod tests {
         assert_eq!(seen_size(&app, eye), None);
         assert_eq!(app.world().resource::<Target>().0, None);
         assert_eq!(fov(&app, eye), FIELD_OF_VIEW);
-        assert_eq!(widths(&app), [1.5, 3.5]);
+        assert_eq!(widths(&app), [2.0, 5.0]);
         let store = app.world().resource::<GizmoConfigStore>();
         for (held, bias) in [
             (store.config::<Filaments>().0, 0.0),
@@ -2322,9 +2329,9 @@ mod tests {
         }
 
         for (target, [thin, thick]) in [
-            (Some(UVec2::new(2560, 1440)), [1.5, 3.5]),
-            (Some(UVec2::new(1280, 720)), [1.0, 1.75]),
-            (None, [1.5, 3.5]),
+            (Some(UVec2::new(2560, 1440)), [2.0, 5.0]),
+            (Some(UVec2::new(1280, 720)), [1.0, 2.5]),
+            (None, [2.0, 5.0]),
         ] {
             let (filaments, pulses) = (line_config(false, target), line_config(true, target));
             assert_eq!((filaments.depth_bias, pulses.depth_bias), (0.0, PULSE_BIAS));

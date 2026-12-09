@@ -6,7 +6,7 @@ use crate::rings::RING_COLORS;
 
 pub(super) const HALO_RADIUS: f32 = 9.0;
 pub(super) const HALO_TIP: f32 = 25.0_f32.to_radians();
-pub(super) const HALO_GAIN: f32 = 3.0;
+pub(super) const HALO_GAIN: f32 = 6.0;
 const _: () = assert!(HALO_GAIN > 1.0);
 const HALO_CLEARANCE: f32 = 4.0;
 

@@ -8,10 +8,10 @@ pub(super) const NEAR: f32 = 0.1;
 pub(super) const FAR: f32 = 5000.0;
 pub(super) const FOG_START: f32 = 900.0;
 pub(super) const FOG_END: f32 = 3000.0;
-pub(super) const ABYSS: Color = Color::srgb(0.004, 0.012, 0.035);
+pub(super) const ABYSS: Color = Color::srgb(0.008, 0.045, 0.15);
 const NARROWEST_UNOPENED_ASPECT: f32 = 16.0 / 9.0;
 const REFERENCE_HEIGHT: f32 = 1440.0;
-const REFERENCE_LINE_WIDTHS: [f32; 2] = [1.5, 3.5];
+const REFERENCE_LINE_WIDTHS: [f32; 2] = [2.0, 5.0];
 const THINNEST_LINE: f32 = 1.0;
 
 pub(super) fn to_scene(at: Vec3) -> Vec3 {
@@ -186,10 +186,10 @@ mod tests {
 
     #[test]
     fn lines_keep_their_proportion() {
-        assert_eq!(line_widths(Some(UVec2::new(2560, 1440))), [1.5, 3.5]);
-        assert_eq!(line_widths(None), [1.5, 3.5]);
-        assert_eq!(line_widths(Some(UVec2::new(1920, 1080))), [1.125, 2.625]);
-        assert_eq!(line_widths(Some(UVec2::new(1280, 720))), [1.0, 1.75]);
+        assert_eq!(line_widths(Some(UVec2::new(2560, 1440))), [2.0, 5.0]);
+        assert_eq!(line_widths(None), [2.0, 5.0]);
+        assert_eq!(line_widths(Some(UVec2::new(1920, 1080))), [1.5, 3.75]);
+        assert_eq!(line_widths(Some(UVec2::new(1280, 720))), [1.0, 2.5]);
         for height in (0..=4320).step_by(8).chain([1, 2, 3]) {
             let [thin, thick] = line_widths(Some(UVec2::new(1000, height)));
             assert!(thin >= 1.0 && thick >= 1.0, "{height}");

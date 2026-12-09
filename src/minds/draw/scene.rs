@@ -23,16 +23,17 @@ const CLUSTER_SPREAD: f32 = 16.0;
 const MOST_LEAN: f32 = 0.3;
 const CRYSTAL_SIDES: u32 = 6;
 const CRYSTAL_TIP: f32 = 0.3;
-const CRYSTAL_GLOW: f32 = 2.2;
+const CRYSTAL_GLOW: f32 = 4.0;
 
 const SEABED_SIZE: Vec2 = Vec2::new(12_000.0, 8_000.0);
 const SEABED_MIDDLE: f32 = -2_000.0;
-const SAND: Color = Color::srgb(0.1, 0.14, 0.24);
+const SAND: Color = Color::srgb(0.08, 0.14, 0.3);
 const STONE: Color = Color::srgb(0.12, 0.13, 0.22);
 
 const SHAFT_TOP: f32 = 900.0;
 const SHAFT_HEIGHT: f32 = 1_500.0;
-const SHAFT_LIGHT: Color = Color::linear_rgba(0.3, 0.65, 1.0, 0.018);
+const SHAFT_LIGHT: Color = Color::linear_rgba(0.12, 0.45, 1.0, 0.01);
+const SHAFT_SHELLS: [f32; 4] = [1.0, 0.72, 0.46, 0.22];
 const DAYLIGHT: Color = Color::srgb(0.55, 0.75, 1.0);
 const DAYLIGHT_LUX: f32 = 2_500.0;
 const DAYLIGHT_WAY: Vec3 = Vec3::new(0.15, -1.0, -0.4);
@@ -145,7 +146,7 @@ pub(super) fn shafts() -> [Transform; 6] {
     std::array::from_fn(|nth| {
         let across = (nth as f32 - 2.5) * 330.0;
         let behind = BACK - 300.0 - 170.0 * ((3 * nth) % 4) as f32;
-        let girth = 70.0 + 30.0 * (nth % 3) as f32;
+        let girth = 110.0 + 30.0 * (nth % 3) as f32;
         let lean = Quat::from_rotation_z(0.24 - 0.02 * nth as f32);
         Transform {
             translation: Vec3::new(across, SHAFT_TOP, behind) - lean * Vec3::Y * SHAFT_HEIGHT / 2.0,
@@ -260,11 +261,13 @@ pub(super) fn spawn(commands: &mut Commands, art: &SceneArt) {
         commands.spawn(part(&art.crystal_tip, glow, 1.0 - CRYSTAL_TIP, 1.0));
     }
     for beam in shafts() {
-        commands.spawn((
-            Mesh3d(art.shaft.clone()),
-            MeshMaterial3d(art.shaft_light.clone()),
-            beam,
-        ));
+        for shell in SHAFT_SHELLS {
+            commands.spawn((
+                Mesh3d(art.shaft.clone()),
+                MeshMaterial3d(art.shaft_light.clone()),
+                beam.with_scale(beam.scale * Vec3::new(shell, 1.0, shell)),
+            ));
+        }
     }
 }
 

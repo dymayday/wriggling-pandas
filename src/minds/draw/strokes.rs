@@ -17,15 +17,15 @@ pub(super) const GOLD: LinearRgba = LinearRgba::rgb(1.0, 0.72, 0.18);
 pub(super) const ANGLER_PINK: LinearRgba = LinearRgba::rgb(1.0, 0.2, 0.6);
 pub(super) const RED: LinearRgba = LinearRgba::rgb(1.0, 0.06, 0.04);
 pub(super) const PALE: LinearRgba = LinearRgba::rgb(0.6, 0.9, 1.0);
-pub(super) const GLASS: LinearRgba = LinearRgba::rgb(0.5, 0.78, 1.0);
+pub(super) const GLASS: LinearRgba = LinearRgba::rgb(0.4, 0.62, 1.0);
 
 pub(super) const SILENT: f32 = 0.02;
-pub(super) const FILAMENT_FLOOR: f32 = 0.12;
-pub(super) const BEAD_FLOOR: f32 = 0.5;
-pub(super) const BEAD_GAIN: f32 = 4.0;
+pub(super) const FILAMENT_FLOOR: f32 = 0.3;
+pub(super) const BEAD_FLOOR: f32 = 1.0;
+pub(super) const BEAD_GAIN: f32 = 8.0;
 pub(super) const BEAD_LENGTH: f32 = 1.6;
-const EDGE_LEVEL: f32 = 0.10;
-pub(super) const TENDRIL_FLOOR: f32 = 0.15;
+const EDGE_LEVEL: f32 = 0.3;
+pub(super) const TENDRIL_FLOOR: f32 = 0.3;
 const BEAD_PERIOD: u32 = 30;
 const LINK_PHASE: f32 = 0.618_034;
 const SLOT_PHASE: f32 = 0.381_966;
@@ -581,9 +581,9 @@ mod tests {
         let saturated = tendrils(&[5.0; SENSE_COUNT], 0.0);
         for label in 0..SENSE_COUNT {
             let hue = family(label);
-            assert_eq!(of_label(&quiet, label), shade(hue, 0.15));
-            assert_eq!(of_label(&low, label), shade(hue, 0.15 + 0.2));
-            assert_eq!(of_label(&high, label), shade(hue, 0.15 + 0.6));
+            assert_eq!(of_label(&quiet, label), shade(hue, 0.3));
+            assert_eq!(of_label(&low, label), shade(hue, 0.3 + 0.2));
+            assert_eq!(of_label(&high, label), shade(hue, 0.3 + 0.6));
             assert!(brighter(
                 of_label(&low, label),
                 of_label(&quiet, label),
@@ -592,7 +592,7 @@ mod tests {
             assert!(brighter(of_label(&high, label), of_label(&low, label), hue));
             assert_eq!(of_label(&negative, label), of_label(&high, label));
             assert_eq!(of_label(&saturated, label), shade(hue, 1.0));
-            assert_eq!(of_label(&flared, label), shade(GOLD, 0.15 + 0.6));
+            assert_eq!(of_label(&flared, label), shade(GOLD, 0.3 + 0.6));
             for segment in 0..4 {
                 assert_eq!(high[4 * label + segment].color, of_label(&high, label));
             }
@@ -605,7 +605,7 @@ mod tests {
         for invalid in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
             for stroke in tendrils(&[invalid; SENSE_COUNT], 0.0) {
                 let label = (0..SENSE_COUNT)
-                    .find(|&label| stroke.color == shade(family(label), 0.15))
+                    .find(|&label| stroke.color == shade(family(label), 0.3))
                     .expect("an invalid sense leaves its tendril at the floor");
                 assert!(rgb(stroke.color).iter().all(|channel| channel.is_finite()));
                 assert!(label < SENSE_COUNT);
@@ -872,7 +872,7 @@ mod tests {
                 );
             }
             for stroke in of_kind(&strokes, Kind::Tendril) {
-                assert!((0..SENSE_COUNT).any(|label| stroke.color == shade(family(label), 0.15)));
+                assert!((0..SENSE_COUNT).any(|label| stroke.color == shade(family(label), 0.3)));
             }
             assert!(!of_kind(&drawn(&body, &live(&LOUD, 7)), Kind::Bead).is_empty());
         }
