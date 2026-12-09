@@ -105,8 +105,8 @@ cargo run --release -- sumo --bout 500    # the ground breaks twice as fast
 The same in every mode:
 
 - Up/Down arrows: double or halve the simulation's speed
-- `N`: back to normal speed
-- `E`: finish the current round
+- `N`: back to normal speed (also stops fast-forward)
+- `E`: finish the current round (or stop fast-forward)
 - `G`, digits, `Enter`: fast-forward to a generation
 - `Esc`: cancel the typing or the fast-forward, else quit
 - `S`: save the last settled population (the brains as they stood after the last 10th round, or at the start or the last load if there was none since; rounds played after that are not in the save), `L`: load the last save
