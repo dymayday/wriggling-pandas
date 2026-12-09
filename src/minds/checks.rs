@@ -47,7 +47,7 @@ struct Field {
 fn field(seed: u64, brains: &[Brain], genes: &[usize], lures_hidden: bool) -> Field {
     let mut abyss = Abyss::new(&[brains.len()], WORLD_SIZE, seed);
     abyss.lures_hidden = lures_hidden;
-    abyss.begin_round(genes);
+    abyss.set_masses(genes);
     let mut floor_ticks = vec![0; brains.len()];
     let mut lunges = Vec::new();
     for _ in 0..ROUND_TICKS {

@@ -2134,7 +2134,13 @@ mod tests {
                 (EVOLVE_INTERVAL, ROUND_TICKS, 0)
             );
             assert_eq!(game.fast_forward, Some(EVOLVE_INTERVAL + 5));
-            assert!(game.world.creatures.iter().all(|c| c.mass == 1.0));
+            let synced: Vec<f32> = game.populations[0]
+                .species()
+                .iter()
+                .map(|s| crate::minds::abyss::mass(s.ann().genome().len()))
+                .collect();
+            let stored: Vec<f32> = game.world.creatures.iter().map(|c| c.mass).collect();
+            assert_eq!(stored, synced);
         }
         app.update();
 

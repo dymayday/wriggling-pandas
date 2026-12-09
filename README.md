@@ -6,7 +6,7 @@ The project aims at improving my skills in Rust and in game dev just for fun.
 
 The actual videogame is intended to be played by the A.I. engine ([fluffy-penguin](https://github.com/dymayday/fluffy-penguin)), an artificial neural network combined with a genetic algorithm.
 
-It is one program with five modes, five games the same engine learns to play. In each, every
+It is one program with seven modes, seven games the same engine learns to play. In each, every
 actor is flown by a small neural network from the engine, and the engine tunes and reshapes
 those networks round after round.
 
@@ -34,6 +34,27 @@ knockout (a rival that falls within moments of its hit; the knockout goes to the
 hit that rival, if it still stands), for the share of each bout it stood and for being the last
 one standing. Its score is the average of that per bout.
 
+**brains**: twenty-four translucent 3D neural-constellation spaceships dogfighting inside a
+shrinking crystal nebula sphere. Each ship's physical hull is built straight from its live
+`fluffy-penguin` genome: genome length sets its mass and agility, active sensor inputs mount
+four front crystal dishes, four stern cores drive yaw, pitch, thrust and the plasma cannon,
+hidden neurons form an ablative crystal shield shell around the spine, active forward jumpers
+back up damaged actuator cores, and active recurrent jumpers spin golden gyro-rings that
+preserve decaying sensor echoes after a dish is lost. Plasma hits shatter individual pods
+mid-bout—blinding dishes, degrading engines or cannons, or absorbing onto hidden armor pods—and
+a ship shatters after two spine hits or three vital lobotomies. A round is cut into bouts and
+scored as the average per bout.
+
+**gods**: Puppeteer Gods, drawn in 3D, where two populations evolve against each other on a
+floating emerald archipelago. Forty-eight mortals forage wild and blessed fruit on the central
+plaza, carry offerings across the canal and arched bridges to outer totem shrines, and can
+dash out of incoming smite warnings. Eight floating mask-deities above the sky ring move a
+ground cursor in their own totem-aligned frame, casting golden blessing rain onto the plaza to
+spawn high-value speed-boosting fruit or crimson smite lightning anywhere on the island. A
+mortal earns more by scamming a deity's blessed fruit to a rival shrine; a deity scores for
+blessed offerings at its own shrine and for smiting off-plaza scammers carrying its blessed
+fruit closer to a rival totem than to its own, and loses points when scammed or when smiting innocent mortals.
+
 **minds**: forty glass creatures in a box of deep water, drawn in 3D, whose bodies are their own
 networks: a tendril at the front for each sense the network still reads, an orb for each hidden
 neuron, fins at the back for its three controls, and a filament for each link, lit by the
@@ -41,11 +62,11 @@ network's live activity. A creature turns left and right, pitches up and down (n
 degrees) and thrusts. A bigger network makes a heavier body: its mass is 1 for a fresh network and
 grows with the network's length, so a big brain speeds up and turns more slowly, and a pruned one
 more quickly. Golden motes sink through the water, and a creature scores 10 for each it eats. Two
-scripted anglerfish chase the nearest creature within 350, or wander, each with a lure that looks exactly like a mote to
-the creatures' senses. An angler lunges at a creature in front of its mouth, or at one that
-touches its lure; a creature it catches loses 50 and comes back at once far from every angler, and
-the angler then digests for a while and cannot strike. Only the angler next to it tells a lure
-from a mote.
+scripted anglerfish chase the nearest creature within 350, or wander, each with a lure that looks
+exactly like a mote to the creatures' senses. An angler lunges at a creature in front of its
+mouth, or at one that touches its lure; a creature it catches loses 50 and comes back at once far
+from every angler, and the angler then digests for a while and cannot strike. Only the angler next
+to it tells a lure from a mote.
 
 ## Requirements
 
@@ -61,6 +82,8 @@ cargo run --release -- fighter   # the pandas
 cargo run --release -- bees      # the bees
 cargo run --release -- reef      # the reef
 cargo run --release -- sumo      # the bumper bots
+cargo run --release -- brains    # the glass brains
+cargo run --release -- gods      # Puppeteer Gods (3D)
 cargo run --release -- minds     # the glass creatures
 ```
 
@@ -71,7 +94,7 @@ The reef takes options after its word, in any order: `--prey <count>` and `--hun
 set each population's size at the start, from 2 to 200 fish (40 prey and 16 hunters when not
 set), and `--size <width>x<height>` sets the board. Each side must be between 400 and 4000,
 and the board must be large enough for the six coral clumps (960x540 when not set). The
-fighter, bees and minds take no options.
+fighter, bees, brains, gods and minds take no options.
 
 ```bash
 cargo run --release -- reef --prey 150 --hunters 40 --size 1920x1080
@@ -107,32 +130,35 @@ cargo run --release -- sumo --bout 500    # the ground breaks twice as fast
 The same in every mode:
 
 - Up/Down arrows: double or halve the simulation's speed
-- `N`: back to normal speed
-- `E`: finish the current round
+- `N`: back to normal speed (also stops fast-forward)
+- `E`: finish the current round (or stop fast-forward)
 - `G`, digits, `Enter`: fast-forward to a generation
 - `Esc`: cancel the typing or the fast-forward, else quit
 - `S`: save the last settled population (the brains as they stood after the last 10th round, or at the start or the last load if there was none since; rounds played after that are not in the save), `L`: load the last save
 - `T`: show or hide the round's scores on screen, best first, updated live (for large populations, shows the top ranks of each side so the panel stays on screen)
 - `R`: render each brain to dot/svg in `tmp/<mode>/` (needs Graphviz); the reef's go to
-  `tmp/reef/prey/` and `tmp/reef/hunters/`
+  `tmp/reef/prey/` and `tmp/reef/hunters/`, and the gods' go to `tmp/gods/mortals/` and
+  `tmp/gods/deities/`
 - `P`: screenshot to `tmp/screenshot.png`
 - `?`: show or hide the controls panel
 
 In sumo only: the mouse wheel zooms in and out, up to about 4 times closer; holding the left
 mouse button and dragging moves the view over the platform; `Z` shows the whole platform again.
 
-The three best-scoring pandas, bees, bots or creatures of the round wear a gold, a silver and a
-bronze ring, and the HUD gives their specimen numbers and scores; one whose score is not above
-zero wears none. A bot's ring hides while the bot is off the platform. A creature's ring is a halo
-floating above it. A specimen's number is the
-one `R` gives its brain's file.
+The three best-scoring pandas, bees, bots, brains or creatures of the round wear a gold, a silver
+and a bronze ring, and the HUD gives their specimen numbers and scores; one whose score is not
+above zero wears none. A bot's ring hides while the bot is off the platform, and a brain's ring
+hides while the ship is destroyed. A creature's ring is a halo floating above it. A specimen's
+number is the one `R` gives its brain's file.
 
-The reef shows all of this once per group. Its HUD has two blocks under the generation line:
-the plankton eaten this round and in the best round with the top three prey, then the prey
-caught this round and in the best round with the top three hunters. The three best prey and
-the three best hunters wear the rings. `T` shows two tables, `prey` then `hunters`, whose last
-columns are the pieces a prey ate (`meals`) and a hunter's catches (`catch`). A specimen's
-number counts within its group: prey 3 and hunter 3 are two fish.
+The reef and gods modes show all of this once per group. The reef's HUD has two blocks under the
+generation line: the plankton eaten this round and in the best round with the top three prey,
+then the prey caught this round and in the best round with the top three hunters. The gods' HUD
+shows offerings delivered with the top three mortals and blessed sacrifices with the top three
+deities; in 3D, the top three mortals wear rings on the island and the top three deities wear
+celestial halos above the sky ring and around their totems. `T` shows one table per group, with
+`offer` and `bless` as the last columns in `gods` (`meals` and `catch` in `reef`). A specimen's
+number counts within its group.
 
 A generation is one round: every brain tries new weights, and keeps them if it scored at least
 as well as before. Every 10th round the engine also keeps the best brains and refills the
@@ -141,10 +167,10 @@ population with their children, each one structural change away; the population 
 ## Saves
 
 Saves are per mode, in `tmp/save/<mode>/`: `tmp/save/fighter/`, `tmp/save/bees/`,
-`tmp/save/reef/`, `tmp/save/sumo/` and `tmp/save/minds/`. A fighter, bee, sumo or minds save is
-one file. A reef save is
-one folder, holding `prey.bc` and `hunters.bc`; `L` loads both or nothing. Saves of the old
-fighter game (before the modes) are not loaded.
+`tmp/save/reef/`, `tmp/save/sumo/`, `tmp/save/brains/`, `tmp/save/gods/` and `tmp/save/minds/`. A
+fighter, bee, sumo, brains or minds save is one file. A reef save is one folder holding `prey.bc`
+and `hunters.bc`, and a gods save is one folder holding `mortals.bc` and `deities.bc`; `L` loads
+both or nothing. Saves of the old fighter game (before the modes) are not loaded.
 
 ## Tests
 
@@ -153,6 +179,8 @@ cargo test --release                                                  # the rule
 cargo test --release learning_check -- --ignored --nocapture          # the bees' learning check: trains 300 rounds, minutes
 cargo test --release learning_report -- --ignored --nocapture         # the reef's learning report: minutes too
 cargo test --release sumo_training_report -- --ignored --nocapture    # the sumo training report: minutes too
+cargo test --release brains_training_report -- --ignored --nocapture  # the glass brains training report: minutes too
+cargo test --release gods_training_report -- --ignored --nocapture    # the gods training report: minutes too
 cargo test --release minds_training_report -- --ignored --nocapture   # the minds training report: minutes too
 ```
 
@@ -165,10 +193,19 @@ round, what the prey ate, how often they were caught, how long they hid and what
 caught. It then compares the first and the last round's fish against fixed opponents. It asserts
 only that the prey learn to feed: in an arms race nothing else is promised on a given run.
 
-The training report trains fresh bots for 300 rounds and prints, round by round, the lone falls
-and the knockouts per bout, how fast the standing bots move in the second half of a bout and
-the share of their bouts the bots stood. It then sums up the first and the last 30 rounds, and
-asserts only that the bots stand a larger share of their bouts in the last than in the first.
+The sumo training report trains fresh bots for 300 rounds and prints, round by round, the lone
+falls and the knockouts per bout, how fast the standing bots move in the second half of a bout
+and the share of their bouts the bots stood. It then sums up the first and the last 30 rounds,
+and asserts only that the bots stand a larger share of their bouts in the last than in the first.
+
+The gods training report trains fresh mortals and deities with seeded populations for 150 rounds
+and replays the first and last rounds' networks one side at a time against fixed reference
+opponents, asserting that evolved mortals improve against a fixed smiting deity and evolved
+deities improve against loyal mortals (the scammer-mortal replay is printed alongside).
+
+The glass brains training report trains 24 seeded brains headless, prints per-round lobotomies,
+kills and topology stats, and evaluates frozen generation-0 vs evolved populations against fixed
+reference opponents with swapped spawn slots.
 
 The minds training report trains fresh creatures for 300 rounds and prints, round by round, the
 motes eaten, the catches, the mean score, the mean, smallest and largest network length, and how

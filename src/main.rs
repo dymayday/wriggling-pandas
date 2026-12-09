@@ -1,7 +1,9 @@
 mod app;
 mod bees;
+mod brains;
 mod fighter;
 mod game;
+mod gods;
 #[cfg(test)]
 mod hand_brain;
 mod minds;
@@ -23,8 +25,10 @@ use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_dis
 use bevy::window::ExitCondition;
 
 use crate::bees::garden::Garden;
+use crate::brains::arena::Nebula;
 use crate::fighter::arena::Arena;
 use crate::game::{Game, default_counts};
+use crate::gods::archipelago::Archipelago;
 use crate::minds::abyss::Abyss;
 use crate::reef::lagoon::{FISH_PER_SIDE, Lagoon};
 use crate::sumo::platform::{
@@ -85,6 +89,8 @@ enum Mode {
     Bees,
     Reef,
     Sumo,
+    Brains,
+    Gods,
     Minds,
 }
 
@@ -95,13 +101,17 @@ fn mode(word: Option<&str>) -> Result<Mode, String> {
         Some(Garden::NAME) => Ok(Mode::Bees),
         Some(Lagoon::NAME) => Ok(Mode::Reef),
         Some(Platform::NAME) => Ok(Mode::Sumo),
+        Some(Nebula::NAME) => Ok(Mode::Brains),
+        Some(Archipelago::NAME) => Ok(Mode::Gods),
         Some(Abyss::NAME) => Ok(Mode::Minds),
         Some(word) => Err(format!(
-            "Unknown mode '{word}'. Modes: {}, {}, {}, {}, {}.",
+            "Unknown mode '{word}'. Modes: {}, {}, {}, {}, {}, {}, {}.",
             Arena::NAME,
             Garden::NAME,
             Lagoon::NAME,
             Platform::NAME,
+            Nebula::NAME,
+            Archipelago::NAME,
             Abyss::NAME
         )),
     }
@@ -146,6 +156,24 @@ fn main() -> AppExit {
                 bees::draw::plugin,
                 View::Flat,
                 default_counts::<Garden>(),
+                WORLD_SIZE,
+                |_| {},
+            )
+        }),
+        Ok(Mode::Brains) => no_options(options).map(|()| {
+            run::<Nebula>(
+                brains::draw::plugin,
+                View::Own(brains::draw::camera),
+                default_counts::<Nebula>(),
+                WORLD_SIZE,
+                |_| {},
+            )
+        }),
+        Ok(Mode::Gods) => no_options(options).map(|()| {
+            run::<Archipelago>(
+                gods::draw::plugin,
+                View::Own(gods::draw::camera),
+                default_counts::<Archipelago>(),
                 WORLD_SIZE,
                 |_| {},
             )
@@ -537,6 +565,8 @@ mod tests {
         assert_eq!(mode(Some(Garden::NAME)), Ok(Mode::Bees));
         assert_eq!(mode(Some(Lagoon::NAME)), Ok(Mode::Reef));
         assert_eq!(mode(Some("sumo")), Ok(Mode::Sumo));
+        assert_eq!(mode(Some("brains")), Ok(Mode::Brains));
+        assert_eq!(mode(Some("gods")), Ok(Mode::Gods));
         assert_eq!(mode(Some("minds")), Ok(Mode::Minds));
         for word in ["Bees", "bee", "--help", "", "lagoon"] {
             let err = mode(Some(word)).unwrap_err();
@@ -545,13 +575,15 @@ mod tests {
                     && err.contains("bees")
                     && err.contains("reef")
                     && err.contains("sumo")
+                    && err.contains("brains")
+                    && err.contains("gods")
                     && err.contains("minds"),
                 "{err}"
             );
         }
         assert_eq!(
             mode(Some("lagoon")).unwrap_err(),
-            "Unknown mode 'lagoon'. Modes: fighter, bees, reef, sumo, minds."
+            "Unknown mode 'lagoon'. Modes: fighter, bees, reef, sumo, brains, gods, minds."
         );
     }
 
@@ -634,6 +666,26 @@ mod tests {
             let (app, camera) = spawned_camera(
                 Game::<Platform>::new(1),
                 View::Own(sumo::draw::camera),
+                shot,
+            );
+            let entity = app.world().entity(camera);
+            assert!(entity.contains::<Camera3d>());
+            assert!(!entity.contains::<Camera2d>());
+            assert_shot_lands_on(&app, camera, shot);
+
+            let (app, camera) = spawned_camera(
+                Game::<Nebula>::start(&default_counts::<Nebula>(), WORLD_SIZE, 1),
+                View::Own(brains::draw::camera),
+                shot,
+            );
+            let entity = app.world().entity(camera);
+            assert!(entity.contains::<Camera3d>());
+            assert!(!entity.contains::<Camera2d>());
+            assert_shot_lands_on(&app, camera, shot);
+
+            let (app, camera) = spawned_camera(
+                Game::<Archipelago>::new(1),
+                View::Own(gods::draw::camera),
                 shot,
             );
             let entity = app.world().entity(camera);

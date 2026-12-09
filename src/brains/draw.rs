@@ -1,0 +1,1325 @@
+use std::f32::consts::{FRAC_PI_2, TAU};
+
+use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
+use bevy::light::NotShadowCaster;
+use bevy::prelude::*;
+use rand::rngs::StdRng;
+use rand::{RngExt, SeedableRng};
+
+use crate::app::Simulation;
+use crate::brains::arena::{
+    ARENA_START_RADIUS, BOLT_RADIUS, BOLT_TTL, BREAK_TICKS, CombatEvent, EventKind, FIRE_COOLDOWN,
+    Nebula, Ship,
+};
+use crate::brains::topology::{
+    CONTROL_COUNT, CORE_RADIUS, DISH_COUNT, DISH_POSITIONS, Endpoint, HIDDEN_RADIUS,
+    OUTPUT_POSITIONS, OUTPUT_RADIUS, SourcePod, unit_or_zero, vec_len,
+};
+use crate::game::Game;
+use crate::rings::RING_COLORS;
+
+pub const EYE: Vec3 = Vec3::new(0.0, 290.0, 580.0);
+pub const AIM: Vec3 = Vec3::ZERO;
+pub const FIELD_OF_VIEW: f32 = 48.0_f32.to_radians();
+pub const FAR: f32 = 6000.0;
+
+const SHARD_LIFETIME: u32 = 24;
+const DESTROY_LIFETIME: u32 = 40;
+const FLASH_LIFETIME: u32 = 8;
+const _: () = assert!(SHARD_LIFETIME < BREAK_TICKS);
+const _: () = assert!(DESTROY_LIFETIME < BREAK_TICKS);
+
+const GOLDEN_ANGLE_DEG: f32 = 137.508;
+const STAR_COUNT: usize = 240;
+const SPIRE_CLUSTERS: usize = 20;
+const MAX_VFX_BURSTS: usize = 48;
+const SHARDS_PER_BURST: usize = 6;
+
+const SKY: Color = Color::srgb_u8(9, 12, 34);
+const AMBIENT_BRIGHTNESS: f32 = 450.0;
+const KEY_LIGHT: f32 = 5200.0;
+const RIM_LIGHT: f32 = 2600.0;
+
+pub fn plugin(app: &mut App) {
+    app.insert_resource(ClearColor(SKY))
+        .insert_resource(GlobalAmbientLight {
+            color: Color::srgb_u8(120, 145, 225),
+            brightness: AMBIENT_BRIGHTNESS,
+            ..default()
+        })
+        .init_resource::<Art>()
+        .add_systems(Startup, setup)
+        .add_systems(
+            Update,
+            (
+                sync_boundary,
+                sync_ships,
+                (
+                    sync_cores,
+                    sync_dishes,
+                    sync_outputs,
+                    sync_hiddens,
+                    sync_struts,
+                    sync_gyros,
+                    sync_thrusters,
+                ),
+                sync_bolts,
+                sync_vfx,
+                sync_rings,
+            )
+                .chain()
+                .after(Simulation),
+        );
+}
+
+pub fn camera(camera: &mut EntityCommands) {
+    camera.insert((
+        Camera3d::default(),
+        Projection::from(PerspectiveProjection {
+            fov: FIELD_OF_VIEW,
+            far: FAR,
+            ..default()
+        }),
+        Transform::from_translation(EYE).looking_at(AIM, Vec3::Y),
+        Tonemapping::None,
+        DebandDither::Disabled,
+    ));
+}
+
+#[derive(Component)]
+struct BoundaryRing;
+
+#[derive(Component)]
+struct ShipRoot {
+    slot: usize,
+    revision: u64,
+}
+
+#[derive(Component)]
+struct CoreMesh(usize);
+
+#[derive(Component)]
+struct DishMesh {
+    slot: usize,
+    dish: usize,
+}
+
+#[derive(Component)]
+struct OutputMesh {
+    slot: usize,
+    output: usize,
+}
+
+#[derive(Component)]
+struct HiddenPodMesh {
+    slot: usize,
+    hidden: usize,
+}
+
+#[derive(Component)]
+struct StrutMesh {
+    slot: usize,
+    index: usize,
+    from: Endpoint,
+    to: Endpoint,
+}
+
+#[derive(Component)]
+struct GyroMesh {
+    slot: usize,
+    source: SourcePod,
+    phase: f32,
+}
+
+#[derive(Component)]
+struct ThrusterMesh(usize);
+
+#[derive(Component)]
+struct BoltVisual(usize);
+
+#[derive(Component)]
+struct BurstFlash(usize);
+
+#[derive(Component)]
+struct BurstShard {
+    burst: usize,
+    shard: usize,
+}
+
+#[derive(Component)]
+struct TopRing(usize);
+
+#[derive(Resource, Default)]
+struct Art {
+    sphere: Handle<Mesh>,
+    cone: Handle<Mesh>,
+    cylinder: Handle<Mesh>,
+    gyro_torus: Handle<Mesh>,
+    bolt_capsule: Handle<Mesh>,
+    ring_torus: Handle<Mesh>,
+    shard_mesh: Handle<Mesh>,
+
+    chassis_metal: Handle<StandardMaterial>,
+    core_intact: Handle<StandardMaterial>,
+    core_damaged: Handle<StandardMaterial>,
+    dish_idle: Handle<StandardMaterial>,
+    dish_excited: Handle<StandardMaterial>,
+    pod_idle: Handle<StandardMaterial>,
+    pod_cyan: Handle<StandardMaterial>,
+    pod_magenta: Handle<StandardMaterial>,
+    pod_shocked: Handle<StandardMaterial>,
+    strut_pos: Handle<StandardMaterial>,
+    strut_neg: Handle<StandardMaterial>,
+    strut_forward: Handle<StandardMaterial>,
+    gyro_gold: Handle<StandardMaterial>,
+    thruster_glow: Handle<StandardMaterial>,
+    bolt_mat: Handle<StandardMaterial>,
+    flash_absorb: Handle<StandardMaterial>,
+    flash_vital: Handle<StandardMaterial>,
+    flash_core: Handle<StandardMaterial>,
+    shard_absorb: Handle<StandardMaterial>,
+    shard_vital: Handle<StandardMaterial>,
+    shard_core: Handle<StandardMaterial>,
+
+    glass_by_slot: Vec<Handle<StandardMaterial>>,
+    bolt_pool_size: usize,
+}
+
+impl Art {
+    fn glass_material(
+        &mut self,
+        slot: usize,
+        materials: &mut Assets<StandardMaterial>,
+    ) -> Handle<StandardMaterial> {
+        while self.glass_by_slot.len() <= slot {
+            let idx = self.glass_by_slot.len();
+            let hue = (idx as f32 * GOLDEN_ANGLE_DEG) % 360.0;
+            let color = Color::hsla(hue, 0.82, 0.58, 0.22);
+            self.glass_by_slot.push(materials.add(StandardMaterial {
+                base_color: color,
+                emissive: LinearRgba::from(Color::hsl(hue, 0.85, 0.26)),
+                perceptual_roughness: 0.12,
+                metallic: 0.2,
+                alpha_mode: AlphaMode::Blend,
+                ..default()
+            }));
+        }
+        self.glass_by_slot[slot].clone()
+    }
+}
+
+fn unlit_mat(materials: &mut Assets<StandardMaterial>, color: Color) -> Handle<StandardMaterial> {
+    materials.add(StandardMaterial {
+        base_color: color,
+        unlit: true,
+        ..default()
+    })
+}
+
+fn add_mat(materials: &mut Assets<StandardMaterial>, color: Color) -> Handle<StandardMaterial> {
+    materials.add(StandardMaterial {
+        base_color: color,
+        unlit: true,
+        alpha_mode: AlphaMode::Add,
+        ..default()
+    })
+}
+
+fn lit_glow_mat(
+    materials: &mut Assets<StandardMaterial>,
+    base: Color,
+    emissive: Color,
+    roughness: f32,
+) -> Handle<StandardMaterial> {
+    materials.add(StandardMaterial {
+        base_color: base,
+        emissive: LinearRgba::from(emissive),
+        perceptual_roughness: roughness,
+        metallic: 0.25,
+        ..default()
+    })
+}
+
+fn setup(
+    mut commands: Commands,
+    mut art: ResMut<Art>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    art.sphere = meshes.add(Sphere::new(1.0).mesh().ico(1).unwrap());
+    art.cone = meshes.add(Cone::new(1.0, 2.0));
+    art.cylinder = meshes.add(Cylinder::new(1.0, 1.0));
+    art.gyro_torus = meshes.add(Torus::new(0.82, 1.0));
+    art.bolt_capsule = meshes.add(Capsule3d::new(BOLT_RADIUS * 0.9, 9.0));
+    art.ring_torus = meshes.add(Torus::new(0.90, 1.0));
+    art.shard_mesh = meshes.add(Sphere::new(1.0).mesh().ico(0).unwrap());
+
+    art.chassis_metal = materials.add(StandardMaterial {
+        base_color: Color::srgb_u8(52, 60, 92),
+        metallic: 0.75,
+        perceptual_roughness: 0.32,
+        ..default()
+    });
+    art.core_intact = lit_glow_mat(
+        &mut materials,
+        Color::srgb_u8(90, 235, 255),
+        Color::srgb_u8(40, 175, 225),
+        0.18,
+    );
+    art.core_damaged = lit_glow_mat(
+        &mut materials,
+        Color::srgb_u8(255, 110, 48),
+        Color::srgb_u8(240, 68, 28),
+        0.22,
+    );
+    art.dish_idle = lit_glow_mat(
+        &mut materials,
+        Color::srgb_u8(130, 200, 248),
+        Color::srgb_u8(35, 85, 130),
+        0.2,
+    );
+    art.dish_excited = unlit_mat(&mut materials, Color::srgb_u8(170, 248, 255));
+    art.pod_idle = lit_glow_mat(
+        &mut materials,
+        Color::srgb_u8(105, 190, 255),
+        Color::srgb_u8(35, 95, 165),
+        0.18,
+    );
+    art.pod_cyan = unlit_mat(&mut materials, Color::srgb_u8(110, 245, 255));
+    art.pod_magenta = unlit_mat(&mut materials, Color::srgb_u8(255, 95, 220));
+    art.pod_shocked = unlit_mat(&mut materials, Color::srgb_u8(255, 198, 64));
+    art.strut_pos = unlit_mat(&mut materials, Color::srgb_u8(78, 225, 255));
+    art.strut_neg = unlit_mat(&mut materials, Color::srgb_u8(245, 86, 210));
+    art.strut_forward = unlit_mat(&mut materials, Color::srgb_u8(255, 215, 84));
+    art.gyro_gold = unlit_mat(&mut materials, Color::srgb_u8(255, 208, 66));
+    art.thruster_glow = add_mat(&mut materials, Color::srgba_u8(70, 225, 255, 210));
+    art.bolt_mat = unlit_mat(&mut materials, Color::srgb_u8(255, 78, 218));
+    art.flash_absorb = add_mat(&mut materials, Color::srgba_u8(86, 238, 255, 220));
+    art.flash_vital = add_mat(&mut materials, Color::srgba_u8(255, 72, 215, 235));
+    art.flash_core = add_mat(&mut materials, Color::srgba_u8(255, 200, 72, 245));
+    art.shard_absorb = unlit_mat(&mut materials, Color::srgb_u8(110, 245, 255));
+    art.shard_vital = unlit_mat(&mut materials, Color::srgb_u8(255, 90, 225));
+    art.shard_core = unlit_mat(&mut materials, Color::srgb_u8(255, 210, 88));
+
+    commands.spawn((
+        DirectionalLight {
+            color: Color::srgb_u8(215, 240, 255),
+            illuminance: KEY_LIGHT,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::default().looking_to(Vec3::new(0.55, -0.7, -0.45), Vec3::Y),
+    ));
+    commands.spawn((
+        DirectionalLight {
+            color: Color::srgb_u8(230, 110, 255),
+            illuminance: RIM_LIGHT,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::default().looking_to(Vec3::new(-0.7, 0.35, 0.6), Vec3::Y),
+    ));
+
+    let mut rng = StdRng::seed_from_u64(11);
+    let star_mats = [
+        unlit_mat(&mut materials, Color::srgb_u8(225, 240, 255)),
+        unlit_mat(&mut materials, Color::srgb_u8(140, 225, 255)),
+        unlit_mat(&mut materials, Color::srgb_u8(235, 170, 255)),
+        unlit_mat(&mut materials, Color::srgb_u8(255, 230, 165)),
+    ];
+    for _ in 0..STAR_COUNT {
+        let r = rng.random_range(1300.0..2100.0);
+        let z_u: f32 = rng.random_range(-1.0..1.0);
+        let sin_t = (1.0 - z_u * z_u).max(0.0).sqrt();
+        let phi = rng.random_range(0.0..TAU);
+        let pos = Vec3::new(r * sin_t * phi.cos(), r * z_u, r * sin_t * phi.sin());
+        let size = rng.random_range(1.6..4.0);
+        commands.spawn((
+            Mesh3d(art.shard_mesh.clone()),
+            MeshMaterial3d(star_mats[rng.random_range(0..star_mats.len())].clone()),
+            Transform::from_translation(pos).with_scale(Vec3::splat(size)),
+            NotShadowCaster,
+        ));
+    }
+
+    let spire_mats = [
+        lit_glow_mat(
+            &mut materials,
+            Color::srgb_u8(52, 42, 118),
+            Color::srgb_u8(24, 34, 88),
+            0.25,
+        ),
+        lit_glow_mat(
+            &mut materials,
+            Color::srgb_u8(62, 118, 178),
+            Color::srgb_u8(20, 74, 128),
+            0.22,
+        ),
+        lit_glow_mat(
+            &mut materials,
+            Color::srgb_u8(112, 46, 152),
+            Color::srgb_u8(54, 18, 86),
+            0.24,
+        ),
+    ];
+    for i in 0..SPIRE_CLUSTERS {
+        let side = if i % 2 == 0 { -1.0_f32 } else { 1.0 };
+        let t = (i / 2) as f32 / (SPIRE_CLUSTERS / 2).max(1) as f32;
+        let x = side * rng.random_range(340.0..540.0);
+        let z = -540.0 + t * 620.0 + rng.random_range(-35.0..35.0);
+        let y = rng.random_range(-190.0..120.0);
+        let base = Vec3::new(x, y, z);
+        for c in 0..3 {
+            let offset = Vec3::new(
+                rng.random_range(-28.0..28.0),
+                rng.random_range(-20.0..20.0),
+                rng.random_range(-28.0..28.0),
+            );
+            let h = rng.random_range(48.0..115.0);
+            let rad = rng.random_range(9.0..20.0);
+            let rot = Quat::from_euler(
+                EulerRot::XYZ,
+                rng.random_range(-0.38..0.38),
+                rng.random_range(0.0..TAU),
+                rng.random_range(-0.38..0.38),
+            );
+            commands.spawn((
+                Mesh3d(art.cone.clone()),
+                MeshMaterial3d(spire_mats[(i + c) % spire_mats.len()].clone()),
+                Transform::from_translation(base + offset)
+                    .with_rotation(rot)
+                    .with_scale(Vec3::new(rad, h * 0.5, rad)),
+                NotShadowCaster,
+            ));
+        }
+    }
+
+    let portal_mesh = meshes.add(Torus::new(0.96, 1.0));
+    let portal_mat = add_mat(&mut materials, Color::srgba_u8(48, 165, 225, 48));
+    commands.spawn((
+        Mesh3d(portal_mesh),
+        MeshMaterial3d(portal_mat),
+        Transform::from_xyz(0.0, -210.0, -540.0)
+            .with_rotation(Quat::from_rotation_x(0.18))
+            .with_scale(Vec3::splat(250.0)),
+        NotShadowCaster,
+    ));
+
+    let boundary_mesh = meshes.add(Torus::new(0.992, 1.0));
+    let boundary_mat = add_mat(&mut materials, Color::srgba_u8(64, 215, 255, 90));
+    let diag = std::f32::consts::FRAC_PI_4;
+    for rot in [
+        Quat::IDENTITY,
+        Quat::from_rotation_y(diag) * Quat::from_rotation_z(FRAC_PI_2),
+        Quat::from_rotation_y(-diag) * Quat::from_rotation_z(FRAC_PI_2),
+    ] {
+        commands.spawn((
+            BoundaryRing,
+            Mesh3d(boundary_mesh.clone()),
+            MeshMaterial3d(boundary_mat.clone()),
+            Transform::from_rotation(rot).with_scale(Vec3::splat(ARENA_START_RADIUS)),
+            NotShadowCaster,
+        ));
+    }
+
+    for (rank, (r, g, b)) in RING_COLORS.into_iter().enumerate() {
+        commands.spawn((
+            TopRing(rank),
+            Mesh3d(art.ring_torus.clone()),
+            MeshMaterial3d(unlit_mat(&mut materials, Color::srgb_u8(r, g, b))),
+            Transform::IDENTITY,
+            Visibility::Hidden,
+            NotShadowCaster,
+        ));
+    }
+
+    for burst in 0..MAX_VFX_BURSTS {
+        commands.spawn((
+            BurstFlash(burst),
+            Mesh3d(art.sphere.clone()),
+            MeshMaterial3d(art.flash_vital.clone()),
+            Transform::IDENTITY,
+            Visibility::Hidden,
+            NotShadowCaster,
+        ));
+        for shard in 0..SHARDS_PER_BURST {
+            commands.spawn((
+                BurstShard { burst, shard },
+                Mesh3d(art.shard_mesh.clone()),
+                MeshMaterial3d(art.shard_vital.clone()),
+                Transform::IDENTITY,
+                Visibility::Hidden,
+                NotShadowCaster,
+            ));
+        }
+    }
+}
+
+fn ensure_bolt_pool(commands: &mut Commands, art: &mut Art, needed: usize) {
+    while art.bolt_pool_size < needed {
+        let idx = art.bolt_pool_size;
+        commands.spawn((
+            BoltVisual(idx),
+            Mesh3d(art.bolt_capsule.clone()),
+            MeshMaterial3d(art.bolt_mat.clone()),
+            Transform::IDENTITY,
+            Visibility::Hidden,
+            NotShadowCaster,
+        ));
+        art.bolt_pool_size += 1;
+    }
+}
+
+fn cylinder_between(from: Vec3, to: Vec3, radius: f32) -> Transform {
+    let diff = to - from;
+    let length = vec_len(diff);
+    if length < 1e-5 {
+        return Transform::from_translation(from).with_scale(Vec3::splat(0.0));
+    }
+    let dir = diff / length;
+    let rot = Quat::from_rotation_arc(Vec3::Y, dir);
+    Transform {
+        translation: (from + to) * 0.5,
+        rotation: rot,
+        scale: Vec3::new(radius, length, radius),
+    }
+}
+
+fn spawn_ship_entity(
+    commands: &mut Commands,
+    art: &mut Art,
+    materials: &mut Assets<StandardMaterial>,
+    slot: usize,
+    ship: &Ship,
+) {
+    let glass = art.glass_material(slot, materials);
+    let hull = &ship.hull;
+    let hidden_count = hull.hidden_pods.len();
+    let hemi_scale = Vec3::new(
+        4.6 + 0.16 * hidden_count as f32,
+        4.3 + 0.14 * hidden_count as f32,
+        6.2 + 0.16 * hidden_count as f32,
+    );
+    let root_tf = Transform::from_translation(ship.pos).with_rotation(ship.basis().render_quat());
+    let shown = if ship.is_alive() {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+
+    commands
+        .spawn((
+            ShipRoot {
+                slot,
+                revision: ship.hull_revision,
+            },
+            root_tf,
+            shown,
+        ))
+        .with_children(|root| {
+            root.spawn((
+                Mesh3d(art.cylinder.clone()),
+                MeshMaterial3d(art.chassis_metal.clone()),
+                Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2))
+                    .with_scale(Vec3::new(1.15, 22.0, 1.15)),
+                NotShadowCaster,
+            ));
+
+            root.spawn((
+                CoreMesh(slot),
+                Mesh3d(art.sphere.clone()),
+                MeshMaterial3d(art.core_intact.clone()),
+                Transform::from_scale(Vec3::splat(CORE_RADIUS)),
+                NotShadowCaster,
+            ));
+
+            for side in [-1.0_f32, 1.0] {
+                root.spawn((
+                    Mesh3d(art.sphere.clone()),
+                    MeshMaterial3d(glass.clone()),
+                    Transform::from_xyz(side * 4.5, 0.0, -0.5).with_scale(hemi_scale),
+                    NotShadowCaster,
+                ));
+            }
+
+            for dish in 0..DISH_COUNT {
+                if !hull.dish_mounted(dish) {
+                    continue;
+                }
+                let r = hull.dish_radii[dish];
+                root.spawn((
+                    DishMesh { slot, dish },
+                    Mesh3d(art.cone.clone()),
+                    MeshMaterial3d(art.dish_idle.clone()),
+                    Transform::from_translation(DISH_POSITIONS[dish])
+                        .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
+                        .with_scale(Vec3::new(r, r * 0.55, r)),
+                    Visibility::Inherited,
+                    NotShadowCaster,
+                ));
+            }
+
+            for (output, &pos) in OUTPUT_POSITIONS.iter().enumerate() {
+                root.spawn((
+                    OutputMesh { slot, output },
+                    Mesh3d(art.sphere.clone()),
+                    MeshMaterial3d(art.pod_idle.clone()),
+                    Transform::from_translation(pos).with_scale(Vec3::splat(OUTPUT_RADIUS)),
+                    Visibility::Inherited,
+                    NotShadowCaster,
+                ));
+            }
+
+            root.spawn((
+                ThrusterMesh(slot),
+                Mesh3d(art.cone.clone()),
+                MeshMaterial3d(art.thruster_glow.clone()),
+                Transform::from_xyz(0.0, 0.0, OUTPUT_POSITIONS[2].z + OUTPUT_RADIUS + 2.8)
+                    .with_rotation(Quat::from_rotation_x(FRAC_PI_2))
+                    .with_scale(Vec3::new(1.5, 2.8, 1.5)),
+                Visibility::Inherited,
+                NotShadowCaster,
+            ));
+
+            for (hidden, pod) in hull.hidden_pods.iter().enumerate() {
+                root.spawn((
+                    HiddenPodMesh { slot, hidden },
+                    Mesh3d(art.sphere.clone()),
+                    MeshMaterial3d(art.pod_idle.clone()),
+                    Transform::from_translation(pod.local_pos)
+                        .with_scale(Vec3::splat(HIDDEN_RADIUS)),
+                    Visibility::Inherited,
+                    NotShadowCaster,
+                ));
+            }
+
+            for (index, strut) in hull.synapses.iter().enumerate() {
+                let from_pos = hull.endpoint_pos(strut.from);
+                let to_pos = hull.endpoint_pos(strut.to);
+                let mat = if strut.is_forward_jumper {
+                    art.strut_forward.clone()
+                } else if strut.weight >= 0.0 {
+                    art.strut_pos.clone()
+                } else {
+                    art.strut_neg.clone()
+                };
+                let radius = (0.24 + 0.18 * strut.weight.abs().min(1.5)).min(0.52);
+                root.spawn((
+                    StrutMesh {
+                        slot,
+                        index,
+                        from: strut.from,
+                        to: strut.to,
+                    },
+                    Mesh3d(art.cylinder.clone()),
+                    MeshMaterial3d(mat),
+                    cylinder_between(from_pos, to_pos, radius),
+                    Visibility::Inherited,
+                    NotShadowCaster,
+                ));
+            }
+
+            for (g_idx, link) in hull.gyros.iter().enumerate() {
+                let center = hull.source_pos(link.source);
+                let r = match link.source {
+                    SourcePod::Output(_) => OUTPUT_RADIUS * 1.45,
+                    SourcePod::Hidden(_) => HIDDEN_RADIUS * 1.4,
+                };
+                root.spawn((
+                    GyroMesh {
+                        slot,
+                        source: link.source,
+                        phase: g_idx as f32 * 1.1,
+                    },
+                    Mesh3d(art.gyro_torus.clone()),
+                    MeshMaterial3d(art.gyro_gold.clone()),
+                    Transform::from_translation(center).with_scale(Vec3::splat(r)),
+                    Visibility::Inherited,
+                    NotShadowCaster,
+                ));
+            }
+        });
+}
+
+fn sync_boundary(game: Res<Game<Nebula>>, mut rings: Query<&mut Transform, With<BoundaryRing>>) {
+    let scale = Vec3::splat(game.world.current_radius.max(1.0));
+    for mut tf in &mut rings {
+        if tf.scale != scale {
+            tf.scale = scale;
+        }
+    }
+}
+
+fn sync_ships(
+    game: Res<Game<Nebula>>,
+    mut art: ResMut<Art>,
+    mut commands: Commands,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut roots: Query<(Entity, &ShipRoot, &mut Transform, &mut Visibility)>,
+) {
+    let nebula = &game.world;
+    let mut alive_root = vec![false; nebula.ships.len()];
+    for (entity, root, mut tf, mut vis) in &mut roots {
+        match nebula.ships.get(root.slot) {
+            Some(ship) if ship.hull_revision == root.revision => {
+                alive_root[root.slot] = true;
+                let target_tf =
+                    Transform::from_translation(ship.pos).with_rotation(ship.basis().render_quat());
+                tf.set_if_neq(target_tf);
+                let target_vis = if ship.is_alive() {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                };
+                vis.set_if_neq(target_vis);
+            }
+            _ => commands.entity(entity).despawn(),
+        }
+    }
+    for (slot, ship) in nebula.ships.iter().enumerate() {
+        if !alive_root[slot] {
+            spawn_ship_entity(&mut commands, &mut art, &mut materials, slot, ship);
+        }
+    }
+}
+
+fn source_alive(ship: &Ship, src: SourcePod) -> bool {
+    src.is_alive(&ship.output_alive, &ship.hidden_alive) && ship.is_alive()
+}
+
+type BurstQuery<'w, 's, C, F> = Query<
+    'w,
+    's,
+    (
+        &'static C,
+        &'static mut Transform,
+        &'static mut Visibility,
+        &'static mut MeshMaterial3d<StandardMaterial>,
+    ),
+    F,
+>;
+
+fn sync_cores(
+    game: Res<Game<Nebula>>,
+    art: Res<Art>,
+    mut cores: Query<(&CoreMesh, &mut MeshMaterial3d<StandardMaterial>)>,
+) {
+    let nebula = &game.world;
+    for (core, mut mat) in &mut cores {
+        let Some(ship) = nebula.ships.get(core.0) else {
+            continue;
+        };
+        let want = if ship.core_hits > 0 {
+            &art.core_damaged
+        } else {
+            &art.core_intact
+        };
+        if mat.0 != *want {
+            mat.0 = want.clone();
+        }
+    }
+}
+
+fn sync_dishes(
+    game: Res<Game<Nebula>>,
+    art: Res<Art>,
+    mut dishes: Query<(
+        &DishMesh,
+        &mut Visibility,
+        &mut MeshMaterial3d<StandardMaterial>,
+    )>,
+) {
+    let nebula = &game.world;
+    for (dish, mut vis, mut mat) in &mut dishes {
+        let Some(ship) = nebula.ships.get(dish.slot) else {
+            continue;
+        };
+        let alive = ship.dish_alive[dish.dish];
+        vis.set_if_neq(if alive {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+        if alive {
+            let start = dish.dish * 3;
+            let end = if dish.dish == 3 { 11 } else { start + 3 };
+            let energy = ship.last_senses[start..end]
+                .iter()
+                .map(|v| v.abs())
+                .fold(0.0_f32, f32::max);
+            let want = if energy > 0.35 {
+                &art.dish_excited
+            } else {
+                &art.dish_idle
+            };
+            if mat.0 != *want {
+                mat.0 = want.clone();
+            }
+        }
+    }
+}
+
+fn sync_outputs(
+    game: Res<Game<Nebula>>,
+    art: Res<Art>,
+    mut outputs: Query<(
+        &OutputMesh,
+        &mut Visibility,
+        &mut MeshMaterial3d<StandardMaterial>,
+    )>,
+) {
+    let nebula = &game.world;
+    for (out, mut vis, mut mat) in &mut outputs {
+        let Some(ship) = nebula.ships.get(out.slot) else {
+            continue;
+        };
+        let alive = ship.output_alive[out.output];
+        vis.set_if_neq(if alive {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+        if alive {
+            let val = ship.last_controls[out.output];
+            let want = if ship.shock_ticks > 0 {
+                &art.pod_shocked
+            } else if val > 0.25 {
+                &art.pod_cyan
+            } else if val < -0.25 {
+                &art.pod_magenta
+            } else {
+                &art.pod_idle
+            };
+            if mat.0 != *want {
+                mat.0 = want.clone();
+            }
+        }
+    }
+}
+
+fn sync_hiddens(
+    game: Res<Game<Nebula>>,
+    art: Res<Art>,
+    mut hiddens: Query<(
+        &HiddenPodMesh,
+        &mut Visibility,
+        &mut MeshMaterial3d<StandardMaterial>,
+    )>,
+) {
+    let nebula = &game.world;
+    for (hid, mut vis, mut mat) in &mut hiddens {
+        let Some(ship) = nebula.ships.get(hid.slot) else {
+            continue;
+        };
+        let alive = ship.hidden_alive.get(hid.hidden).copied().unwrap_or(false);
+        vis.set_if_neq(if alive {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+        if alive {
+            let ctrl = ship.last_controls[hid.hidden % CONTROL_COUNT];
+            let want = if ship.shock_ticks > 0 {
+                &art.pod_shocked
+            } else if ctrl > 0.3 {
+                &art.pod_cyan
+            } else if ctrl < -0.3 {
+                &art.pod_magenta
+            } else {
+                &art.pod_idle
+            };
+            if mat.0 != *want {
+                mat.0 = want.clone();
+            }
+        }
+    }
+}
+
+fn sync_struts(
+    game: Res<Game<Nebula>>,
+    art: Res<Art>,
+    mut struts: Query<(
+        &StrutMesh,
+        &mut Transform,
+        &mut Visibility,
+        &mut MeshMaterial3d<StandardMaterial>,
+    )>,
+) {
+    let nebula = &game.world;
+    for (strut, mut tf, mut vis, mut mat) in &mut struts {
+        let Some(ship) = nebula.ships.get(strut.slot) else {
+            continue;
+        };
+        let alive = ship.is_alive()
+            && strut
+                .from
+                .is_alive(&ship.dish_alive, &ship.output_alive, &ship.hidden_alive)
+            && strut
+                .to
+                .is_alive(&ship.dish_alive, &ship.output_alive, &ship.hidden_alive);
+        vis.set_if_neq(if alive {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+        if alive && let Some(edge) = ship.hull.synapses.get(strut.index) {
+            let want = if edge.is_forward_jumper {
+                &art.strut_forward
+            } else if edge.weight >= 0.0 {
+                &art.strut_pos
+            } else {
+                &art.strut_neg
+            };
+            if mat.0 != *want {
+                mat.0 = want.clone();
+            }
+            let radius = (0.24 + 0.18 * edge.weight.abs().min(1.5)).min(0.52);
+            if (tf.scale.x - radius).abs() > 1e-5 {
+                tf.scale.x = radius;
+                tf.scale.z = radius;
+            }
+        }
+    }
+}
+
+fn sync_gyros(
+    game: Res<Game<Nebula>>,
+    mut gyros: Query<(&GyroMesh, &mut Transform, &mut Visibility)>,
+) {
+    let nebula = &game.world;
+    let tick_angle = nebula.tick as f32 * 0.09;
+    for (gyro, mut tf, mut vis) in &mut gyros {
+        let Some(ship) = nebula.ships.get(gyro.slot) else {
+            continue;
+        };
+        let alive = source_alive(ship, gyro.source);
+        vis.set_if_neq(if alive {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+        if alive {
+            tf.rotation = Quat::from_euler(
+                EulerRot::XYZ,
+                tick_angle + gyro.phase,
+                tick_angle * 0.7 - gyro.phase,
+                0.35,
+            );
+        }
+    }
+}
+
+fn sync_thrusters(
+    game: Res<Game<Nebula>>,
+    mut thrusters: Query<(&ThrusterMesh, &mut Transform, &mut Visibility)>,
+) {
+    let nebula = &game.world;
+    for (thruster, mut tf, mut vis) in &mut thrusters {
+        let Some(ship) = nebula.ships.get(thruster.0) else {
+            continue;
+        };
+        let thrust = ship.last_controls[2].max(0.0);
+        let active = ship.is_alive() && thrust > 0.05;
+        vis.set_if_neq(if active {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+        if active {
+            let mult = if ship.output_alive[2] { 1.0 } else { 0.45 };
+            let len = (1.6 + 4.2 * thrust) * mult;
+            tf.scale = Vec3::new(1.4 * mult, len, 1.4 * mult);
+            tf.translation = Vec3::new(0.0, 0.0, OUTPUT_POSITIONS[2].z + OUTPUT_RADIUS + len);
+        }
+    }
+}
+
+fn sync_bolts(
+    game: Res<Game<Nebula>>,
+    mut art: ResMut<Art>,
+    mut commands: Commands,
+    mut visuals: Query<(&BoltVisual, &mut Transform, &mut Visibility)>,
+) {
+    let bolts = &game.world.bolts;
+    let initial_target = game.world.ships.len() * (BOLT_TTL / FIRE_COOLDOWN + 1) as usize;
+    let needed = bolts.len().max(initial_target);
+    ensure_bolt_pool(&mut commands, &mut art, needed);
+
+    for (visual, mut tf, mut vis) in &mut visuals {
+        match bolts.get(visual.0) {
+            Some(bolt) => {
+                let dir = unit_or_zero(bolt.vel);
+                let rot = if dir.length_squared() > 1e-6 {
+                    Quat::from_rotation_arc(Vec3::Y, dir)
+                } else {
+                    Quat::IDENTITY
+                };
+                tf.set_if_neq(Transform::from_translation(bolt.pos).with_rotation(rot));
+                vis.set_if_neq(Visibility::Inherited);
+            }
+            None => {
+                vis.set_if_neq(Visibility::Hidden);
+            }
+        }
+    }
+}
+
+fn shard_direction(event_id: u64, shard: usize) -> Vec3 {
+    let idx = (event_id as usize).wrapping_mul(17).wrapping_add(shard);
+    let y = 1.0 - 2.0 * ((shard as f32 + 0.5) / SHARDS_PER_BURST as f32);
+    let r = (1.0 - y * y).max(0.0).sqrt();
+    let theta = idx as f32 * 2.399_963_1;
+    Vec3::new(theta.cos() * r, y, theta.sin() * r)
+}
+
+fn sync_vfx(
+    game: Res<Game<Nebula>>,
+    art: Res<Art>,
+    mut flashes: BurstQuery<BurstFlash, Without<BurstShard>>,
+    mut shards: BurstQuery<BurstShard, Without<BurstFlash>>,
+) {
+    let nebula = &game.world;
+    let recent: Vec<&CombatEvent> = nebula
+        .events
+        .iter()
+        .rev()
+        .filter(|ev| {
+            let lifetime = if ev.kind == EventKind::Destroy {
+                DESTROY_LIFETIME
+            } else {
+                SHARD_LIFETIME
+            };
+            nebula.tick.saturating_sub(ev.tick) < lifetime
+        })
+        .take(MAX_VFX_BURSTS)
+        .collect();
+
+    for (flash, mut tf, mut vis, mut mat) in &mut flashes {
+        let Some(&ev) = recent.get(flash.0) else {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        let age = nebula.tick.saturating_sub(ev.tick);
+        let flash_cap = if ev.kind == EventKind::Destroy {
+            FLASH_LIFETIME + 6
+        } else {
+            FLASH_LIFETIME
+        };
+        if age >= flash_cap {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        }
+        let frac = 1.0 - age as f32 / flash_cap as f32;
+        let max_r = match ev.kind {
+            EventKind::Absorb => 9.5,
+            EventKind::Vital => 12.5,
+            EventKind::Core => 14.0,
+            EventKind::Destroy => 24.0,
+        };
+        let radius = max_r * (0.35 + 0.65 * (1.0 - frac * frac));
+        tf.set_if_neq(Transform::from_translation(ev.pos).with_scale(Vec3::splat(radius * frac)));
+        let want = match ev.kind {
+            EventKind::Absorb => &art.flash_absorb,
+            EventKind::Vital => &art.flash_vital,
+            EventKind::Core | EventKind::Destroy => &art.flash_core,
+        };
+        if mat.0 != *want {
+            mat.0 = want.clone();
+        }
+        vis.set_if_neq(Visibility::Inherited);
+    }
+
+    for (shard, mut tf, mut vis, mut mat) in &mut shards {
+        let Some(&ev) = recent.get(shard.burst) else {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        let age = nebula.tick.saturating_sub(ev.tick);
+        let lifetime = if ev.kind == EventKind::Destroy {
+            DESTROY_LIFETIME
+        } else {
+            SHARD_LIFETIME
+        };
+        if age >= lifetime {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        }
+        let progress = age as f32 / lifetime as f32;
+        let dir = shard_direction(ev.id, shard.shard);
+        let speed = if ev.kind == EventKind::Destroy {
+            1.65
+        } else {
+            1.05
+        };
+        let pos = ev.pos + dir * (age as f32 * speed);
+        let size = (1.0 - progress)
+            * if ev.kind == EventKind::Destroy {
+                2.8
+            } else {
+                1.8
+            };
+        let rot = Quat::from_euler(EulerRot::XYZ, age as f32 * 0.2, age as f32 * 0.15, 0.0);
+        tf.set_if_neq(
+            Transform::from_translation(pos)
+                .with_rotation(rot)
+                .with_scale(Vec3::splat(size.max(0.05))),
+        );
+        let want = match ev.kind {
+            EventKind::Absorb => &art.shard_absorb,
+            EventKind::Vital => &art.shard_vital,
+            EventKind::Core | EventKind::Destroy => &art.shard_core,
+        };
+        if mat.0 != *want {
+            mat.0 = want.clone();
+        }
+        vis.set_if_neq(Visibility::Inherited);
+    }
+}
+
+pub fn billboard_ring_transform(ship_pos: Vec3, radius: f32) -> Transform {
+    let mut tf = Transform::from_translation(ship_pos).looking_at(EYE, Vec3::Y);
+    tf.rotation *= Quat::from_rotation_x(-FRAC_PI_2);
+    tf.scale = Vec3::splat(radius);
+    tf
+}
+
+fn sync_rings(
+    game: Res<Game<Nebula>>,
+    mut rings: Query<(&TopRing, &mut Transform, &mut Visibility)>,
+) {
+    let top = game.top(0, RING_COLORS.len());
+    for (ring, mut tf, mut vis) in &mut rings {
+        let wearer = top
+            .get(ring.0)
+            .map(|&specimen| &game.world.ships[game.actor(0, specimen)])
+            .filter(|ship| ship.is_alive());
+        match wearer {
+            Some(ship) => {
+                let target = billboard_ring_transform(ship.pos, ship.hull.bounding_radius * 1.35);
+                tf.set_if_neq(target);
+                vis.set_if_neq(Visibility::Inherited);
+            }
+            None => {
+                vis.set_if_neq(Visibility::Hidden);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::camera::CameraProjection;
+    use fluffy_penguin::genetic_algorithm::Population;
+
+    use super::*;
+    use crate::brains::arena::DEFAULT_SHIPS;
+    use crate::brains::topology::{BrainHull, CONTROL_COUNT, SENSE_COUNT};
+
+    fn test_app() -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .insert_resource(Game::<Nebula>::start(
+                &[DEFAULT_SHIPS],
+                crate::world::WORLD_SIZE,
+                1,
+            ))
+            .add_plugins(plugin);
+        app
+    }
+
+    #[test]
+    fn camera_frames_the_starting_arena_across_landscape_aspects() {
+        let padded_radius = ARENA_START_RADIUS + 15.05;
+        for aspect in [16.0 / 9.0, 1.0_f32] {
+            let proj = PerspectiveProjection {
+                fov: FIELD_OF_VIEW,
+                aspect_ratio: aspect,
+                far: FAR,
+                ..default()
+            };
+            let cam_tf = Transform::from_translation(EYE).looking_at(AIM, Vec3::Y);
+            let view = cam_tf.to_matrix().inverse();
+            let clip = proj.get_clip_from_view() * view;
+
+            let mut max_abs_x = 0.0_f32;
+            let mut max_abs_y = 0.0_f32;
+            for i in 0..64 {
+                let y = 1.0 - 2.0 * (i as f32 + 0.5) / 64.0;
+                let r = (1.0 - y * y).max(0.0).sqrt();
+                let az = i as f32 * 2.399_963_1;
+                let p = Vec3::new(az.cos() * r, y, az.sin() * r) * padded_radius;
+                let v = clip * p.extend(1.0);
+                assert!(v.w > 0.0);
+                max_abs_x = max_abs_x.max((v.x / v.w).abs());
+                max_abs_y = max_abs_y.max((v.y / v.w).abs());
+            }
+            assert!(
+                max_abs_x <= 0.90,
+                "aspect {aspect}: max_abs_x = {max_abs_x}"
+            );
+            assert!(
+                max_abs_y <= 0.90,
+                "aspect {aspect}: max_abs_y = {max_abs_y}"
+            );
+        }
+        const { assert!(FAR >= 3000.0) };
+    }
+
+    #[test]
+    fn billboarded_ring_normal_faces_the_camera() {
+        for pos in [
+            Vec3::ZERO,
+            Vec3::new(120.0, 60.0, -80.0),
+            Vec3::new(-90.0, -70.0, 110.0),
+        ] {
+            let tf = billboard_ring_transform(pos, 18.0);
+            let normal = (tf.rotation * Vec3::Y).normalize();
+            let to_eye = (EYE - pos).normalize();
+            assert!(
+                normal.dot(to_eye) > 0.999,
+                "pos {pos:?}: dot = {}",
+                normal.dot(to_eye)
+            );
+        }
+    }
+
+    #[test]
+    fn ships_sync_preserve_entities_across_weights_rebuild_on_structure_and_grow_bolt_pool() {
+        let mut app = test_app();
+        app.update();
+
+        let roots_before: Vec<(usize, Entity)> = app
+            .world_mut()
+            .query::<(Entity, &ShipRoot)>()
+            .iter(app.world())
+            .map(|(e, r)| (r.slot, e))
+            .collect();
+        assert_eq!(roots_before.len(), DEFAULT_SHIPS);
+
+        app.world_mut().resource_mut::<Game<Nebula>>().play_tick();
+        app.update();
+        let roots_after_tick: Vec<(usize, Entity)> = app
+            .world_mut()
+            .query::<(Entity, &ShipRoot)>()
+            .iter(app.world())
+            .map(|(e, r)| (r.slot, e))
+            .collect();
+        assert_eq!(roots_before, roots_after_tick);
+
+        {
+            let mut game = app.world_mut().resource_mut::<Game<Nebula>>();
+            game.world.ships[0].hull.synapses[0].weight = 0.2;
+        }
+        app.update();
+        let strut_pos = app.world().resource::<Art>().strut_pos.clone();
+        let strut_neg = app.world().resource::<Art>().strut_neg.clone();
+        let (strut0_pos_mat, strut0_pos_scale) = app
+            .world_mut()
+            .query::<(&StrutMesh, &MeshMaterial3d<StandardMaterial>, &Transform)>()
+            .iter(app.world())
+            .find(|(s, _, _)| s.slot == 0 && s.index == 0)
+            .map(|(_, m, tf)| (m.0.clone(), tf.scale.x))
+            .unwrap();
+        assert_eq!(strut0_pos_mat, strut_pos);
+
+        {
+            let mut game = app.world_mut().resource_mut::<Game<Nebula>>();
+            game.world.ships[0].hull.synapses[0].weight = -1.2;
+        }
+        app.update();
+        let (strut0_neg_mat, strut0_neg_scale) = app
+            .world_mut()
+            .query::<(&StrutMesh, &MeshMaterial3d<StandardMaterial>, &Transform)>()
+            .iter(app.world())
+            .find(|(s, _, _)| s.slot == 0 && s.index == 0)
+            .map(|(_, m, tf)| (m.0.clone(), tf.scale.x))
+            .unwrap();
+        assert_eq!(strut0_neg_mat, strut_neg);
+        assert!(strut0_neg_scale > strut0_pos_scale);
+        let roots_after_weight_flip: Vec<(usize, Entity)> = app
+            .world_mut()
+            .query::<(Entity, &ShipRoot)>()
+            .iter(app.world())
+            .map(|(e, r)| (r.slot, e))
+            .collect();
+        assert_eq!(roots_before, roots_after_weight_flip);
+
+        {
+            let mut game = app.world_mut().resource_mut::<Game<Nebula>>();
+            let armored = BrainHull::synthetic(
+                68,
+                [12, 12, 12, 8],
+                &[1.0, 1.0, 1.0, 1.0],
+                Vec::new(),
+                Vec::new(),
+            );
+            game.world.set_hull_for_test(0, armored);
+            game.world.ships[0].combat_points = 100.0;
+        }
+        app.update();
+
+        let slot0_after = app
+            .world_mut()
+            .query::<(Entity, &ShipRoot)>()
+            .iter(app.world())
+            .find(|(_, r)| r.slot == 0)
+            .unwrap()
+            .0;
+        let slot0_before = roots_before.iter().find(|(s, _)| *s == 0).unwrap().1;
+        assert_ne!(slot0_after, slot0_before);
+
+        let gold_vis = app
+            .world_mut()
+            .query::<(&TopRing, &Visibility)>()
+            .iter(app.world())
+            .find(|(r, _)| r.0 == 0)
+            .unwrap()
+            .1;
+        assert_eq!(*gold_vis, Visibility::Inherited);
+
+        app.world_mut().resource_mut::<Game<Nebula>>().world.ships[0].destroyed_at = Some(1);
+        app.update();
+        let gold_vis_dead = app
+            .world_mut()
+            .query::<(&TopRing, &Visibility)>()
+            .iter(app.world())
+            .find(|(r, _)| r.0 == 0)
+            .unwrap()
+            .1;
+        assert_eq!(*gold_vis_dead, Visibility::Hidden);
+
+        let big_pop = Population::with_seed(100, SENSE_COUNT, CONTROL_COUNT, 5);
+        app.world_mut()
+            .resource_mut::<Game<Nebula>>()
+            .adopt(vec![big_pop])
+            .unwrap();
+        app.update();
+        let root_count = app
+            .world_mut()
+            .query::<&ShipRoot>()
+            .iter(app.world())
+            .count();
+        assert_eq!(root_count, 100);
+        let bolt_pool = app
+            .world_mut()
+            .query::<&BoltVisual>()
+            .iter(app.world())
+            .count();
+        assert!(bolt_pool >= 300, "bolt pool was {bolt_pool}");
+
+        let small_pop = Population::with_seed(12, SENSE_COUNT, CONTROL_COUNT, 6);
+        app.world_mut()
+            .resource_mut::<Game<Nebula>>()
+            .adopt(vec![small_pop])
+            .unwrap();
+        app.update();
+        let shrunk_count = app
+            .world_mut()
+            .query::<&ShipRoot>()
+            .iter(app.world())
+            .count();
+        assert_eq!(shrunk_count, 12);
+    }
+}

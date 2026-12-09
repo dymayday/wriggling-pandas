@@ -1,6 +1,7 @@
 use std::f32::consts::TAU;
 
 use bevy::math::{Vec2, Vec3, ops};
+use fluffy_penguin::cge::Network;
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
@@ -170,6 +171,19 @@ impl Mote {
 }
 
 impl Abyss {
+    /// Sets each creature's mass from its network's length, one length per creature in actor
+    /// order.
+    pub fn set_masses(&mut self, genes: &[usize]) {
+        assert_eq!(
+            genes.len(),
+            self.creatures.len(),
+            "one network length per creature"
+        );
+        for (creature, &length) in self.creatures.iter_mut().zip(genes) {
+            creature.mass = mass(length);
+        }
+    }
+
     fn put_back(&mut self, creature: usize) {
         let mut spot = random_spot(&mut self.rng, CREATURE_RADIUS);
         for _ in 0..START_TRIES {
@@ -282,15 +296,9 @@ impl World for Abyss {
         }
     }
 
-    fn begin_round(&mut self, genes: &[usize]) {
-        assert_eq!(
-            genes.len(),
-            self.creatures.len(),
-            "one network length per creature"
-        );
-        for (creature, &length) in self.creatures.iter_mut().zip(genes) {
-            creature.mass = mass(length);
-        }
+    fn sync_brains(&mut self, brains: &[&Network<f32>]) {
+        let genes: Vec<usize> = brains.iter().map(|b| b.genome().len()).collect();
+        self.set_masses(&genes);
     }
 
     fn senses(&self, actor: usize) -> [f32; SENSE_COUNT] {
@@ -506,7 +514,7 @@ mod tests {
     fn top_speed_and_the_mass_relation() {
         let mut light = scene(&[Vec3::new(100.0, 270.0, 270.0)]);
         let mut heavy = scene(&[Vec3::new(100.0, 270.0, 270.0)]);
-        heavy.begin_round(&[72]);
+        heavy.set_masses(&[72]);
         for _ in 0..200 {
             tick_with(&mut light, FULL_THRUST);
             tick_with(&mut heavy, FULL_THRUST);
@@ -537,15 +545,41 @@ mod tests {
             |abyss: &Abyss| -> Vec<f32> { abyss.creatures.iter().map(|c| c.mass).collect() };
         let mut abyss = Abyss::new(&[3], WORLD_SIZE, 2);
         assert_eq!(masses(&abyss), [1.0; 3]);
-        abyss.begin_round(&[36, 72, 18]);
+        abyss.set_masses(&[36, 72, 18]);
         assert_eq!(masses(&abyss), [1.0, 1.5, 0.75]);
         abyss.reset(&[3]);
         assert_eq!(masses(&abyss), [1.0; 3]);
         for wrong in [&[36, 36][..], &[36, 36, 36, 36][..]] {
             let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                abyss.begin_round(wrong);
+                abyss.set_masses(wrong);
             }));
             assert!(refused.is_err(), "{wrong:?}");
+        }
+    }
+
+    #[test]
+    fn synced_brains_set_the_masses() {
+        let mut game = crate::game::Game::<Abyss>::new(5);
+        assert!(game.world.creatures.iter().all(|c| c.mass == 1.0));
+        let grown = crate::game::evolved(
+            fluffy_penguin::genetic_algorithm::Population::with_seed(
+                40,
+                SENSE_COUNT,
+                CONTROL_COUNT,
+                5,
+            ),
+            6,
+        );
+        game.adopt(vec![grown])
+            .expect("the abyss adopts the grown population");
+        let lengths: Vec<usize> = game.populations[0]
+            .species()
+            .iter()
+            .map(|s| s.ann().genome().len())
+            .collect();
+        assert!(lengths.iter().any(|&l| l != FRESH_GENES), "{lengths:?}");
+        for (creature, &length) in game.world.creatures.iter().zip(&lengths) {
+            assert_eq!(creature.mass, mass(length));
         }
     }
 
@@ -714,12 +748,12 @@ mod tests {
         abyss.creatures[1].caught = 2;
         abyss.creatures[1].last_catch = Some((5, MIDDLE));
         abyss.creatures[2].last_meal = Some((6, MIDDLE));
-        abyss.begin_round(&[72; 40]);
+        abyss.set_masses(&[72; 40]);
         abyss.reset(&[40]);
         assert_round_start(&abyss, 40);
         abyss.reset(&[3]);
         assert_round_start(&abyss, 3);
-        abyss.begin_round(&[36, 40, 50]);
+        abyss.set_masses(&[36, 40, 50]);
         abyss.reset(&[60]);
         assert_round_start(&abyss, 60);
     }
@@ -736,7 +770,7 @@ mod tests {
 
     fn played(seed: u64, ticks: u32) -> Abyss {
         let mut abyss = Abyss::new(&[12], WORLD_SIZE, seed);
-        abyss.begin_round(&[18, 36, 72, 40, 36, 36, 50, 36, 36, 20, 36, 90]);
+        abyss.set_masses(&[18, 36, 72, 40, 36, 36, 50, 36, 36, 20, 36, 90]);
         for t in 0..ticks {
             abyss.advance(&busy(t, 12));
         }
@@ -758,7 +792,7 @@ mod tests {
     fn populations_of_2_and_500_play_a_round() {
         for creatures in [2, 500] {
             let mut abyss = Abyss::new(&[creatures], WORLD_SIZE, 4);
-            abyss.begin_round(&vec![FRESH_GENES; creatures]);
+            abyss.set_masses(&vec![FRESH_GENES; creatures]);
             for t in 0..ROUND_TICKS {
                 abyss.advance(&busy(t, creatures));
             }

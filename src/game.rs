@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use bevy::math::Vec2;
 use bevy::prelude::Resource;
+use fluffy_penguin::cge::Network;
 use fluffy_penguin::genetic_algorithm::{Population, Specimen};
 use rayon::prelude::*;
 
@@ -67,7 +68,7 @@ impl<W: World> Game<W> {
             .zip(counts)
             .map(|(side, &count)| Population::new(count, side.senses, W::CONTROLS))
             .collect();
-        Self {
+        let mut game = Self {
             world: W::new(counts, size, seed),
             settled: populations.clone(),
             populations,
@@ -76,7 +77,18 @@ impl<W: World> Game<W> {
             fast_forward: None,
             gen_input: None,
             best_round: vec![None; W::SIDES.len()],
-        }
+        };
+        game.sync_world_brains();
+        game
+    }
+
+    fn sync_world_brains(&mut self) {
+        let brains: Vec<&Network<f32>> = self
+            .populations
+            .iter()
+            .flat_map(|p| p.species().iter().map(Specimen::ann))
+            .collect();
+        self.world.sync_brains(&brains);
     }
 
     /// The live number of brains per side. The world is always reset to it.
@@ -105,14 +117,10 @@ impl<W: World> Game<W> {
             for population in &mut self.populations {
                 population.exploitation();
             }
-            let lengths: Vec<usize> = self
-                .populations
-                .iter()
-                .flat_map(|p| p.species().iter().map(|s| s.ann().genome().len()))
-                .collect();
-            self.world.begin_round(&lengths);
+            self.sync_world_brains();
         }
         self.world.begin_tick();
+        let reset_state = self.world.reset_brains();
         // Every brain in actor order: the sides in order, each side's specimens in order.
         let mut brains: Vec<&mut Specimen<f32>> = self
             .populations
@@ -120,6 +128,9 @@ impl<W: World> Game<W> {
             .flat_map(|p| p.species_mut().iter_mut())
             .collect();
         for (actor, s) in brains.iter_mut().enumerate() {
+            if reset_state {
+                s.reset_state();
+            }
             s.update_input(self.world.senses(actor).as_ref());
         }
         let controls: Vec<W::Controls> = brains
@@ -158,6 +169,7 @@ impl<W: World> Game<W> {
             self.settled = self.populations.clone();
         }
         self.world.reset(&self.counts());
+        self.sync_world_brains();
         self.countdown = ROUND_TICKS;
         evolved
     }
@@ -211,6 +223,7 @@ impl<W: World> Game<W> {
         self.settled = populations.clone();
         self.populations = populations;
         self.world.reset(&self.counts());
+        self.sync_world_brains();
         self.countdown = ROUND_TICKS;
         self.fast_forward = None;
         Ok(())
@@ -642,8 +655,9 @@ mod tests {
             self.actors = counts[0];
         }
 
-        fn begin_round(&mut self, genes: &[usize]) {
-            self.begun.push(genes.to_vec());
+        fn sync_brains(&mut self, brains: &[&Network<f32>]) {
+            self.begun
+                .push(brains.iter().map(|b| b.genome().len()).collect());
         }
 
         fn senses(&self, _actor: usize) -> [f32; 2] {
@@ -676,25 +690,22 @@ mod tests {
     }
 
     #[test]
-    fn the_round_hook_runs_once_per_round_before_any_senses() {
+    fn the_brains_are_synced_before_any_senses() {
         let mut game = Game::<Hooked>::new(1);
-        game.play_tick();
-        assert_eq!(game.world.begun, vec![lengths(&game)]);
-        assert_eq!(game.world.begun[0], vec![3, 3, 3]);
-        for s in game.populations[0].species() {
-            assert_eq!(s.ann().input(), [1.0, 1.0]);
-        }
-        for _ in 1..ROUND_TICKS {
-            game.play_tick();
-        }
-        game.end_round();
         assert_eq!(game.world.begun.len(), 1);
+        game.play_tick();
+        assert_eq!(game.world.begun.len(), 2);
+        assert_eq!(game.world.begun[1], lengths(&game));
+        assert_eq!(game.world.begun[1], vec![3, 3, 3]);
+        for s in game.populations[0].species() {
+            assert_eq!(s.ann().input(), [2.0, 2.0]);
+        }
         game.play_tick();
         assert_eq!(game.world.begun.len(), 2);
     }
 
     #[test]
-    fn the_round_hook_sees_the_handed_out_networks() {
+    fn the_synced_brains_are_the_handed_out_networks() {
         let mut game = Game::<Hooked>::new(1);
         game.populations = vec![Population::with_seed(3, 2, 1, 7)];
         game.settled = game.populations.clone();
@@ -709,9 +720,8 @@ mod tests {
             }
             game.end_round();
         }
-        let (round, after) = shortened.expect("a pruning probe is handed out within 500 rounds");
-        assert_eq!(game.world.begun.len(), round + 1);
-        assert_eq!(game.world.begun[round], after);
+        let (_, after) = shortened.expect("a pruning probe is handed out within 500 rounds");
+        assert_eq!(game.world.begun.last(), Some(&after));
     }
 
     #[test]
@@ -777,5 +787,83 @@ mod tests {
             game.step();
         }
         assert_eq!(game.generation, 3 * EVOLVE_INTERVAL + 1);
+    }
+
+    #[test]
+    fn sync_brains_tracks_actor_order_across_lifecycle() {
+        let mut game = Game::<Pair>::new(1);
+        assert_eq!(game.world.sync_calls, 1);
+        assert_eq!(
+            game.world.synced_brains,
+            vec![(2, 1, 3), (2, 1, 3), (2, 1, 3), (1, 1, 2), (1, 1, 2)]
+        );
+
+        let before_tick = game.world.sync_calls;
+        game.play_tick();
+        assert_eq!(game.world.sync_calls, before_tick + 1);
+        game.play_tick();
+        assert_eq!(game.world.sync_calls, before_tick + 1);
+
+        game.end_round();
+        assert_eq!(game.world.sync_calls, before_tick + 2);
+
+        let left = evolved(Population::with_seed(4, 2, 1, 11), 2);
+        let right = evolved(Population::with_seed(2, 1, 1, 12), 2);
+        let expected: Vec<(usize, usize, usize)> = left
+            .species()
+            .iter()
+            .chain(right.species().iter())
+            .map(|s| (s.input_size(), s.output_size(), s.ann().genome().len()))
+            .collect();
+        game.adopt(vec![left, right]).unwrap();
+        assert_eq!(game.world.synced_brains, expected);
+    }
+
+    #[test]
+    fn reset_brains_clears_recurrent_state_before_tick() {
+        let mut pop_a = Population::with_seed(16, 2, 1, 99);
+        let mut pop_b = Population::with_seed(16, 1, 1, 100);
+        for _ in 0..30 {
+            for s in pop_a.species_mut() {
+                s.fitness = 1.0;
+            }
+            for s in pop_b.species_mut() {
+                s.fitness = 1.0;
+            }
+            pop_a.exploitation();
+            pop_b.exploitation();
+            pop_a.evolve();
+            pop_b.evolve();
+        }
+        for s in pop_a.species_mut() {
+            s.fitness = 1.0;
+        }
+        for s in pop_b.species_mut() {
+            s.fitness = 1.0;
+        }
+        pop_a.exploitation();
+        pop_b.exploitation();
+        let has_nonzero_recurrent = pop_a.species().iter().chain(pop_b.species()).any(|s| {
+            s.ann().genome().iter().any(|n| {
+                matches!(
+                    n.allele(),
+                    fluffy_penguin::cge::Allele::JumpRecurrent { .. }
+                ) && n.weight().abs() > 1e-6
+            })
+        });
+        assert!(has_nonzero_recurrent);
+
+        let mut game = Game::<Pair>::new(1);
+        game.adopt(vec![pop_a, pop_b]).unwrap();
+        game.world.reset_brains_flag = true;
+        game.play_tick();
+        let first_controls = game.world.last_controls.clone();
+        game.world.reset_brains_flag = false;
+        game.play_tick();
+        let second_controls = game.world.last_controls.clone();
+        assert_ne!(second_controls, first_controls);
+        game.world.reset_brains_flag = true;
+        game.play_tick();
+        assert_eq!(game.world.last_controls, first_controls);
     }
 }

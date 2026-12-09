@@ -1,4 +1,5 @@
 use bevy::math::{Vec2, ops};
+use fluffy_penguin::cge::Network;
 
 pub const WORLD_WIDTH: f32 = 960.0;
 pub const WORLD_HEIGHT: f32 = 540.0;
@@ -47,12 +48,14 @@ pub trait World: Send + Sync + 'static {
     }
     /// Start a round over. The random stream goes on, it is not re-seeded.
     fn reset(&mut self, counts: &[usize]);
+    /// Updates world state derived from the current round's live networks, in actor order.
+    fn sync_brains(&mut self, _brains: &[&Network<f32>]) {}
+    /// Whether recurrent network state should be cleared before this tick's evaluation.
+    fn reset_brains(&self) -> bool {
+        false
+    }
     /// Runs once at the start of every tick, before any `senses`. Does nothing by default.
     fn begin_tick(&mut self) {}
-    /// Runs once at the start of every round, right after the engine hands out the round's
-    /// networks and before any `senses`, with each actor's network length in actor order. Does
-    /// nothing by default.
-    fn begin_round(&mut self, _genes: &[usize]) {}
     fn senses(&self, actor: usize) -> Self::Senses;
     /// One tick: actor `i` acts on `controls[i]`.
     fn advance(&mut self, controls: &[Self::Controls]);
