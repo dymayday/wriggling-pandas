@@ -35,6 +35,28 @@ pub(crate) struct MortalBlessHalo(pub(crate) usize);
 pub(crate) struct MortalIdleArms(pub(crate) usize);
 
 #[derive(Component)]
+pub(crate) struct MortalIdleArm {
+    pub(crate) mortal: usize,
+    pub(crate) side: f32,
+}
+
+#[derive(Component)]
+pub(crate) struct MortalHead(pub(crate) usize);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MortalExprKind {
+    Cheerful,
+    Blessed,
+    Panic,
+}
+
+#[derive(Component)]
+pub(crate) struct MortalFaceExpr {
+    pub(crate) mortal: usize,
+    pub(crate) kind: MortalExprKind,
+}
+
+#[derive(Component)]
 pub(crate) struct MortalBoot {
     pub(crate) mortal: usize,
     pub(crate) side: f32,
@@ -121,7 +143,11 @@ pub(crate) struct MortalMaterials {
     pub(crate) hem_chestnut: Handle<StandardMaterial>,
     pub(crate) sash_taupe: Handle<StandardMaterial>,
     pub(crate) blessed_gold_mantle: Handle<StandardMaterial>,
-    pub(crate) hood_shadow: Handle<StandardMaterial>,
+    pub(crate) chibi_face_skin: Handle<StandardMaterial>,
+    pub(crate) hood_brim_ivory: Handle<StandardMaterial>,
+    pub(crate) eye_espresso: Handle<StandardMaterial>,
+    pub(crate) cheek_blush: Handle<StandardMaterial>,
+    pub(crate) happy_mouth_coral: Handle<StandardMaterial>,
     pub(crate) cowl_slate: Handle<StandardMaterial>,
     pub(crate) eye_catchlight: Handle<StandardMaterial>,
     pub(crate) basket_rim_wood: Handle<StandardMaterial>,
@@ -365,10 +391,35 @@ pub(crate) fn init_mortal_materials(materials: &mut Assets<StandardMaterial>) ->
             reflectance: 0.48,
             ..default()
         }),
-        hood_shadow: materials.add(StandardMaterial {
-            base_color: Color::srgb_u8(12, 6, 7),
-            perceptual_roughness: 0.96,
-            reflectance: 0.04,
+        chibi_face_skin: materials.add(StandardMaterial {
+            base_color: Color::srgb_u8(255, 220, 184),
+            emissive: LinearRgba::rgb(0.34, 0.21, 0.12),
+            perceptual_roughness: 0.50,
+            reflectance: 0.30,
+            ..default()
+        }),
+        hood_brim_ivory: materials.add(StandardMaterial {
+            base_color: Color::srgb_u8(254, 248, 236),
+            emissive: LinearRgba::rgb(0.18, 0.16, 0.13),
+            perceptual_roughness: 0.56,
+            reflectance: 0.28,
+            ..default()
+        }),
+        eye_espresso: materials.add(StandardMaterial {
+            base_color: Color::srgb_u8(22, 10, 8),
+            unlit: true,
+            ..default()
+        }),
+        cheek_blush: materials.add(StandardMaterial {
+            base_color: Color::srgb_u8(252, 126, 138),
+            emissive: LinearRgba::rgb(0.28, 0.06, 0.08),
+            perceptual_roughness: 0.46,
+            ..default()
+        }),
+        happy_mouth_coral: materials.add(StandardMaterial {
+            base_color: Color::srgb_u8(236, 74, 72),
+            emissive: LinearRgba::rgb(0.30, 0.05, 0.04),
+            perceptual_roughness: 0.46,
             ..default()
         }),
         cowl_slate: materials.add(StandardMaterial {
@@ -768,7 +819,7 @@ pub(crate) fn spawn_mortal_slot(commands: &mut Commands, art: &Art, slot: usize)
                             part: MortalGarmentPart::Mantle,
                         },
                         Mesh3d(art.block.clone()),
-                        MeshMaterial3d(base_trim_mat),
+                        MeshMaterial3d(base_trim_mat.clone()),
                         Transform::from_xyz(0.0, 5.05, 4.35)
                             .with_rotation(Quat::from_rotation_x(0.24))
                             .with_scale(Vec3::new(5.85, 6.15, 0.68)),
@@ -780,55 +831,199 @@ pub(crate) fn spawn_mortal_slot(commands: &mut Commands, art: &Art, slot: usize)
                     ));
 
                     body.spawn((
-                        MortalAllegianceSash {
-                            mortal: slot,
-                            part: MortalGarmentPart::Hood,
-                        },
-                        Mesh3d(mm.hood.clone()),
-                        MeshMaterial3d(robe_mat.clone()),
-                        Transform::from_xyz(0.0, 9.05, 0.16),
-                    ));
-                    body.spawn((
-                        Mesh3d(art.ico1.clone()),
-                        MeshMaterial3d(mmat.hood_shadow.clone()),
-                        Transform::from_xyz(0.0, 10.75, -1.82)
-                            .with_scale(Vec3::new(3.72, 3.38, 2.58)),
-                    ));
-                    body.spawn((
-                        Mesh3d(art.block.clone()),
-                        MeshMaterial3d(art.villager_skin.clone()),
-                        Transform::from_xyz(0.0, 10.65, -2.52)
-                            .with_scale(Vec3::new(3.75, 3.35, 2.08)),
-                    ));
+                        MortalHead(slot),
+                        Transform::from_xyz(0.0, 9.12, 0.0)
+                            .with_rotation(Quat::from_rotation_x(0.15)),
+                        Visibility::default(),
+                    ))
+                    .with_children(|head| {
+                        head.spawn((
+                            MortalAllegianceSash {
+                                mortal: slot,
+                                part: MortalGarmentPart::Hood,
+                            },
+                            Mesh3d(mm.hood.clone()),
+                            MeshMaterial3d(robe_mat.clone()),
+                            Transform::from_xyz(0.0, -0.05, 0.68)
+                                .with_scale(Vec3::new(1.14, 1.06, 1.04)),
+                        ));
+                        head.spawn((
+                            Mesh3d(art.block.clone()),
+                            MeshMaterial3d(mmat.hood_brim_ivory.clone()),
+                            Transform::from_xyz(0.0, 3.68, -3.48)
+                                .with_rotation(Quat::from_rotation_x(0.10))
+                                .with_scale(Vec3::new(4.92, 0.68, 1.24)),
+                        ));
+                        head.spawn((
+                            MortalAllegianceSash {
+                                mortal: slot,
+                                part: MortalGarmentPart::Mantle,
+                            },
+                            Mesh3d(art.block.clone()),
+                            MeshMaterial3d(base_trim_mat),
+                            Transform::from_xyz(0.0, 4.10, -3.32)
+                                .with_scale(Vec3::new(5.16, 0.40, 1.12)),
+                        ));
+                        for side in [-1.0_f32, 1.0] {
+                            head.spawn((
+                                Mesh3d(art.block.clone()),
+                                MeshMaterial3d(mmat.hood_brim_ivory.clone()),
+                                Transform::from_xyz(side * 2.40, 1.72, -3.40)
+                                    .with_rotation(Quat::from_rotation_z(side * 0.07))
+                                    .with_scale(Vec3::new(0.64, 3.62, 1.22)),
+                            ));
+                            head.spawn((
+                                Mesh3d(art.ico1.clone()),
+                                MeshMaterial3d(mmat.chibi_face_skin.clone()),
+                                Transform::from_xyz(side * 1.38, 1.36, -3.18)
+                                    .with_scale(Vec3::new(0.92, 0.96, 0.84)),
+                            ));
+                        }
+                        head.spawn((
+                            Mesh3d(art.block.clone()),
+                            MeshMaterial3d(mmat.chibi_face_skin.clone()),
+                            Transform::from_xyz(0.0, 1.72, -2.96)
+                                .with_scale(Vec3::new(4.26, 3.52, 2.04)),
+                        ));
 
-                    for side in [-1.0_f32, 1.0] {
-                        body.spawn((
-                            Mesh3d(art.block.clone()),
-                            MeshMaterial3d(art.eye_dark.clone()),
-                            Transform::from_xyz(side * 1.05, 10.85, -3.66)
-                                .with_scale(Vec3::new(0.68, 0.86, 0.28)),
-                        ));
-                        body.spawn((
-                            Mesh3d(art.block.clone()),
-                            MeshMaterial3d(mmat.eye_catchlight.clone()),
-                            Transform::from_xyz(side * 1.18, 11.08, -3.76)
-                                .with_scale(Vec3::new(0.24, 0.24, 0.16)),
-                            NotShadowCaster,
-                        ));
-                        body.spawn((
-                            Mesh3d(art.block.clone()),
-                            MeshMaterial3d(mmat.hem_chestnut.clone()),
-                            Transform::from_xyz(side * 1.08, 11.66, -3.68)
-                                .with_rotation(Quat::from_rotation_z(-side * 0.12))
-                                .with_scale(Vec3::new(0.98, 0.28, 0.26)),
-                        ));
-                    }
-                    body.spawn((
-                        Mesh3d(art.block.clone()),
-                        MeshMaterial3d(mmat.hem_chestnut.clone()),
-                        Transform::from_xyz(0.0, 9.85, -3.66)
-                            .with_scale(Vec3::new(0.95, 0.34, 0.26)),
-                    ));
+                        for side in [-1.0_f32, 1.0] {
+                            head.spawn((
+                                Mesh3d(art.block.clone()),
+                                MeshMaterial3d(mmat.eye_espresso.clone()),
+                                Transform::from_xyz(side * 1.16, 1.98, -4.06)
+                                    .with_scale(Vec3::new(0.86, 1.08, 0.24)),
+                                NotShadowCaster,
+                            ));
+                            head.spawn((
+                                Mesh3d(art.block.clone()),
+                                MeshMaterial3d(mmat.eye_catchlight.clone()),
+                                Transform::from_xyz(side * 1.30, 2.24, -4.16)
+                                    .with_scale(Vec3::new(0.28, 0.28, 0.14)),
+                                NotShadowCaster,
+                            ));
+                            head.spawn((
+                                Mesh3d(art.block.clone()),
+                                MeshMaterial3d(mmat.cheek_blush.clone()),
+                                Transform::from_xyz(side * 1.62, 1.18, -4.05)
+                                    .with_scale(Vec3::new(0.78, 0.48, 0.22)),
+                                NotShadowCaster,
+                            ));
+                        }
+
+                        head.spawn((
+                            MortalFaceExpr {
+                                mortal: slot,
+                                kind: MortalExprKind::Cheerful,
+                            },
+                            Transform::default(),
+                            Visibility::Inherited,
+                        ))
+                        .with_children(|expr| {
+                            expr.spawn((
+                                Mesh3d(art.block.clone()),
+                                MeshMaterial3d(mmat.eye_espresso.clone()),
+                                Transform::from_xyz(0.0, 0.84, -4.06)
+                                    .with_scale(Vec3::new(0.98, 0.32, 0.22)),
+                                NotShadowCaster,
+                            ));
+                            for side in [-1.0_f32, 1.0] {
+                                expr.spawn((
+                                    Mesh3d(art.block.clone()),
+                                    MeshMaterial3d(mmat.eye_espresso.clone()),
+                                    Transform::from_xyz(side * 0.58, 0.98, -4.06)
+                                        .with_rotation(Quat::from_rotation_z(-side * 0.44))
+                                        .with_scale(Vec3::new(0.48, 0.28, 0.22)),
+                                    NotShadowCaster,
+                                ));
+                                expr.spawn((
+                                    Mesh3d(art.block.clone()),
+                                    MeshMaterial3d(mmat.hem_chestnut.clone()),
+                                    Transform::from_xyz(side * 1.18, 2.86, -4.06)
+                                        .with_rotation(Quat::from_rotation_z(-side * 0.10))
+                                        .with_scale(Vec3::new(0.98, 0.26, 0.22)),
+                                    NotShadowCaster,
+                                ));
+                            }
+                        });
+
+                        head.spawn((
+                            MortalFaceExpr {
+                                mortal: slot,
+                                kind: MortalExprKind::Blessed,
+                            },
+                            Transform::default(),
+                            Visibility::Hidden,
+                        ))
+                        .with_children(|expr| {
+                            expr.spawn((
+                                Mesh3d(art.block.clone()),
+                                MeshMaterial3d(mmat.eye_espresso.clone()),
+                                Transform::from_xyz(0.0, 0.96, -4.06)
+                                    .with_scale(Vec3::new(1.42, 0.34, 0.22)),
+                                NotShadowCaster,
+                            ));
+                            expr.spawn((
+                                Mesh3d(art.block.clone()),
+                                MeshMaterial3d(mmat.happy_mouth_coral.clone()),
+                                Transform::from_xyz(0.0, 0.72, -4.05)
+                                    .with_scale(Vec3::new(1.18, 0.52, 0.22)),
+                                NotShadowCaster,
+                            ));
+                            for side in [-1.0_f32, 1.0] {
+                                expr.spawn((
+                                    Mesh3d(art.block.clone()),
+                                    MeshMaterial3d(mmat.eye_espresso.clone()),
+                                    Transform::from_xyz(side * 0.76, 1.08, -4.06)
+                                        .with_rotation(Quat::from_rotation_z(-side * 0.48))
+                                        .with_scale(Vec3::new(0.52, 0.30, 0.22)),
+                                    NotShadowCaster,
+                                ));
+                                expr.spawn((
+                                    Mesh3d(art.block.clone()),
+                                    MeshMaterial3d(mmat.hem_chestnut.clone()),
+                                    Transform::from_xyz(side * 1.18, 2.96, -4.06)
+                                        .with_rotation(Quat::from_rotation_z(side * 0.18))
+                                        .with_scale(Vec3::new(1.04, 0.28, 0.22)),
+                                    NotShadowCaster,
+                                ));
+                            }
+                        });
+
+                        head.spawn((
+                            MortalFaceExpr {
+                                mortal: slot,
+                                kind: MortalExprKind::Panic,
+                            },
+                            Transform::default(),
+                            Visibility::Hidden,
+                        ))
+                        .with_children(|expr| {
+                            expr.spawn((
+                                Mesh3d(art.block.clone()),
+                                MeshMaterial3d(mmat.eye_espresso.clone()),
+                                Transform::from_xyz(0.0, 0.84, -4.06)
+                                    .with_scale(Vec3::new(0.88, 1.08, 0.24)),
+                                NotShadowCaster,
+                            ));
+                            expr.spawn((
+                                Mesh3d(art.block.clone()),
+                                MeshMaterial3d(mmat.happy_mouth_coral.clone()),
+                                Transform::from_xyz(0.0, 0.78, -4.12)
+                                    .with_scale(Vec3::new(0.46, 0.50, 0.16)),
+                                NotShadowCaster,
+                            ));
+                            for side in [-1.0_f32, 1.0] {
+                                expr.spawn((
+                                    Mesh3d(art.block.clone()),
+                                    MeshMaterial3d(mmat.eye_espresso.clone()),
+                                    Transform::from_xyz(side * 1.16, 2.98, -4.06)
+                                        .with_rotation(Quat::from_rotation_z(-side * 0.38))
+                                        .with_scale(Vec3::new(1.08, 0.30, 0.22)),
+                                    NotShadowCaster,
+                                ));
+                            }
+                        });
+                    });
 
                     body.spawn((
                         MortalIdleArms(slot),
@@ -838,18 +1033,25 @@ pub(crate) fn spawn_mortal_slot(commands: &mut Commands, art: &Art, slot: usize)
                     .with_children(|arms| {
                         for side in [-1.0_f32, 1.0] {
                             arms.spawn((
-                                Mesh3d(mm.sleeve.clone()),
-                                MeshMaterial3d(robe_mat.clone()),
-                                Transform::from_xyz(side * 3.65, 6.4, -0.45).with_rotation(
-                                    Quat::from_euler(EulerRot::XYZ, -0.24, 0.0, side * 0.26),
-                                ),
-                            ));
-                            arms.spawn((
-                                Mesh3d(art.ico1.clone()),
-                                MeshMaterial3d(art.villager_skin.clone()),
-                                Transform::from_xyz(side * 4.15, 4.45, -0.95)
-                                    .with_scale(Vec3::splat(0.88)),
-                            ));
+                                MortalIdleArm { mortal: slot, side },
+                                Transform::from_xyz(side * 3.55, 7.65, -0.25),
+                                Visibility::default(),
+                            ))
+                            .with_children(|arm| {
+                                arm.spawn((
+                                    Mesh3d(mm.sleeve.clone()),
+                                    MeshMaterial3d(robe_mat.clone()),
+                                    Transform::from_xyz(side * 0.15, -1.35, -0.20).with_rotation(
+                                        Quat::from_euler(EulerRot::XYZ, -0.22, 0.0, side * 0.24),
+                                    ),
+                                ));
+                                arm.spawn((
+                                    Mesh3d(art.ico1.clone()),
+                                    MeshMaterial3d(mmat.chibi_face_skin.clone()),
+                                    Transform::from_xyz(side * 0.62, -3.25, -0.68)
+                                        .with_scale(Vec3::splat(0.90)),
+                                ));
+                            });
                         }
                     });
 
@@ -869,7 +1071,7 @@ pub(crate) fn spawn_mortal_slot(commands: &mut Commands, art: &Art, slot: usize)
                             ));
                             cargo.spawn((
                                 Mesh3d(art.ico1.clone()),
-                                MeshMaterial3d(art.villager_skin.clone()),
+                                MeshMaterial3d(mmat.chibi_face_skin.clone()),
                                 Transform::from_xyz(side * 3.42, 1.35, 0.25)
                                     .with_scale(Vec3::splat(0.92)),
                             ));
@@ -1000,10 +1202,33 @@ pub(crate) fn sync_mortal_roots(
     }
 }
 
+type MortalBodyOnly = (
+    Without<MortalBoot>,
+    Without<MortalHead>,
+    Without<MortalIdleArm>,
+);
+type MortalBootOnly = (
+    Without<MortalBody>,
+    Without<MortalHead>,
+    Without<MortalIdleArm>,
+);
+type MortalHeadOnly = (
+    Without<MortalBody>,
+    Without<MortalBoot>,
+    Without<MortalIdleArm>,
+);
+type MortalArmOnly = (
+    Without<MortalBody>,
+    Without<MortalBoot>,
+    Without<MortalHead>,
+);
+
 pub(crate) fn sync_mortal_bodies(
     game: Res<Game<Archipelago>>,
-    mut bodies: Query<(&MortalBody, &mut Transform)>,
-    mut boots: Query<(&MortalBoot, &mut Transform), Without<MortalBody>>,
+    mut bodies: Query<(&MortalBody, &mut Transform), MortalBodyOnly>,
+    mut boots: Query<(&MortalBoot, &mut Transform), MortalBootOnly>,
+    mut heads: Query<(&MortalHead, &mut Transform), MortalHeadOnly>,
+    mut arms: Query<(&MortalIdleArm, &mut Transform), MortalArmOnly>,
 ) {
     let world = &game.world;
     let tick = world.tick;
@@ -1017,19 +1242,33 @@ pub(crate) fn sync_mortal_bodies(
         } else {
             (m.speed / MORTAL_SPEED).clamp(0.0, 1.45)
         };
-        let hop = sin_p.abs() * 1.35 * amp;
-        let roll = cos_p * 0.10 * amp;
-        let squash = 1.0 + 0.035 * (sin_p.abs() - 0.5) * amp;
+        let blessed = m.blessed_ticks > 0;
+        let hop = sin_p.abs() * (if blessed { 1.72 } else { 1.48 }) * amp
+            + if blessed && m.stun_ticks == 0 {
+                0.36
+            } else {
+                0.0
+            };
+        let roll = cos_p * 0.135 * amp;
+        let yaw_twist = sin_p * 0.095 * amp;
+        let squash = 1.0 + 0.042 * (sin_p.abs() - 0.5) * amp;
         let next = if m.stun_ticks > 0 {
             Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, 0.58, 0.0, 0.30))
         } else if m.dash_ticks > 0 {
             Transform::from_xyz(0.0, hop * 1.15, 0.0)
-                .with_rotation(Quat::from_euler(EulerRot::XYZ, -0.62, 0.0, roll))
+                .with_rotation(Quat::from_euler(EulerRot::XYZ, -0.62, yaw_twist, roll))
                 .with_scale(Vec3::new(0.90, 0.92, 1.22))
         } else {
-            let lean = -0.08 * amp;
+            let base_lean = if m.carrying.is_some() {
+                -0.15
+            } else if blessed {
+                -0.11
+            } else {
+                -0.21
+            };
+            let lean = base_lean * amp + if blessed { 0.05 } else { 0.0 };
             Transform::from_xyz(0.0, hop, 0.0)
-                .with_rotation(Quat::from_euler(EulerRot::XYZ, lean, 0.0, roll))
+                .with_rotation(Quat::from_euler(EulerRot::YXZ, yaw_twist, lean, roll))
                 .with_scale(Vec3::new(1.0 / squash.sqrt(), squash, 1.0 / squash.sqrt()))
         };
         at.set_if_neq(next);
@@ -1046,14 +1285,85 @@ pub(crate) fn sync_mortal_bodies(
             (m.speed / MORTAL_SPEED).clamp(0.0, 1.5)
         };
         let stride = boot.side * sin_p * amp;
-        let z_off = -0.35 - 1.15 * stride;
-        let y_off = 0.72 + 0.45 * stride.max(0.0);
-        let pitch = -0.32 * stride;
+        let z_off = -0.35 - 1.35 * stride;
+        let y_off = 0.72 + 0.55 * stride.max(0.0);
+        let pitch = -0.38 * stride;
         at.set_if_neq(
             Transform::from_xyz(boot.side * 1.65, y_off, z_off)
                 .with_rotation(Quat::from_rotation_x(pitch))
                 .with_scale(Vec3::new(1.65, 1.45, 2.55)),
         );
+    }
+
+    for (head, mut at) in &mut heads {
+        let Some(m) = world.mortals.get(head.0) else {
+            continue;
+        };
+        let (sin_p, cos_p) = ops::sin_cos(tick as f32 * 0.42 + head.0 as f32 * 1.618);
+        let in_smite = m.stun_ticks == 0
+            && world.smites.iter().any(|s| {
+                s.telegraph_left > 0 && s.pos.distance(m.pos) <= SMITE_RADIUS + MORTAL_RADIUS
+            });
+        let next = if m.stun_ticks > 0 {
+            Transform::from_xyz(0.0, 9.12, 0.0).with_rotation(Quat::from_euler(
+                EulerRot::YXZ,
+                0.18 * sin_p,
+                -0.10,
+                0.14,
+            ))
+        } else if in_smite {
+            let (jit_s, jit_c) = ops::sin_cos(tick as f32 * 1.25 + head.0 as f32 * 2.1);
+            Transform::from_xyz(0.0, 9.18, 0.0).with_rotation(Quat::from_euler(
+                EulerRot::YXZ,
+                0.24 * jit_s,
+                0.22 + 0.06 * jit_c,
+                0.10 * jit_c,
+            ))
+        } else {
+            let amp = (m.speed / MORTAL_SPEED).clamp(0.0, 1.45);
+            let look_yaw = 0.16 * cos_p * amp + 0.08 * ((head.0 % 3) as f32 - 1.0);
+            let sun_tilt = if m.dash_ticks > 0 {
+                0.38
+            } else if m.blessed_ticks > 0 {
+                0.22 + 0.04 * sin_p.abs()
+            } else {
+                0.16 + 0.05 * amp
+            };
+            Transform::from_xyz(0.0, 9.12, 0.0).with_rotation(Quat::from_euler(
+                EulerRot::YXZ,
+                look_yaw,
+                sun_tilt,
+                -0.06 * cos_p * amp,
+            ))
+        };
+        at.set_if_neq(next);
+    }
+
+    for (arm, mut at) in &mut arms {
+        let Some(m) = world.mortals.get(arm.mortal) else {
+            continue;
+        };
+        let (sin_p, cos_p) = ops::sin_cos(tick as f32 * 0.42 + arm.mortal as f32 * 1.618);
+        let in_smite = m.stun_ticks == 0
+            && world.smites.iter().any(|s| {
+                s.telegraph_left > 0 && s.pos.distance(m.pos) <= SMITE_RADIUS + MORTAL_RADIUS
+            });
+        let rot = if m.stun_ticks > 0 {
+            Quat::from_euler(EulerRot::XYZ, 0.35, 0.0, arm.side * 0.48)
+        } else if in_smite {
+            let wave = ops::sin_cos(tick as f32 * 1.35 + arm.side * 1.2).0;
+            Quat::from_euler(EulerRot::XYZ, 2.35 + 0.32 * wave, 0.0, arm.side * 0.45)
+        } else if m.blessed_ticks > 0 && m.dash_ticks == 0 {
+            let cheer = 0.24 * sin_p * arm.side + 0.14 * cos_p;
+            Quat::from_euler(EulerRot::XYZ, 2.05 + cheer, 0.0, arm.side * 0.42)
+        } else if m.dash_ticks > 0 {
+            Quat::from_euler(EulerRot::XYZ, -0.88, 0.0, arm.side * 0.34)
+        } else {
+            let amp = (m.speed / MORTAL_SPEED).clamp(0.0, 1.45);
+            let swing = -arm.side * sin_p * 0.72 * amp;
+            Quat::from_euler(EulerRot::XYZ, swing, 0.0, arm.side * (0.14 + 0.08 * amp))
+        };
+        at.set_if_neq(Transform::from_xyz(arm.side * 3.55, 7.65, -0.25).with_rotation(rot));
     }
 }
 
@@ -1141,10 +1451,13 @@ pub(crate) fn sync_mortal_bless_rings(
     }
 }
 
+type MortalExprFilter = (Without<MortalDashRig>, Without<MortalPanicBadge>);
+
 pub(crate) fn sync_mortal_dash_and_panic(
     game: Res<Game<Archipelago>>,
     mut dashes: Query<(&MortalDashRig, &mut Transform, &mut Visibility), Without<MortalPanicBadge>>,
     mut panics: Query<(&MortalPanicBadge, &mut Transform, &mut Visibility), Without<MortalDashRig>>,
+    mut exprs: Query<(&MortalFaceExpr, &mut Visibility), MortalExprFilter>,
 ) {
     let world = &game.world;
     let tick = world.tick;
@@ -1187,6 +1500,31 @@ pub(crate) fn sync_mortal_dash_and_panic(
                 shown.set_if_neq(Visibility::Hidden);
             }
         }
+    }
+
+    for (expr, mut shown) in &mut exprs {
+        let active_kind = match world.mortals.get(expr.mortal) {
+            Some(m) => {
+                let in_smite = m.stun_ticks > 0
+                    || world.smites.iter().any(|s| {
+                        s.telegraph_left > 0
+                            && s.pos.distance(m.pos) <= SMITE_RADIUS + MORTAL_RADIUS
+                    });
+                if in_smite {
+                    MortalExprKind::Panic
+                } else if m.blessed_ticks > 0 {
+                    MortalExprKind::Blessed
+                } else {
+                    MortalExprKind::Cheerful
+                }
+            }
+            None => MortalExprKind::Cheerful,
+        };
+        shown.set_if_neq(if expr.kind == active_kind {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
     }
 }
 

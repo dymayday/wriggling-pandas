@@ -59,7 +59,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         @if(VERTEX_UVS_A) {
             uv = in.uv;
         }
-        var base_col = vec4<f32>(1.0, 0.2, 0.2, 0.10);
+        var base_col = vec4<f32>(1.0, 0.02, 0.004, 0.10);
         @if(VERTEX_COLORS) {
             base_col = in.color;
         }
@@ -68,8 +68,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let crackle = fbm2(vec2<f32>(uv.x * 12.0 + sin(uv.y * 6.0 - t), uv.y * 5.2 + t * 1.5));
         let rib = pow(0.5 + 0.5 * cos(az * 11.0 - crackle * 2.6 + t * 1.1), 2.8);
         let v_ground = smoothstep(0.75, 0.02, uv.y) * smoothstep(0.0, 0.03, uv.y);
-        let deep_blood = vec3<f32>(5.6, 0.03, 0.06);
-        let hot_crimson = vec3<f32>(11.0, 0.09, 0.14);
+        let deep_blood = vec3<f32>(2.05, 0.008, 0.0);
+        let hot_crimson = vec3<f32>(3.05, 0.015, 0.0);
         let flare_col = mix(deep_blood, hot_crimson, clamp(0.65 * rib + 0.35 * v_ground, 0.0, 1.0));
         let alpha = clamp(
             base_col.a * edge_feather * v_ground * (0.45 + 0.75 * rib) * sun_and_bridge.w,

@@ -17,10 +17,10 @@ use crate::gods::archipelago::{
     TOTEM_RADIUS, TOTEM_RING_RADIUS, bridge_arch_y, bridge_half_width, surface_y, totem_axes,
 };
 use crate::gods::environment::{
-    EnvironmentArt, PANTHEON_ARC_BASE_Y, PANTHEON_ARC_RISE_Y, SharedEnvKit,
-    arched_stone_bridge_mesh, init_environment_art, spawn_arched_stone_bridge,
-    spawn_outer_ring_walkways_and_orchards, spawn_pantheon_sky_bridge,
-    spawn_plaza_embankments_and_cliffs,
+    EnvironmentArt, PANTHEON_ARC_BASE_Y, PANTHEON_ARC_RISE_Y, PANTHEON_ARC_X_RADIUS,
+    PANTHEON_ARC_Z_CENTER, PANTHEON_ARC_Z_RADIUS, SharedEnvKit, arched_stone_bridge_mesh,
+    init_environment_art, spawn_arched_stone_bridge, spawn_outer_ring_walkways_and_orchards,
+    spawn_pantheon_sky_bridge, spawn_plaza_embankments_and_cliffs,
 };
 use crate::gods::miracles::{
     BlessingVfx, MiracleAssets, SmiteVfx, blessing_density, init_miracle_assets,
@@ -53,9 +53,9 @@ use crate::gods::water::{
 use crate::rings::RING_COLORS;
 use crate::world::WORLD_SIZE;
 
-const EYE: Vec3 = Vec3::new(0.0, 310.0, 1086.0);
-const AIM: Vec3 = Vec3::new(0.0, 43.2, -34.0);
-const FIELD_OF_VIEW: f32 = 20.6_f32.to_radians();
+const EYE: Vec3 = Vec3::new(0.0, 288.0, 1012.0);
+const AIM: Vec3 = Vec3::new(0.0, 18.0, -30.0);
+const FIELD_OF_VIEW: f32 = 20.2_f32.to_radians();
 const FAR: f32 = 6800.0;
 
 const SKY: Color = Color::srgb_u8(56, 128, 224);
@@ -65,9 +65,9 @@ const SKY_BOUNCE_LIGHT: f32 = 2850.0;
 const LIGHT_WAY: Vec3 = Vec3::new(0.58, -0.72, -0.38);
 const FILL_LIGHT_WAY: Vec3 = Vec3::new(-0.62, -0.22, 0.75);
 
-const SHADOW_MIN_DISTANCE: f32 = 560.0;
-const SHADOW_FIRST_BOUND: f32 = 1120.0;
-const SHADOW_MAX_DISTANCE: f32 = 1580.0;
+const SHADOW_MIN_DISTANCE: f32 = 520.0;
+const SHADOW_FIRST_BOUND: f32 = 1040.0;
+const SHADOW_MAX_DISTANCE: f32 = 1480.0;
 
 const HALO_OUTER_RADIUS: f32 = 32.2;
 const HALO_CENTER_OFFSET: Vec3 = Vec3::new(0.0, 11.2, -2.6);
@@ -80,7 +80,7 @@ const RETICLE_MAX_VISIBLE_RADIUS: f32 = 11.2;
 pub(crate) const SACRIFICE_PULSE_TICKS: u32 = 26;
 const MORTAL_ANGEL_HALO_Y: f32 = 22.25;
 
-const WATERFALL_DEGS: [f32; 5] = [196.0, 220.0, 246.0, 272.0, 294.0];
+const WATERFALL_DEGS: [f32; 5] = [196.0, 220.0, 246.0, 270.5, 290.5];
 
 type Rgb = (u8, u8, u8);
 
@@ -691,8 +691,8 @@ pub(crate) fn pantheon_throne_pose(rank: usize, deity_count: usize) -> (Vec3, Qu
         .to_radians();
     let ang = u * half_span;
     let (sin_a, cos_a) = ops::sin_cos(ang);
-    let x = 328.0 * sin_a;
-    let z = -62.0 - 260.0 * cos_a;
+    let x = PANTHEON_ARC_X_RADIUS * sin_a;
+    let z = PANTHEON_ARC_Z_CENTER - PANTHEON_ARC_Z_RADIUS * cos_a;
     let y_base = PANTHEON_ARC_BASE_Y + PANTHEON_ARC_RISE_Y * ops::powf(cos_a.max(0.0), 1.35);
     let pod_scale = 8.0 / deity_count.max(8) as f32;
     let rot = Quat::from_rotation_y(-0.18 * ang);
@@ -751,31 +751,58 @@ fn meadow_color_at(x: f32, z: f32, r_inner: f32, r_outer: f32) -> [f32; 4] {
         raw_theta
     };
 
-    let patch_a = ops::sin_cos(x * 0.052 + z * 0.044).0 * ops::sin_cos(x * 0.038 - z * 0.062).1;
-    let patch_b = ops::sin_cos(theta * 8.0 + 0.35).0;
-    let patch_c = ops::sin_cos(x * 0.115 - z * 0.094 + 1.1).0;
-    let patch_d = ops::sin_cos(x * 0.082 + z * 0.076 - 0.7).1;
-    let dapple = ops::sin_cos(x * 0.21 + z * 0.18).0 * 0.5 + 0.5;
+    let sector_span = TAU / 8.0;
+    let sector_frac = (theta / sector_span).fract();
+    let sector_8 = (theta / sector_span + 0.5).fract() - 0.5;
+    let across_8 = r * (sector_8 * sector_span).abs();
 
-    let sector_frac = (theta / (TAU / 8.0)).fract();
-    let sector_8 = (theta / (TAU / 8.0) + 0.5).fract() - 0.5;
-    let across_8 = r * (sector_8 * (TAU / 8.0)).abs();
+    let mid_ang = (sector_frac - 0.5) * sector_span;
+    let (sin_m, cos_m) = ops::sin_cos(mid_ang);
+    let lx = -r * sin_m;
+    let lz = 198.0 - r * cos_m;
 
-    let orchard_ang = (sector_frac - 0.5).abs();
-    let orchard_grove = (1.0 - smoothstep01((orchard_ang - 0.18) / 0.16))
-        * (1.0 - smoothstep01(((r - 202.0).abs() - 16.0) / 18.0));
+    let mut canopy_shade = 0.0_f32;
+    for &(tx, tz, tr) in &[
+        (-16.0_f32, -14.5_f32, 11.4_f32),
+        (16.5, -11.0, 10.4),
+        (2.0, 12.5, 9.2),
+        (-31.5, 6.5, 8.2),
+        (32.0, 8.5, 8.0),
+    ] {
+        let d = (lx - tx).hypot(lz - tz);
+        let pool = 1.0 - smoothstep01((d - tr * 0.58) / (tr * 0.52));
+        canopy_shade = canopy_shade.max(pool);
+    }
 
-    let bridgehead_sun = (1.0 - smoothstep01((across_8 - 11.0) / 26.0))
-        * (1.0 - smoothstep01((radial_t - 0.38) / 0.30));
+    let mut shrub_shade = 0.0_f32;
+    for &(sx, sz, sr) in &[
+        (-9.5_f32, 18.0_f32, 5.2_f32),
+        (10.5, 16.5, 5.2),
+        (-20.0, 3.5, 5.2),
+        (19.5, 5.0, 5.2),
+        (-31.0, 33.0, 5.0),
+        (30.5, 32.0, 5.0),
+        (-34.0, 24.5, 4.8),
+        (33.5, 22.5, 4.8),
+        (-29.5, -11.5, 4.6),
+        (30.5, -10.5, 4.6),
+    ] {
+        let d = (lx - sx).hypot(lz - sz);
+        let pool = 1.0 - smoothstep01((d - sr * 0.45) / (sr * 0.65));
+        shrub_shade = shrub_shade.max(pool);
+    }
+
+    let bridgehead_sun = (1.0 - smoothstep01((across_8 - 12.0) / 24.0))
+        * (1.0 - smoothstep01((radial_t - 0.36) / 0.28));
 
     let prom_r = TOTEM_RING_RADIUS - 24.0 * ops::sin_cos(std::f32::consts::PI * sector_frac).0;
     let prom_dist = (r - prom_r).abs();
-    let prom_sun = (1.0 - smoothstep01((prom_dist - 4.0) / 11.0)) * 0.45;
-    let prom_wear = (1.0 - smoothstep01((prom_dist - 2.2) / 3.8)) * 0.56;
+    let prom_sun = (1.0 - smoothstep01((prom_dist - 4.5) / 10.0)) * 0.42;
+    let prom_wear = (1.0 - smoothstep01((prom_dist - 2.2) / 3.6)) * 0.54;
 
-    let cliff_rim_moss = smoothstep01((radial_t - 0.64) / 0.32);
+    let cliff_rim_moss = smoothstep01((radial_t - 0.80) / 0.19);
     let canal_verge = if r_inner > 1.0 {
-        smoothstep01((0.14 - radial_t) / 0.14) * (1.0 - bridgehead_sun * 0.72)
+        smoothstep01((0.10 - radial_t) / 0.10) * (1.0 - bridgehead_sun * 0.78)
     } else {
         0.0
     };
@@ -783,37 +810,34 @@ fn meadow_color_at(x: f32, z: f32, r_inner: f32, r_outer: f32) -> [f32; 4] {
     let shrine_dx = r - TOTEM_RING_RADIUS;
     let shrine_dist = shrine_dx.hypot(across_8);
     let path_wear = if r <= TOTEM_RING_RADIUS + 4.0 {
-        (1.0 - smoothstep01((across_8 - 3.6) / 6.2)) * 0.84
+        (1.0 - smoothstep01((across_8 - 3.6) / 5.8)) * 0.86
     } else {
         0.0
     };
-    let shrine_apron = (1.0 - smoothstep01((shrine_dist - 19.5) / 8.5)) * 0.94;
-    let shrine_border = (1.0 - ((shrine_dist - 22.5).abs() / 3.2).min(1.0)) * 0.55;
+    let shrine_apron = (1.0 - smoothstep01((shrine_dist - 19.5) / 7.5)) * 0.94;
+    let shrine_border = (1.0 - ((shrine_dist - 22.5).abs() / 3.0).min(1.0)) * 0.55;
     let wear = path_wear.max(shrine_apron).max(prom_wear);
 
-    let sunlit_chartreuse = Vec3::new(0.565, 0.855, 0.088);
-    let warm_clover_gold = Vec3::new(0.465, 0.775, 0.068);
-    let meadow_emerald = Vec3::new(0.076, 0.475, 0.082);
-    let cool_jade_turf = Vec3::new(0.015, 0.195, 0.072);
-    let deep_cliff_moss = Vec3::new(0.010, 0.125, 0.048);
+    let sunlit_emerald_clearing = Vec3::new(0.285, 0.725, 0.112);
+    let crisp_meadow_emerald = Vec3::new(0.182, 0.615, 0.098);
+    let localized_canopy_moss = Vec3::new(0.028, 0.235, 0.062);
+    let deep_cliff_rim_moss = Vec3::new(0.022, 0.185, 0.052);
     let warm_sand_apron = Vec3::new(0.640, 0.460, 0.248);
     let apron_trim_earth = Vec3::new(0.390, 0.265, 0.140);
 
-    let organic_sun =
-        (0.36 + 0.52 * patch_a + 0.16 * patch_b + 0.26 * patch_c + 0.18 * patch_d).clamp(0.0, 1.0);
-    let sun_patch = smoothstep01((organic_sun - 0.28) / 0.36) * (1.0 - 0.82 * orchard_grove);
-    let sun_total = (sun_patch * 0.86 + bridgehead_sun * 0.90 + prom_sun).clamp(0.0, 1.0);
-    let meadow_shade_pocket = smoothstep01((0.34 - organic_sun) / 0.28) * 0.58;
-    let grove_shade =
-        (orchard_grove * 0.94 + meadow_shade_pocket + (1.0 - dapple) * 0.32).clamp(0.0, 1.0);
+    let clearing_sun =
+        (0.32 * (1.0 - radial_t * 0.55) + bridgehead_sun * 0.55 + prom_sun).clamp(0.0, 0.92);
+    let localized_shade = (canopy_shade * 0.92).max(shrub_shade * 0.76);
 
-    let sun_tint = warm_clover_gold.lerp(sunlit_chartreuse, dapple);
-    let grass = meadow_emerald
-        .lerp(cool_jade_turf, grove_shade)
-        .lerp(sun_tint, sun_total)
+    let grass = crisp_meadow_emerald
         .lerp(
-            deep_cliff_moss,
-            (cliff_rim_moss * 0.86 + canal_verge * 0.44).clamp(0.0, 0.90),
+            sunlit_emerald_clearing,
+            clearing_sun * (1.0 - localized_shade),
+        )
+        .lerp(localized_canopy_moss, localized_shade)
+        .lerp(
+            deep_cliff_rim_moss,
+            (cliff_rim_moss * 0.88 + canal_verge * 0.36).clamp(0.0, 0.90),
         );
 
     let earth = warm_sand_apron.lerp(apron_trim_earth, shrine_border);
@@ -958,15 +982,16 @@ fn setup(
         Transform::default().looking_to(FILL_LIGHT_WAY, Vec3::Y),
     ));
     for &(px, py, pz) in &[
-        (-215.0_f32, 118.0_f32, -152.0_f32),
-        (0.0, 132.0, -236.0),
-        (215.0, 118.0, -152.0),
+        (-246.0_f32, 86.0_f32, -135.0_f32),
+        (-86.0, 98.0, -218.0),
+        (86.0, 98.0, -218.0),
+        (246.0, 86.0, -135.0),
     ] {
         commands.spawn((
             PointLight {
-                color: Color::srgb(1.0, 0.86, 0.56),
-                intensity: 38_000_000.0,
-                range: 250.0,
+                color: Color::srgb(1.0, 0.88, 0.60),
+                intensity: 44_000_000.0,
+                range: 275.0,
                 radius: 8.0,
                 shadow_maps_enabled: false,
                 ..default()
@@ -1083,7 +1108,13 @@ fn setup(
     });
     art.marble_stone = matte_material(&mut materials, 244, 238, 230, 0.46);
     art.jade_leaf = matte_material(&mut materials, 44, 196, 84, 0.52);
-    art.villager_skin = matte_material(&mut materials, 228, 174, 134, 0.68);
+    art.villager_skin = materials.add(StandardMaterial {
+        base_color: Color::srgb_u8(255, 220, 184),
+        emissive: LinearRgba::rgb(0.28, 0.17, 0.10),
+        perceptual_roughness: 0.52,
+        reflectance: 0.28,
+        ..default()
+    });
     art.villager_boot = matte_material(&mut materials, 68, 38, 22, 0.82);
     art.eye_dark = matte_material(&mut materials, 22, 16, 18, 0.35);
     art.wild_fruit = materials.add(StandardMaterial {
@@ -1118,8 +1149,8 @@ fn setup(
         ..default()
     });
     art.smite_danger_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb_u8(236, 6, 18),
-        emissive: LinearRgba::rgb(13.0, 0.12, 0.18),
+        base_color: Color::LinearRgba(LinearRgba::new(2.38, 0.014, 0.0, 1.0)),
+        unlit: true,
         double_sided: true,
         cull_mode: None,
         ..default()
@@ -1213,8 +1244,8 @@ fn spawn_static_archipelago(
             ARENA_RADIUS,
             0.0,
             -3.0,
-            56,
-            240,
+            76,
+            320,
         ))),
         MeshMaterial3d(meadow_turf),
     ));
@@ -3734,9 +3765,9 @@ mod tests {
         let radials: [Vec2; 8] = std::array::from_fn(|d| totem_axes(d, 8).1);
         let tangents: [Vec2; 8] = std::array::from_fn(|d| totem_axes(d, 8).2);
         let pantheon_lens = Some((
-            Vec3::new(0.0, 258.0, 580.0),
-            Vec3::new(0.0, 96.0, -250.0),
-            24.5_f32.to_radians(),
+            Vec3::new(0.0, 206.0, 498.0),
+            Vec3::new(0.0, 64.0, -238.0),
+            23.6_f32.to_radians(),
         ));
         let plaza_shrine_lens = Some((
             Vec3::new(-118.0, 236.0, 545.0),
@@ -4090,10 +4121,10 @@ mod tests {
                         }
 
                         for (idx, offset) in [
-                            (4, Vec2::new(-27.0, -18.0)),
-                            (5, Vec2::new(26.0, -19.0)),
-                            (6, Vec2::new(-24.0, 24.0)),
-                            (7, Vec2::new(25.0, 22.0)),
+                            (4, Vec2::new(-48.0, 4.0)),
+                            (5, Vec2::new(48.0, 6.0)),
+                            (6, Vec2::new(-34.0, 36.0)),
+                            (7, Vec2::new(36.0, 34.0)),
                         ] {
                             let pos = bolt_pos + offset;
                             stage_mortal(&mut world, idx, pos, pos + offset, 0.0, None);
@@ -4126,8 +4157,15 @@ mod tests {
                             } else {
                                 centre + Vec2::new(r_ring * ca, r_ring * sa)
                             };
-                            if pos.distance(bolt_pos) < 46.0 {
-                                pos = centre + Vec2::new(8.0, 68.0 + (slot % 5) as f32 * 6.0);
+                            let in_front_sightline = (pos.x - bolt_pos.x).abs() < 48.0
+                                && pos.y < bolt_pos.y + 12.0
+                                && pos.y > bolt_pos.y - 68.0;
+                            if pos.distance(bolt_pos) < 56.0 || in_front_sightline {
+                                pos = centre
+                                    + Vec2::new(
+                                        24.0 + (slot % 6) as f32 * 10.0,
+                                        58.0 + (slot % 4) as f32 * 8.0,
+                                    );
                             }
                             let carry = match slot % 4 {
                                 0 => Some(FruitOrigin::Blessed(bd)),
@@ -4261,9 +4299,9 @@ mod tests {
                         world.fruits.retain(|f| f.pos.distance(fg_bolt) > 42.0);
 
                         for (idx, offset) in [
-                            (6, Vec2::new(-26.0, -19.0)),
-                            (7, Vec2::new(27.0, -16.0)),
-                            (8, Vec2::new(8.0, 27.0)),
+                            (6, Vec2::new(-46.0, 2.0)),
+                            (7, Vec2::new(45.0, 4.0)),
+                            (8, Vec2::new(10.0, 44.0)),
                         ] {
                             let pos = fg_bolt + offset;
                             stage_mortal(&mut world, idx, pos, pos + offset, 0.0, None);

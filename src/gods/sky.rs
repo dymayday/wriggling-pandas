@@ -24,7 +24,7 @@ pub(crate) struct SkyDomeMaterial {
 impl Default for SkyDomeMaterial {
     fn default() -> Self {
         Self {
-            sun_params: Vec4::new(0.0, -0.0865, -0.9962, 1.0),
+            sun_params: Vec4::new(0.0, -0.1130, -0.9936, 1.0),
         }
     }
 }
@@ -104,9 +104,9 @@ pub(crate) fn cloud_puff_is_sightline_safe(eye: Vec3, far: f32, pos: Vec3, reach
             let ang = (sample as f32 * 7.8).to_radians();
             let (s, c) = ops::sin_cos(ang);
             let arc_pt = Vec3::new(
-                328.0 * s,
-                86.0 + 36.0 * ops::powf(c.max(0.0), 1.35),
-                -62.0 - 260.0 * c,
+                290.0 * s,
+                54.0 + 23.0 * ops::powf(c.max(0.0), 1.35),
+                -50.0 - 246.0 * c,
             );
             let deity_crown = arc_pt + Vec3::Y * 14.0;
             let t = ((deity_crown - eye).dot(seg) / len2).clamp(0.0, 1.0);
@@ -120,7 +120,7 @@ pub(crate) fn cloud_puff_is_sightline_safe(eye: Vec3, far: f32, pos: Vec3, reach
                 return false;
             }
         }
-        if ray_point_distance(eye, pos, Vec3::new(0.0, 92.0, -1620.0)) <= 136.0 + reach {
+        if ray_point_distance(eye, pos, Vec3::new(0.0, -10.0, -1620.0)) <= 136.0 + reach {
             return false;
         }
     }
@@ -601,7 +601,7 @@ fn spawn_celestial_citadel(
             .build(),
     ));
 
-    let origin = Vec3::new(0.0, 68.0, -1620.0);
+    let origin = Vec3::new(0.0, -32.0, -1620.0);
     commands
         .spawn((
             CelestialCitadel,
