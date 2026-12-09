@@ -5,6 +5,9 @@ use bevy::prelude::*;
 
 use self::space::{ABYSS, EYE, FAR, FIELD_OF_VIEW, FOG_END, FOG_START, NEAR};
 
+mod layout;
+#[cfg(test)]
+pub(super) mod samples;
 mod space;
 
 /// The `minds` mode's look, in 3D.
