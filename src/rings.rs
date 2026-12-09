@@ -6,6 +6,8 @@ use crate::world::World;
 
 /// Above every mode's drawing.
 const RING_Z: f32 = 7.0;
+/// Gold, silver, bronze.
+pub const RING_COLORS: [(u8, u8, u8); 3] = [(255, 205, 40), (236, 238, 245), (214, 130, 60)];
 
 pub fn plugin<W: World>(app: &mut App) {
     app.init_resource::<RingArt>()
@@ -35,8 +37,7 @@ fn setup<W: World>(
     mut materials: ResMut<Assets<ColorMaterial>>,
 ) {
     art.mesh = meshes.add(Annulus::new(1.7, 2.1));
-    art.colors = [(255, 205, 40), (236, 238, 245), (214, 130, 60)]
-        .map(|(r, g, b)| materials.add(Color::srgb_u8(r, g, b)));
+    art.colors = RING_COLORS.map(|(r, g, b)| materials.add(Color::srgb_u8(r, g, b)));
 }
 
 /// Rings each side's three best-scoring specimens; a rank nobody holds yet shows no ring.

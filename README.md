@@ -6,7 +6,7 @@ The project aims at improving my skills in Rust and in game dev just for fun.
 
 The actual videogame is intended to be played by the A.I. engine ([fluffy-penguin](https://github.com/dymayday/fluffy-penguin)), an artificial neural network combined with a genetic algorithm.
 
-It is one program with three modes, three games the same engine learns to play. In each, every
+It is one program with four modes, four games the same engine learns to play. In each, every
 actor is flown by a small neural network from the engine, and the engine tunes and reshapes
 those networks round after round.
 
@@ -24,6 +24,16 @@ hunter scores for each catch, then digests for a moment: its belly shows orange 
 catch. A prey inside a coral clump can be neither seen nor caught, and a hunter cannot swim in.
 Hunters are faster in a straight line; prey turn much tighter.
 
+**sumo**: forty bumper bots on a round stone platform in the sky. A round is cut into bouts.
+In each, the platform starts whole and shrinks from its rim in; a bot whose centre passes the
+rim falls and is out until the next bout, and the bout ends when at most one bot still stands.
+Two bots that meet are thrown apart, never slower than a fixed kick however gently they
+touched, so a crowd that keeps pushing cannot pile up and stand still. A bot can brace: it then
+cannot drive, brakes harder and weighs twice as much in a collision. A bot scores for each
+knockout (a rival that falls within moments of its hit; the knockout goes to the last bot to
+hit that rival, if it still stands), for the share of each bout it stood and for being the last
+one standing. Its score is the average of that per bout.
+
 ## Requirements
 
 - [Rust](https://rustup.rs/).
@@ -37,6 +47,7 @@ Hunters are faster in a straight line; prey turn much tighter.
 cargo run --release -- fighter   # the pandas
 cargo run --release -- bees      # the bees
 cargo run --release -- reef      # the reef
+cargo run --release -- sumo      # the bumper bots
 ```
 
 With no word, `cargo run --release` starts the fighters. Any other word prints the modes and
@@ -78,9 +89,10 @@ The same in every mode:
 - `P`: screenshot to `tmp/screenshot.png`
 - `?`: show or hide the controls panel
 
-The three best-scoring pandas or bees of the round wear a gold, a silver and a bronze ring, and
-the HUD gives their specimen numbers and scores; one whose score is not above zero wears none. A
-specimen's number is the one `R` gives its brain's file.
+The three best-scoring pandas, bees or bots of the round wear a gold, a silver and a bronze
+ring, and the HUD gives their specimen numbers and scores; one whose score is not above zero
+wears none. A bot's ring hides while the bot is off the platform. A specimen's number is the
+one `R` gives its brain's file.
 
 The reef shows all of this once per group. Its HUD has two blocks under the generation line:
 the plankton eaten this round and in the best round with the top three prey, then the prey
@@ -95,17 +107,18 @@ population with their children, each one structural change away; the population 
 
 ## Saves
 
-Saves are per mode, in `tmp/save/<mode>/`: `tmp/save/fighter/`, `tmp/save/bees/` and
-`tmp/save/reef/`. A fighter or bee save is one file. A reef save is one folder, holding
-`prey.bc` and `hunters.bc`; `L` loads both or nothing. Saves of the old fighter game (before
-the modes) are not loaded.
+Saves are per mode, in `tmp/save/<mode>/`: `tmp/save/fighter/`, `tmp/save/bees/`,
+`tmp/save/reef/` and `tmp/save/sumo/`. A fighter, bee or sumo save is one file. A reef save is
+one folder, holding `prey.bc` and `hunters.bc`; `L` loads both or nothing. Saves of the old
+fighter game (before the modes) are not loaded.
 
 ## Tests
 
 ```bash
-cargo test --release                                            # the rules, the senses, the loop, the app
-cargo test --release learning_check -- --ignored --nocapture    # the bees' learning check: trains 300 rounds, minutes
-cargo test --release learning_report -- --ignored --nocapture   # the reef's learning report: minutes too
+cargo test --release                                                  # the rules, the senses, the loop, the app
+cargo test --release learning_check -- --ignored --nocapture          # the bees' learning check: trains 300 rounds, minutes
+cargo test --release learning_report -- --ignored --nocapture         # the reef's learning report: minutes too
+cargo test --release sumo_training_report -- --ignored --nocapture    # the sumo training report: minutes too
 ```
 
 The learning check trains a fresh swarm and asserts that late rounds deliver nectar, drink and
@@ -116,6 +129,11 @@ The learning report trains fresh prey and hunters against each other and prints,
 round, what the prey ate, how often they were caught, how long they hid and what the hunters
 caught. It then compares the first and the last round's fish against fixed opponents. It asserts
 only that the prey learn to feed: in an arms race nothing else is promised on a given run.
+
+The training report trains fresh bots for 300 rounds and prints, round by round, the lone falls
+and the knockouts per bout, how fast the standing bots move in the second half of a bout and
+the share of their bouts the bots stood. It then sums up the first and the last 30 rounds, and
+asserts only that the bots stand a larger share of their bouts in the last than in the first.
 
 ## Pictures without a hand on the keyboard
 
