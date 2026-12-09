@@ -41,13 +41,13 @@ use crate::game::Game;
 use crate::rings::RING_COLORS;
 use crate::world::World;
 
-pub const EYE: Vec3 = Vec3::new(46.0, 168.0, 568.0);
-pub const AIM: Vec3 = Vec3::new(-6.0, -4.0, 0.0);
-pub const FIELD_OF_VIEW: f32 = 53.0_f32.to_radians();
+pub const EYE: Vec3 = Vec3::new(178.0, 66.0, 594.0);
+pub const AIM: Vec3 = Vec3::new(-22.0, -6.0, 0.0);
+pub const FIELD_OF_VIEW: f32 = 52.0_f32.to_radians();
 pub const FAR: f32 = 6000.0;
 
-const STARTER_VISUAL_SCALE: f32 = 1.45;
-const EVOLVED_VISUAL_SCALE: f32 = 1.98;
+const STARTER_VISUAL_SCALE: f32 = 1.35;
+const EVOLVED_VISUAL_SCALE: f32 = 1.78;
 const MIN_ZOOM: f32 = 0.35;
 const MAX_ZOOM: f32 = 1.65;
 const ZOOM_PER_LINE: f32 = 1.12;
@@ -134,7 +134,6 @@ pub fn plugin(app: &mut App) {
                     sync_hiddens,
                     sync_struts,
                     sync_gyros,
-                    sync_thrusters,
                     sync_muzzle_flashes,
                     sync_damage_smoke,
                     sync_damage_sparks,
@@ -143,6 +142,7 @@ pub fn plugin(app: &mut App) {
                 sync_bolts,
                 (steer_camera, sync_interactive_camera, sync_bench_camera).chain(),
                 (
+                    sync_thrusters,
                     sync_vfx_flashes,
                     sync_vfx_waves,
                     sync_vfx_shards,
@@ -1056,18 +1056,18 @@ fn setup(
     });
     art.flash_absorb = hdr_add_mat(
         &mut materials,
-        Color::srgba_u8(150, 248, 255, 245),
-        LinearRgba::rgb(6.5, 18.0, 22.0),
+        Color::srgba_u8(165, 250, 255, 250),
+        LinearRgba::rgb(8.0, 21.0, 26.0),
     );
     art.flash_vital = hdr_add_mat(
         &mut materials,
-        Color::srgba_u8(255, 210, 248, 250),
-        LinearRgba::rgb(22.0, 12.0, 18.0),
+        Color::srgba_u8(255, 224, 250, 254),
+        LinearRgba::rgb(26.0, 12.5, 22.0),
     );
     art.flash_core = hdr_add_mat(
         &mut materials,
-        Color::srgba_u8(255, 232, 220, 252),
-        LinearRgba::rgb(24.0, 14.5, 16.0),
+        Color::srgba_u8(255, 240, 248, 255),
+        LinearRgba::rgb(28.0, 15.0, 24.0),
     );
     let wave_gains = [0.78, 0.44, 0.20, 0.07];
     art.wave_absorb = hdr_fade_tier_mats(
@@ -1287,10 +1287,10 @@ fn setup(
             }),
         ];
         let rock = crystal_materials.add(CrystalMaterial {
-            base_color: LinearRgba::rgb(0.005, 0.004, 0.016),
-            tip_color: LinearRgba::rgb(0.018, 0.012, 0.046),
-            rim_color: LinearRgba::rgb(0.24, 0.34, 0.88),
-            params: Vec4::new(2.8, 0.54, 0.0, depth_layer),
+            base_color: LinearRgba::rgb(0.008, 0.003, 0.024),
+            tip_color: LinearRgba::rgb(0.048, 0.016, 0.125),
+            rim_color: LinearRgba::rgb(0.46, 0.24, 1.18),
+            params: Vec4::new(2.4, 0.78, 0.0, depth_layer),
         });
         (mats, rock)
     };
@@ -1326,37 +1326,37 @@ fn setup(
     crystal_obstacles.clusters.clear();
     let foreground_clusters = [
         CrystalClusterSpec {
-            origin: cam_point(-348.0, -214.0, 292.0),
-            up_dir: cam_right * 0.56 + cam_up * 0.82 - cam_fwd * 0.12,
-            scale: 138.0,
-            shard_count: 7,
+            origin: cam_point(-332.0, -208.0, 316.0),
+            up_dir: cam_right * 0.46 + cam_up * 0.88 - cam_fwd * 0.10,
+            scale: 120.0,
+            shard_count: 6,
             primary_mat: 1,
         },
         CrystalClusterSpec {
-            origin: cam_point(-254.0, -242.0, 336.0),
-            up_dir: cam_right * 0.44 + cam_up * 0.89 - cam_fwd * 0.10,
-            scale: 98.0,
-            shard_count: 6,
+            origin: cam_point(-278.0, -234.0, 356.0),
+            up_dir: cam_right * 0.36 + cam_up * 0.92 - cam_fwd * 0.10,
+            scale: 82.0,
+            shard_count: 5,
             primary_mat: 0,
         },
         CrystalClusterSpec {
-            origin: cam_point(-452.0, -138.0, 392.0),
-            up_dir: cam_right * 0.48 + cam_up * 0.87 - cam_fwd * 0.08,
-            scale: 162.0,
-            shard_count: 7,
+            origin: cam_point(-398.0, -142.0, 396.0),
+            up_dir: cam_right * 0.40 + cam_up * 0.91 - cam_fwd * 0.08,
+            scale: 142.0,
+            shard_count: 6,
             primary_mat: 2,
         },
         CrystalClusterSpec {
-            origin: cam_point(-404.0, -248.0, 268.0),
-            up_dir: cam_right * 0.62 + cam_up * 0.77 - cam_fwd * 0.14,
-            scale: 112.0,
+            origin: cam_point(-354.0, -238.0, 276.0),
+            up_dir: cam_right * 0.52 + cam_up * 0.84 - cam_fwd * 0.12,
+            scale: 102.0,
             shard_count: 5,
             primary_mat: 3,
         },
         CrystalClusterSpec {
-            origin: cam_point(374.0, -258.0, 382.0),
-            up_dir: -cam_right * 0.56 + cam_up * 0.81 - cam_fwd * 0.12,
-            scale: 78.0,
+            origin: cam_point(360.0, -248.0, 384.0),
+            up_dir: -cam_right * 0.54 + cam_up * 0.83 - cam_fwd * 0.12,
+            scale: 80.0,
             shard_count: 5,
             primary_mat: 3,
         },
@@ -1467,52 +1467,52 @@ fn setup(
 
     let midground_specs: [(Vec3, Vec3, f32, usize, usize); 11] = [
         (
-            Vec3::new(-535.0, -330.0, -265.0),
-            Vec3::new(0.46, 0.87, 0.16),
-            258.0,
-            7,
+            Vec3::new(-775.0, -325.0, -245.0),
+            Vec3::new(0.36, 0.92, 0.14),
+            220.0,
+            6,
             1,
         ),
         (
-            Vec3::new(-605.0, -285.0, -105.0),
-            Vec3::new(0.54, 0.83, -0.14),
-            274.0,
-            7,
+            Vec3::new(-755.0, -280.0, -85.0),
+            Vec3::new(0.42, 0.89, -0.12),
+            234.0,
+            6,
             2,
         ),
         (
-            Vec3::new(-575.0, -262.0, 75.0),
-            Vec3::new(0.42, 0.88, -0.22),
-            224.0,
-            6,
+            Vec3::new(-648.0, -262.0, 85.0),
+            Vec3::new(0.38, 0.90, -0.20),
+            196.0,
+            5,
             0,
         ),
         (
-            Vec3::new(-462.0, -350.0, -435.0),
-            Vec3::new(0.38, 0.91, 0.18),
-            246.0,
-            6,
+            Vec3::new(-865.0, -345.0, -425.0),
+            Vec3::new(0.32, 0.93, 0.16),
+            204.0,
+            5,
             1,
         ),
         (
-            Vec3::new(-675.0, -238.0, -235.0),
-            Vec3::new(0.58, 0.80, 0.12),
-            286.0,
-            7,
+            Vec3::new(-855.0, -245.0, -215.0),
+            Vec3::new(0.46, 0.88, 0.10),
+            248.0,
+            6,
             0,
         ),
         (
-            Vec3::new(-385.0, -378.0, -545.0),
-            Vec3::new(0.36, 0.92, 0.16),
-            222.0,
+            Vec3::new(-915.0, -365.0, -545.0),
+            Vec3::new(0.30, 0.94, 0.14),
+            188.0,
             5,
             2,
         ),
         (
-            Vec3::new(-508.0, -278.0, 215.0),
-            Vec3::new(0.52, 0.83, -0.18),
-            204.0,
-            6,
+            Vec3::new(-558.0, -274.0, 215.0),
+            Vec3::new(0.46, 0.87, -0.16),
+            180.0,
+            5,
             1,
         ),
         (
@@ -2890,10 +2890,16 @@ fn hash_signed(seed: u64) -> f32 {
 
 fn sync_thrusters(
     game: Res<Game<Nebula>>,
+    view: Res<BenchView>,
+    cameras: Query<&Transform, (With<Camera3d>, Without<ThrusterMesh>)>,
     mut thrusters: Query<(&ThrusterMesh, &mut Transform, &mut Visibility)>,
 ) {
     let nebula = &game.world;
     let tick_f = nebula.tick as f32;
+    let eye = cameras.iter().next().map_or(EYE, |tf| tf.translation);
+    let hero_slot = (*view == BenchView::Hero)
+        .then(|| hero_target_ship(&game).map(|(slot, _)| slot))
+        .flatten();
     for (thruster, mut tf, mut vis) in &mut thrusters {
         let Some(ship) = nebula.ships.get(thruster.slot) else {
             continue;
@@ -2910,8 +2916,21 @@ fn sync_thrusters(
         if active {
             let mult = if ship.output_alive[2] { 1.0 } else { 0.48 };
             let pulse = 0.90 + 0.14 * (tick_f * 0.85 + thruster.phase).sin();
-            let len = (14.0 + 18.0 * drive) * mult * thruster.length_scale * pulse;
-            let width = thruster.width_scale * mult * (1.02 + 0.28 * drive);
+            let cam_dist = eye.distance(ship.pos);
+            let closeup_scale = if hero_slot == Some(thruster.slot) {
+                1.0
+            } else if *view == BenchView::Impact {
+                let t = ((cam_dist - 80.0) / 110.0).clamp(0.0, 1.0);
+                0.31 + 0.11 * t
+            } else if cam_dist < 155.0 {
+                let t = ((cam_dist - 80.0) / 75.0).clamp(0.0, 1.0);
+                0.36 + 0.64 * t
+            } else {
+                1.0
+            };
+            let len = (14.0 + 18.0 * drive) * mult * thruster.length_scale * pulse * closeup_scale;
+            let width_mult = 0.82 + 0.18 * closeup_scale;
+            let width = thruster.width_scale * mult * (1.02 + 0.28 * drive) * width_mult;
             tf.scale = Vec3::new(width, len, width);
             tf.translation = thruster.base_offset;
         }
@@ -3135,16 +3154,16 @@ fn sync_vfx_flashes(
         let frac = 1.0 - age as f32 / flash_cap as f32;
         let wide_boost = (eye.distance(ev.pos) / 260.0).clamp(1.0, 1.45);
         let max_r = match ev.kind {
-            EventKind::Absorb => 7.6,
-            EventKind::Vital => 11.4,
-            EventKind::Core => 14.0,
-            EventKind::Destroy => 18.8,
+            EventKind::Absorb => 14.8,
+            EventKind::Vital => 22.8,
+            EventKind::Core => 28.0,
+            EventKind::Destroy => 36.5,
         } * wide_boost;
         let snap = match age {
             0..=1 => 1.0,
-            2 => 0.88,
-            3 => 0.74,
-            _ => frac.powf(1.25),
+            2 => 0.92,
+            3 => 0.84,
+            _ => frac.powf(0.85),
         };
         let radius = max_r * snap;
         let rot = Quat::from_euler(
@@ -4368,8 +4387,8 @@ fn impact_beam_camera_pose(
     let mut best_score = f32::NEG_INFINITY;
 
     for side in [1.0_f32, -1.0] {
-        for yaw in [0.0_f32, 0.22, -0.22, 0.44, -0.44, 0.66, -0.66] {
-            for elev in [36.0_f32, 24.0, 48.0, 14.0] {
+        for yaw in [0.0_f32, 0.20, -0.20, 0.40, -0.40, 0.62, -0.62, 0.84, -0.84] {
+            for elev in [32.0_f32, 20.0, 44.0, 10.0, -4.0] {
                 let horiz_r = (dist * dist - elev * elev).max(36.0 * 36.0).sqrt();
                 let radial = Quat::from_rotation_y(yaw) * (side_base * side);
                 let candidate = mid + radial * horiz_r + Vec3::Y * elev;
@@ -4457,11 +4476,21 @@ fn impact_beam_camera_pose(
                                 score -= 14_000.0 * (1.0 - tgt_d / 0.28);
                             }
                         }
-                        if depth < dist * 1.15
-                            && (ndc.x.abs() > 0.80 && ndc.x.abs() < 1.14
-                                || ndc.y.abs() > 0.78 && ndc.y.abs() < 1.14)
+                        if depth < dist * 0.85 && ndc.x.abs() < 1.15 && ndc.y.abs() < 1.15 {
+                            let prox = (1.0 - depth / (dist * 0.85)).clamp(0.0, 1.0);
+                            score -= 22_000.0 * prox;
+                            if ndc.y > 0.42 {
+                                score -= 14_000.0 * (0.4 + 0.6 * prox);
+                            }
+                            if depth < 95.0 {
+                                score -= 24_000.0;
+                            }
+                        }
+                        if depth < dist * 1.18
+                            && (ndc.x.abs() > 0.76 && ndc.x.abs() < 1.16
+                                || ndc.y.abs() > 0.66 && ndc.y.abs() < 1.16)
                         {
-                            score -= 4_500.0;
+                            score -= 10_000.0;
                         }
                     }
                 }
@@ -4604,9 +4633,16 @@ fn sync_bench_camera(
                         _ => 0,
                     };
                     let has_close_attacker = span_info.is_some();
+                    let flash_cap = if ev.kind == EventKind::Destroy {
+                        FLASH_LIFETIME + 2
+                    } else {
+                        FLASH_LIFETIME
+                    };
+                    let has_flash = nebula.tick.saturating_sub(ev.tick) < flash_cap;
                     (
                         span_tier,
                         has_close_attacker,
+                        has_flash,
                         event_priority(ev.kind),
                         ev.tick,
                         ev.id,

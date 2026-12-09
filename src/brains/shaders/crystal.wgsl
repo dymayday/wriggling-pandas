@@ -41,11 +41,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let near_weight = 1.0 - depth_layer;
 
     let gem_mask = smoothstep(0.08, 0.24, tip_glow);
-    let spec_strength = mix(0.32, 1.18, gem_mask);
+    let rock_mask = 1.0 - gem_mask;
+    let spec_strength = mix(0.14, 1.18, gem_mask);
 
     let h = clamp(in.uv.y, 0.0, 1.0);
     let grad = pow(smoothstep(0.24, 0.98, h), 1.85);
-    let albedo = mix(mat.base_color.rgb, mat.tip_color.rgb * 0.13, grad);
+    let albedo = mix(mat.base_color.rgb, mat.tip_color.rgb * mix(0.22, 0.13, gem_mask), grad);
 
     let key_dir = normalize(vec3<f32>(-0.55, 0.70, 0.45));
     let rim_light_dir = normalize(vec3<f32>(0.70, -0.35, -0.60));
@@ -103,27 +104,51 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let apex_core = pow(smoothstep(0.74, 1.0, h), 1.45);
     let inner_core = pow(ndotv, 2.2) * smoothstep(0.32, 0.96, h) * gem_mask;
 
-    let ambient = mix(vec3<f32>(0.008, 0.006, 0.026), vec3<f32>(0.012, 0.009, 0.044), gem_mask);
+    let ambient = mix(vec3<f32>(0.010, 0.004, 0.032), vec3<f32>(0.012, 0.009, 0.044), gem_mask);
     let key_tint = vec3<f32>(0.84, 0.96, 1.0);
+    let rock_spec_tint = mix(vec3<f32>(0.34, 0.16, 0.82), key_tint, gem_mask);
     let rim_tint = vec3<f32>(0.98, 0.28, 1.0);
     let vortex_tint = vec3<f32>(0.06, 0.88, 1.0);
     let core_tint = mix(mat.tip_color.rgb, mat.rim_color.rgb, 0.45);
     let vein_tint = mix(vec3<f32>(0.10, 0.86, 1.28), mat.rim_color.rgb, 0.48);
 
+    let rock_u = fract(in.uv.x * 9.0);
+    let rock_edge_dist = min(rock_u, 1.0 - rock_u);
+    let rock_edge = pow(clamp(1.0 - rock_edge_dist * 12.0, 0.0, 1.0), 2.4) * rock_mask;
+    let rock_band = pow(clamp(1.0 - abs(fract(h * 4.0) - 0.5) * 10.5, 0.0, 1.0), 2.3) * rock_mask;
+    let rock_mineral = 0.5 + 0.5 * sin(dot(wp, vec3<f32>(1.35, 0.72, -1.18)) + warp_a * 0.45);
+    let rock_rim_tint = mix(
+        vec3<f32>(0.42, 0.16, 1.04),
+        vec3<f32>(0.12, 0.80, 1.18),
+        clamp(vortex_atten * 0.75 + 0.22 * (0.5 + 0.5 * n.x), 0.0, 1.0),
+    );
+    let rock_facet_rim = (rock_edge * 0.52 + rock_band * 0.20)
+        * (0.24 + 0.85 * fresnel + 0.36 * rim_ndotl);
+    let rock_bounce = rock_mask * (
+        vec3<f32>(0.015, 0.005, 0.046)
+            * (0.45 + 0.55 * rock_mineral)
+            * (0.45 + 0.55 * max(n.y, 0.0))
+        + vec3<f32>(0.014, 0.095, 0.18)
+            * vortex_atten
+            * (0.25 + 0.75 * max(dot(n, vortex_dir), 0.0))
+    );
+
     let glow_gate = mix(0.46, 1.0, near_weight);
     let clearcoat_gate = mix(0.42, 1.0, smoothstep(0.10, 0.92, near_weight));
     let far_mask = smoothstep(0.45, 1.0, depth_layer);
 
-    var color = albedo * (ambient + key_tint * (0.06 * key_wrap + 0.46 * key_ndotl));
-    color += albedo * rim_tint * rim_ndotl * 0.40;
-    color += albedo * vortex_tint * vortex_ndotl * mix(0.45, 0.92, gem_mask);
+    var color = albedo * (ambient + mix(vec3<f32>(0.36, 0.22, 0.84), key_tint, gem_mask) * (0.06 * key_wrap + 0.46 * key_ndotl));
+    color += albedo * rim_tint * rim_ndotl * mix(0.62, 0.40, gem_mask);
+    color += albedo * vortex_tint * vortex_ndotl * mix(0.75, 0.92, gem_mask);
+    color += rock_bounce * glow_gate;
+    color += rock_rim_tint * rock_facet_rim * (0.32 + 0.68 * grad) * glow_gate;
     color += core_tint * inner_core * 0.30 * glow_gate;
     color += vein_tint * internal_vein * mix(0.24, 0.56, depth_layer);
     color += mat.rim_color.rgb * facet_glint * (1.28 + 2.25 * grad) * glow_gate;
     color += mat.rim_color.rgb * (striation * 0.28 + prism_sheen * 0.46 * (0.30 + 0.70 * grad)) * glow_gate;
-    color += (key_tint * key_spec + rim_tint * rim_spec) * (0.35 + 0.65 * grad) * mix(0.46, 1.0, near_weight);
+    color += (rock_spec_tint * key_spec + rim_tint * rim_spec) * (0.35 + 0.65 * grad) * mix(0.46, 1.0, near_weight);
     color += (key_tint * key_clearcoat + rim_tint * rim_clearcoat) * (0.45 + 0.55 * grad) * clearcoat_gate;
-    color += mat.rim_color.rgb * fresnel * rim_strength * mix(0.65, 2.85, gem_mask) * (0.45 + 0.95 * grad) * glow_gate;
+    color += mat.rim_color.rgb * fresnel * rim_strength * mix(0.78, 2.85, gem_mask) * (0.45 + 0.95 * grad) * glow_gate;
     color += mat.tip_color.rgb * tip_factor * tip_glow * 3.85 * glow_gate;
     color += mat.rim_color.rgb * apex_core * tip_glow * 2.55 * glow_gate;
 
