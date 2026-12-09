@@ -1,5 +1,6 @@
 mod app;
 mod bees;
+mod brains;
 mod fighter;
 mod game;
 #[cfg(test)]
@@ -22,6 +23,7 @@ use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_dis
 use bevy::window::ExitCondition;
 
 use crate::bees::garden::Garden;
+use crate::brains::arena::Nebula;
 use crate::fighter::arena::Arena;
 use crate::game::{Game, default_counts};
 use crate::reef::lagoon::{FISH_PER_SIDE, Lagoon};
@@ -83,6 +85,7 @@ enum Mode {
     Bees,
     Reef,
     Sumo,
+    Brains,
 }
 
 /// The mode named by the first command-line word; no word is the fighter mode.
@@ -92,12 +95,14 @@ fn mode(word: Option<&str>) -> Result<Mode, String> {
         Some(Garden::NAME) => Ok(Mode::Bees),
         Some(Lagoon::NAME) => Ok(Mode::Reef),
         Some(Platform::NAME) => Ok(Mode::Sumo),
+        Some(Nebula::NAME) => Ok(Mode::Brains),
         Some(word) => Err(format!(
-            "Unknown mode '{word}'. Modes: {}, {}, {}, {}.",
+            "Unknown mode '{word}'. Modes: {}, {}, {}, {}, {}.",
             Arena::NAME,
             Garden::NAME,
             Lagoon::NAME,
-            Platform::NAME
+            Platform::NAME,
+            Nebula::NAME
         )),
     }
 }
@@ -142,6 +147,13 @@ fn main() -> AppExit {
             bees::draw::plugin,
             View::Flat,
             default_counts::<Garden>(),
+            WORLD_SIZE,
+            |_| {},
+        )),
+        Ok(Mode::Brains) => Ok(run::<Nebula>(
+            brains::draw::plugin,
+            View::Own(brains::draw::camera),
+            default_counts::<Nebula>(),
             WORLD_SIZE,
             |_| {},
         )),
@@ -514,19 +526,21 @@ mod tests {
         assert_eq!(mode(Some(Garden::NAME)), Ok(Mode::Bees));
         assert_eq!(mode(Some(Lagoon::NAME)), Ok(Mode::Reef));
         assert_eq!(mode(Some("sumo")), Ok(Mode::Sumo));
+        assert_eq!(mode(Some("brains")), Ok(Mode::Brains));
         for word in ["Bees", "bee", "--help", "", "lagoon"] {
             let err = mode(Some(word)).unwrap_err();
             assert!(
                 err.contains("fighter")
                     && err.contains("bees")
                     && err.contains("reef")
-                    && err.contains("sumo"),
+                    && err.contains("sumo")
+                    && err.contains("brains"),
                 "{err}"
             );
         }
         assert_eq!(
             mode(Some("lagoon")).unwrap_err(),
-            "Unknown mode 'lagoon'. Modes: fighter, bees, reef, sumo."
+            "Unknown mode 'lagoon'. Modes: fighter, bees, reef, sumo, brains."
         );
     }
 
@@ -600,6 +614,16 @@ mod tests {
             let (app, camera) = spawned_camera(
                 Game::<Platform>::new(1),
                 View::Own(sumo::draw::camera),
+                shot,
+            );
+            let entity = app.world().entity(camera);
+            assert!(entity.contains::<Camera3d>());
+            assert!(!entity.contains::<Camera2d>());
+            assert_shot_lands_on(&app, camera, shot);
+
+            let (app, camera) = spawned_camera(
+                Game::<Nebula>::start(&default_counts::<Nebula>(), WORLD_SIZE, 1),
+                View::Own(brains::draw::camera),
                 shot,
             );
             let entity = app.world().entity(camera);

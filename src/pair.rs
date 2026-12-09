@@ -1,6 +1,7 @@
 //! A two-sided world for the shell's tests.
 
 use bevy::math::Vec2;
+use fluffy_penguin::cge::Network;
 
 use crate::world::{Side, World};
 
@@ -14,6 +15,9 @@ pub struct Pair {
     /// By actor; tests write them.
     pub tallies: Vec<u32>,
     pub resets: u32,
+    pub synced_brains: Vec<(usize, usize, usize)>,
+    pub sync_calls: u32,
+    pub reset_brains_flag: bool,
 }
 
 impl World for Pair {
@@ -47,6 +51,9 @@ impl World for Pair {
             scores: Vec::new(),
             tallies: Vec::new(),
             resets: 0,
+            synced_brains: Vec::new(),
+            sync_calls: 0,
+            reset_brains_flag: false,
         };
         pair.reset(counts);
         pair.resets = 0;
@@ -59,6 +66,18 @@ impl World for Pair {
         self.scores = vec![0; total];
         self.tallies = vec![0; total];
         self.resets += 1;
+    }
+
+    fn sync_brains(&mut self, brains: &[&Network<f32>]) {
+        self.sync_calls += 1;
+        self.synced_brains = brains
+            .iter()
+            .map(|net| (net.input_size(), net.output_size(), net.genome().len()))
+            .collect();
+    }
+
+    fn reset_brains(&self) -> bool {
+        self.reset_brains_flag
     }
 
     /// No two actors sense the same; a left actor senses two values, a right one one.
