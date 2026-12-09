@@ -2715,7 +2715,7 @@ dependencies = [
 [[package]]
 name = "fluffy-penguin"
 version = "0.3.0"
-source = "git+https://github.com/dymayday/fluffy-penguin.git?branch=master#cc32f07c4df6e6145f836107b0af9aca903598cb"
+source = "git+https://github.com/dymayday/fluffy-penguin.git?branch=master#1a3a03df38185af0875c448794e838117c5427c4"
 dependencies = [
  "fnv",
  "nalgebra",
@@ -6563,7 +6563,7 @@ dependencies = [
 
 [[package]]
 name = "wriggling-pandas"
-version = "0.8.0"
+version = "0.10.0"
 dependencies = [
  "bevy",
  "fluffy-penguin",

@@ -23,8 +23,8 @@ const COLUMN_GAP: &str = "    ";
 /// Key bindings, printed to the terminal at start and shown on screen.
 const CONTROLS: &[&str] = &[
     "Up/Down arrows: change the simulation's speed",
-    "N: reset the speed",
-    "E: finish the current round",
+    "N: reset the speed (and stop fast-forward)",
+    "E: finish the current round (or stop fast-forward)",
     "G + digits + Enter: fast-forward to a generation",
     "Esc: cancel fast-forward or typing, else quit",
     "S: save the last settled population, L: load last save",
@@ -761,7 +761,9 @@ fn keys<W: World>(
                 if fly_captured {
                     continue;
                 }
-                if game.fast_forward.is_none() {
+                if game.fast_forward.take().is_some() {
+                    info!("Fast-forward cancelled.");
+                } else {
                     game.fast_forward = Some(game.generation + 1);
                     info!("Finishing round...");
                 }
@@ -793,11 +795,16 @@ fn keys<W: World>(
                 save(&dir.0, game);
             }
             "t" => toggle_panel(&mut panels, Panel::Scores),
-            "arrowup" | "arrowdown" | "n" => {
-                speed.0 = match key.as_str() {
-                    "n" => TICKS_PER_SECOND,
-                    up_or_down => changed_speed(speed.0, up_or_down == "arrowup"),
-                };
+            "n" => {
+                if game.fast_forward.take().is_some() {
+                    info!("Fast-forward cancelled.");
+                }
+                speed.0 = TICKS_PER_SECOND;
+                time.set_timestep_hz(speed.0);
+                info!("{} ticks per second.", speed.0);
+            }
+            "arrowup" | "arrowdown" => {
+                speed.0 = changed_speed(speed.0, key == "arrowup");
                 time.set_timestep_hz(speed.0);
                 info!("{} ticks per second.", speed.0);
             }
@@ -1132,6 +1139,28 @@ mod tests {
 
         press(&mut app, Key::Escape); // nothing left to cancel: quit
         assert!(app.should_exit().is_some());
+    }
+
+    #[test]
+    fn n_and_e_stop_fast_forward() {
+        let dir = temp_dir("stop-fast-forward");
+        let mut app = test_app::<Garden>(&dir, Duration::ZERO);
+        let step_of = |hz: f64| Duration::from_secs_f64(1.0 / hz);
+        let timestep = |app: &App| app.world().resource::<Time<Fixed>>().timestep();
+
+        press(&mut app, Key::ArrowUp);
+        assert_eq!(timestep(&app), step_of(180.0));
+        let before = (game(&app).generation, game(&app).countdown);
+        app.world_mut().resource_mut::<Game<Garden>>().fast_forward = Some(999);
+        press(&mut app, letter("n"));
+        assert_eq!(game(&app).fast_forward, None);
+        assert_eq!(timestep(&app), step_of(TICKS_PER_SECOND));
+        assert_eq!((game(&app).generation, game(&app).countdown), before);
+
+        app.world_mut().resource_mut::<Game<Garden>>().fast_forward = Some(999);
+        press(&mut app, letter("e"));
+        assert_eq!(game(&app).fast_forward, None);
+        assert_eq!((game(&app).generation, game(&app).countdown), before);
     }
 
     #[test]

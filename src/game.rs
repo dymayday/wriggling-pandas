@@ -625,6 +625,105 @@ mod tests {
         );
     }
 
+    struct Hooked {
+        begun: Vec<Vec<usize>>,
+        actors: usize,
+    }
+
+    impl World for Hooked {
+        const NAME: &'static str = "hooked";
+        const SIDES: &'static [Side] = &[Side {
+            name: "hooked",
+            actors: 3,
+            senses: 2,
+            radius: 1.0,
+            tally: "Hooks",
+            tally_column: "hooks",
+        }];
+        const CONTROLS: usize = 1;
+        type Senses = [f32; 2];
+        type Controls = [f32; 1];
+
+        fn new(counts: &[usize], _size: Vec2, _seed: u64) -> Self {
+            Hooked {
+                begun: Vec::new(),
+                actors: counts[0],
+            }
+        }
+
+        fn reset(&mut self, counts: &[usize]) {
+            self.actors = counts[0];
+        }
+
+        fn sync_brains(&mut self, brains: &[&Network<f32>]) {
+            self.begun
+                .push(brains.iter().map(|b| b.genome().len()).collect());
+        }
+
+        fn senses(&self, _actor: usize) -> [f32; 2] {
+            [self.begun.len() as f32; 2]
+        }
+
+        fn advance(&mut self, controls: &[[f32; 1]]) {
+            assert_eq!(controls.len(), self.actors);
+        }
+
+        fn score(&self, actor: usize) -> i32 {
+            if actor == 0 { 10 } else { 0 }
+        }
+
+        fn position(&self, _actor: usize) -> Vec2 {
+            Vec2::ZERO
+        }
+
+        fn tally_of(&self, _actor: usize) -> u32 {
+            0
+        }
+    }
+
+    fn lengths(game: &Game<Hooked>) -> Vec<usize> {
+        game.populations[0]
+            .species()
+            .iter()
+            .map(|s| s.ann().genome().len())
+            .collect()
+    }
+
+    #[test]
+    fn the_brains_are_synced_before_any_senses() {
+        let mut game = Game::<Hooked>::new(1);
+        assert_eq!(game.world.begun.len(), 1);
+        game.play_tick();
+        assert_eq!(game.world.begun.len(), 2);
+        assert_eq!(game.world.begun[1], lengths(&game));
+        assert_eq!(game.world.begun[1], vec![3, 3, 3]);
+        for s in game.populations[0].species() {
+            assert_eq!(s.ann().input(), [2.0, 2.0]);
+        }
+        game.play_tick();
+        assert_eq!(game.world.begun.len(), 2);
+    }
+
+    #[test]
+    fn the_synced_brains_are_the_handed_out_networks() {
+        let mut game = Game::<Hooked>::new(1);
+        game.populations = vec![Population::with_seed(3, 2, 1, 7)];
+        game.settled = game.populations.clone();
+        let mut shortened = None;
+        for round in 0..500 {
+            let before = lengths(&game);
+            game.play_tick();
+            let after = lengths(&game);
+            if after.iter().zip(&before).any(|(now, was)| now < was) {
+                shortened = Some((round, after));
+                break;
+            }
+            game.end_round();
+        }
+        let (_, after) = shortened.expect("a pruning probe is handed out within 500 rounds");
+        assert_eq!(game.world.begun.last(), Some(&after));
+    }
+
     #[test]
     fn adopt_takes_every_side_or_none() {
         let mut game = Game::<Pair>::new(1);
