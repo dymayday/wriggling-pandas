@@ -21,7 +21,7 @@ use rand::{RngExt, SeedableRng};
 use crate::app::Simulation;
 use crate::brains::arena::{
     ARENA_START_RADIUS, BOLT_RADIUS, BOLT_TTL, BREAK_TICKS, CombatEvent, EventKind, FIRE_COOLDOWN,
-    Nebula, Ship,
+    Nebula, Phase, Ship,
 };
 use crate::brains::materials::{
     BoundaryFieldMaterial, CrystalMaterial, GlassDomeMaterial, MetallicBrassMaterial,
@@ -120,7 +120,7 @@ pub fn plugin(app: &mut App) {
         .add_message::<CursorMoved>()
         .add_message::<KeyboardInput>()
         .add_systems(Startup, setup)
-        .add_systems(FixedUpdate, record_trails)
+        .add_systems(FixedUpdate, record_trails.after(Simulation))
         .add_systems(
             Update,
             (
@@ -205,6 +205,10 @@ enum BenchView {
 
 impl BenchView {
     fn from_env() -> Self {
+        let shot_active = std::env::var_os("WRIGGLING_PANDAS_SHOT").is_some_and(|p| !p.is_empty());
+        if !shot_active {
+            return Self::Wide;
+        }
         match std::env::var("WRIGGLING_PANDAS_BRAINS_VIEW")
             .ok()
             .as_deref()
@@ -288,16 +292,17 @@ impl CameraRig {
 
     fn follow_ship<'a>(&self, game: &'a Game<Nebula>) -> Option<&'a Ship> {
         let rank = self.follow_rank?;
-        let alive_leaders: Vec<&Ship> = game
-            .top(0, RING_COLORS.len())
-            .into_iter()
-            .filter_map(|specimen| game.world.ships.get(game.actor(0, specimen)))
-            .filter(|ship| ship.is_alive())
-            .collect();
-        alive_leaders
+        let top = game.top(0, RING_COLORS.len());
+        let exact = top
             .get(rank)
-            .copied()
-            .or_else(|| alive_leaders.first().copied())
+            .and_then(|&specimen| game.world.ships.get(game.actor(0, specimen)))
+            .filter(|ship| ship.is_alive());
+        exact
+            .or_else(|| {
+                top.iter()
+                    .filter_map(|&specimen| game.world.ships.get(game.actor(0, specimen)))
+                    .find(|ship| ship.is_alive())
+            })
             .or_else(|| game.world.ships.iter().find(|ship| ship.is_alive()))
     }
 
@@ -450,6 +455,11 @@ struct LightningSegment {
 struct TrailRibbon {
     slot: usize,
     mesh: Handle<Mesh>,
+    last_eye: Vec3,
+    last_live_head: Vec3,
+    last_version: u64,
+    last_half_width: f32,
+    populated: bool,
 }
 
 #[derive(Component)]
@@ -466,12 +476,14 @@ struct CrystalObstacles {
 #[derive(Default, Clone)]
 struct ShipTrail {
     revision: u64,
+    version: u64,
     points: VecDeque<Vec3>,
 }
 
 #[derive(Resource, Default)]
 struct ShipTrails {
     initialized: bool,
+    in_break: bool,
     last_bouts: u32,
     last_tick: u32,
     ship_count: usize,
@@ -480,8 +492,15 @@ struct ShipTrails {
 
 impl ShipTrails {
     fn reset_all(&mut self, ship_count: usize, bouts: u32) {
-        self.trails.clear();
         self.trails.resize_with(ship_count, ShipTrail::default);
+        self.trails.truncate(ship_count);
+        for trail in &mut self.trails {
+            trail.revision = 0;
+            if !trail.points.is_empty() {
+                trail.points.clear();
+            }
+            trail.version = trail.version.wrapping_add(1);
+        }
         self.ship_count = ship_count;
         self.last_bouts = bouts;
         self.initialized = true;
@@ -489,26 +508,46 @@ impl ShipTrails {
 
     fn record(&mut self, nebula: &Nebula) {
         let ship_count = nebula.ships.len();
+        let now_break = matches!(nebula.phase, Phase::Break { .. });
+        let bout_restarted = self.in_break && !now_break;
         let structural_reset = !self.initialized
             || nebula.bouts != self.last_bouts
             || nebula.tick < self.last_tick
-            || ship_count != self.ship_count;
+            || ship_count != self.ship_count
+            || bout_restarted;
         if structural_reset {
             self.reset_all(ship_count, nebula.bouts);
-        } else if nebula.tick == self.last_tick {
+        } else if nebula.tick == self.last_tick && now_break == self.in_break {
             return;
         }
+        self.in_break = now_break;
         self.last_tick = nebula.tick;
+        if now_break {
+            for trail in &mut self.trails {
+                if !trail.points.is_empty() {
+                    trail.points.clear();
+                    trail.version = trail.version.wrapping_add(1);
+                }
+            }
+            return;
+        }
 
         for (slot, ship) in nebula.ships.iter().enumerate() {
             let trail = &mut self.trails[slot];
             if !ship.is_alive() {
-                trail.points.clear();
+                if !trail.points.is_empty() {
+                    trail.points.clear();
+                    trail.version = trail.version.wrapping_add(1);
+                }
                 continue;
             }
             let emit_pos = ship.pos - ship.basis().forward * (12.2 * ship_visual_scale(ship));
+            let mut changed = false;
             if trail.revision != ship.hull_revision {
-                trail.points.clear();
+                if !trail.points.is_empty() {
+                    trail.points.clear();
+                    changed = true;
+                }
                 trail.revision = ship.hull_revision;
             }
             if let Some(&prev) = trail.points.back() {
@@ -516,6 +555,7 @@ impl ShipTrails {
                 if dist_sq > TRAIL_TELEPORT_DIST_SQ {
                     trail.points.clear();
                     trail.points.push_back(emit_pos);
+                    changed = true;
                 } else if dist_sq > 144.0 {
                     let steps = (dist_sq.sqrt() / 4.5).ceil() as usize;
                     let steps = steps.clamp(2, 6);
@@ -526,14 +566,20 @@ impl ShipTrails {
                             trail.points.pop_front();
                         }
                     }
+                    changed = true;
                 } else if dist_sq >= 7.5 {
                     trail.points.push_back(emit_pos);
                     while trail.points.len() > TRAIL_POINTS {
                         trail.points.pop_front();
                     }
+                    changed = true;
                 }
             } else {
                 trail.points.push_back(emit_pos);
+                changed = true;
+            }
+            if changed {
+                trail.version = trail.version.wrapping_add(1);
             }
         }
     }
@@ -1966,6 +2012,11 @@ fn ensure_trail_pool(
             TrailRibbon {
                 slot,
                 mesh: mesh.clone(),
+                last_eye: Vec3::splat(f32::NAN),
+                last_live_head: Vec3::splat(f32::NAN),
+                last_version: u64::MAX,
+                last_half_width: -1.0,
+                populated: false,
             },
             Mesh3d(mesh),
             MeshMaterial3d(art.trail_standard.clone()),
@@ -3463,12 +3514,20 @@ fn ship_muzzle_world(ship: &Ship) -> Vec3 {
     )
 }
 
-fn impact_event_attacker_muzzle(nebula: &Nebula, ev: &CombatEvent) -> Option<(usize, Vec3)> {
-    let (attacker_slot, _) = nebula
+fn event_attacker<'a>(nebula: &'a Nebula, ev: &CombatEvent) -> Option<(usize, &'a Ship)> {
+    let (attacker_slot, hit_tick) = nebula
         .ships
         .get(ev.victim_slot)
         .and_then(|ship| ship.last_attacker)?;
+    if hit_tick != ev.tick {
+        return None;
+    }
     let attacker = nebula.ships.get(attacker_slot)?;
+    Some((attacker_slot, attacker))
+}
+
+fn impact_event_attacker_muzzle(nebula: &Nebula, ev: &CombatEvent) -> Option<(usize, Vec3)> {
+    let (attacker_slot, attacker) = event_attacker(nebula, ev)?;
     if !attacker.is_alive() {
         return None;
     }
@@ -3482,11 +3541,7 @@ fn impact_event_attacker_muzzle(nebula: &Nebula, ev: &CombatEvent) -> Option<(us
 }
 
 fn impact_beam_endpoints(nebula: &Nebula, ev: &CombatEvent) -> Option<(Vec3, Vec3)> {
-    let (attacker_slot, _) = nebula
-        .ships
-        .get(ev.victim_slot)
-        .and_then(|ship| ship.last_attacker)?;
-    let attacker = nebula.ships.get(attacker_slot)?;
+    let (_, attacker) = event_attacker(nebula, ev)?;
     let muzzle = ship_muzzle_world(attacker);
     let diff = muzzle - ev.pos;
     let dist = vec_len(diff);
@@ -3862,7 +3917,7 @@ fn sync_trails(
     mut commands: Commands,
     cameras: Query<&Transform, (With<Camera3d>, Without<TrailRibbon>)>,
     mut ribbons: Query<(
-        &TrailRibbon,
+        &mut TrailRibbon,
         &mut Visibility,
         &mut MeshMaterial3d<TrailRibbonMaterial>,
     )>,
@@ -3881,46 +3936,29 @@ fn sync_trails(
         }
     }
 
-    for (ribbon, mut vis, mut mat) in &mut ribbons {
+    for (mut ribbon, mut vis, mut mat) in &mut ribbons {
         let Some(ship) = nebula.ships.get(ribbon.slot) else {
+            ribbon.populated = false;
             vis.set_if_neq(Visibility::Hidden);
             continue;
         };
         if !ship.is_alive() {
+            ribbon.populated = false;
             vis.set_if_neq(Visibility::Hidden);
             continue;
         }
         let Some(trail) = trails.trails.get(ribbon.slot) else {
+            ribbon.populated = false;
             vis.set_if_neq(Visibility::Hidden);
             continue;
         };
         if trail.points.is_empty() {
+            ribbon.populated = false;
             vis.set_if_neq(Visibility::Hidden);
             continue;
         }
 
         let live_head = ship.pos - ship.basis().forward * (12.2 * ship_visual_scale(ship));
-        let mut raw = Vec::with_capacity(trail.points.len() + 1);
-        if let Some(&newest) = trail.points.back()
-            && live_head.distance_squared(newest) <= TRAIL_TELEPORT_DIST_SQ
-        {
-            raw.push(live_head);
-        }
-        for &pt in trail.points.iter().rev() {
-            if let Some(&prev) = raw.last() {
-                let d2 = prev.distance_squared(pt);
-                if d2 > TRAIL_TELEPORT_DIST_SQ {
-                    break;
-                }
-                if d2 < 1e-3 {
-                    continue;
-                }
-            }
-            raw.push(pt);
-        }
-        let pass1 = chaikin_smooth(&raw);
-        let poly = chaikin_smooth(&pass1);
-
         let is_leader = leader_slots.contains(&Some(ribbon.slot));
         let is_evolved = ship_is_evolved(&ship.hull);
         let base_half_width = if is_leader {
@@ -3931,12 +3969,47 @@ fn sync_trails(
             1.05
         };
 
-        let updated = meshes.get_mut(&ribbon.mesh).is_some_and(|mut mesh| {
-            write_trail_ribbon_mesh(&mut mesh, &poly, eye, base_half_width)
-        });
-        if !updated {
-            vis.set_if_neq(Visibility::Hidden);
-            continue;
+        let unchanged = ribbon.populated
+            && ribbon.last_version == trail.version
+            && ribbon.last_eye.distance_squared(eye) < 1e-6
+            && ribbon.last_live_head.distance_squared(live_head) < 1e-6
+            && (ribbon.last_half_width - base_half_width).abs() < 1e-5;
+
+        if !unchanged {
+            let mut raw = Vec::with_capacity(trail.points.len() + 1);
+            if let Some(&newest) = trail.points.back()
+                && live_head.distance_squared(newest) <= TRAIL_TELEPORT_DIST_SQ
+            {
+                raw.push(live_head);
+            }
+            for &pt in trail.points.iter().rev() {
+                if let Some(&prev) = raw.last() {
+                    let d2 = prev.distance_squared(pt);
+                    if d2 > TRAIL_TELEPORT_DIST_SQ {
+                        break;
+                    }
+                    if d2 < 1e-3 {
+                        continue;
+                    }
+                }
+                raw.push(pt);
+            }
+            let pass1 = chaikin_smooth(&raw);
+            let poly = chaikin_smooth(&pass1);
+
+            let updated = meshes.get_mut(&ribbon.mesh).is_some_and(|mut mesh| {
+                write_trail_ribbon_mesh(&mut mesh, &poly, eye, base_half_width)
+            });
+            if !updated {
+                ribbon.populated = false;
+                vis.set_if_neq(Visibility::Hidden);
+                continue;
+            }
+            ribbon.last_eye = eye;
+            ribbon.last_live_head = live_head;
+            ribbon.last_version = trail.version;
+            ribbon.last_half_width = base_half_width;
+            ribbon.populated = true;
         }
 
         let want = if leader_slots[0] == Some(ribbon.slot) {
@@ -3997,7 +4070,6 @@ fn closest_alive_pair_centroid(ships: &[Ship]) -> Option<Vec3> {
         .or_else(|| alive.first().copied())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn steer_camera(
     view: Res<BenchView>,
     game: Res<Game<Nebula>>,
@@ -4064,7 +4136,7 @@ fn steer_camera(
     let mut follow_presses = 0_usize;
     let mut reset_presses = 0_usize;
     for key in keys.read() {
-        if key.state != ButtonState::Pressed {
+        if key.state != ButtonState::Pressed || key.repeat {
             continue;
         }
         if let Key::Character(c) = &key.logical_key {
@@ -5310,16 +5382,17 @@ mod tests {
         let len_after_flight = app.world().resource::<ShipTrails>().trails[0].points.len();
         assert_eq!(len_after_flight, TRAIL_POINTS);
 
+        let teleport_tick = TRAIL_POINTS as u32 + 3;
         {
             let mut game = app.world_mut().resource_mut::<Game<Nebula>>();
-            game.world.tick = 21;
+            game.world.tick = teleport_tick;
             game.world.ships[0].pos = Vec3::new(260.0, 40.0, -80.0);
         }
         app.update();
         let len_after_teleport = app.world().resource::<ShipTrails>().trails[0].points.len();
         assert_eq!(len_after_teleport, 1);
 
-        for step in 22..=25_u32 {
+        for step in (teleport_tick + 1)..=(teleport_tick + 4) {
             {
                 let mut game = app.world_mut().resource_mut::<Game<Nebula>>();
                 game.world.tick = step;
@@ -5329,10 +5402,28 @@ mod tests {
         }
         assert!(app.world().resource::<ShipTrails>().trails[0].points.len() >= 4);
 
+        let break_tick = teleport_tick + 5;
         {
             let mut game = app.world_mut().resource_mut::<Game<Nebula>>();
             game.world.bouts += 1;
-            game.world.tick = 26;
+            game.world.phase = Phase::Break { played: 0 };
+            game.world.tick = break_tick;
+        }
+        app.update();
+        assert!(
+            app.world().resource::<ShipTrails>().trails[0]
+                .points
+                .is_empty()
+        );
+
+        {
+            let mut game = app.world_mut().resource_mut::<Game<Nebula>>();
+            game.world.phase = Phase::Bout {
+                played: 0,
+                length: 600,
+            };
+            game.world.tick = break_tick + 1;
+            game.world.ships[0].pos += Vec3::new(5.0, 0.0, 0.0);
         }
         app.update();
         assert_eq!(
@@ -5342,7 +5433,7 @@ mod tests {
 
         {
             let mut game = app.world_mut().resource_mut::<Game<Nebula>>();
-            game.world.tick = 27;
+            game.world.tick = break_tick + 2;
             game.world.ships[0].pos += Vec3::new(3.5, 0.0, 0.0);
         }
         app.update();
@@ -5372,5 +5463,44 @@ mod tests {
                 .points
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn follow_ship_keeps_rank_when_leader_dies_and_event_attacker_checks_tick() {
+        let mut app = test_app();
+        app.update();
+        {
+            let mut game = app.world_mut().resource_mut::<Game<Nebula>>();
+            game.world.ships[0].combat_points = 300.0;
+            game.world.ships[1].combat_points = 200.0;
+            game.world.ships[2].combat_points = 100.0;
+            game.world.ships[0].destroyed_at = Some(10);
+            game.world.ships[1].pos = Vec3::new(15.0, 2.0, -4.0);
+            game.world.ships[2].pos = Vec3::new(-30.0, 5.0, 12.0);
+            game.world.ships[1].last_attacker = Some((2, 40));
+        }
+
+        let game = app.world().resource::<Game<Nebula>>();
+        let rig_silver = CameraRig {
+            follow_rank: Some(1),
+            ..CameraRig::default()
+        };
+        let silver_pos = rig_silver.follow_ship(game).unwrap().pos;
+        assert_eq!(silver_pos, Vec3::new(15.0, 2.0, -4.0));
+
+        let stale_ev = CombatEvent {
+            id: 1,
+            tick: 35,
+            pos: Vec3::new(15.0, 2.0, -4.0),
+            kind: EventKind::Core,
+            victim_slot: 1,
+        };
+        assert!(event_attacker(&game.world, &stale_ev).is_none());
+
+        let exact_ev = CombatEvent {
+            tick: 40,
+            ..stale_ev
+        };
+        assert_eq!(event_attacker(&game.world, &exact_ev).unwrap().0, 2);
     }
 }

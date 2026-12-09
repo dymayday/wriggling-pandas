@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 
-use crate::app::{CustomHud, Panel, Simulation};
+use crate::app::{CustomHud, Panel, Simulation, TICKS_PER_SECOND as APP_TICKS_PER_SECOND};
 use crate::brains::arena::Nebula;
 use crate::game::Game;
 use crate::world::{ROUND_TICKS, World};
@@ -57,21 +57,30 @@ struct StatusRowText;
 #[derive(Component)]
 struct ControlsHintChip;
 
+const EXTRA_CONTROLS: &[&str] = &[
+    "Wheel: zoom",
+    "Drag: orbit",
+    "F: follow top 3",
+    "Z: reset view",
+];
+
 /// Registers the Glass Brains custom sci-fi glassmorphic HUD.
 pub fn plugin(app: &mut App) {
-    app.insert_resource(CustomHud)
-        .add_systems(Startup, spawn_brains_hud)
-        .add_systems(
-            Update,
-            (
-                update_hud_header,
-                update_hud_countdown,
-                update_hud_leaders,
-                update_hud_status,
-                sync_controls_hint,
-            )
-                .after(Simulation),
-        );
+    app.insert_resource(CustomHud {
+        extra_controls: EXTRA_CONTROLS,
+    })
+    .add_systems(Startup, spawn_brains_hud)
+    .add_systems(
+        Update,
+        (
+            update_hud_header,
+            update_hud_countdown,
+            update_hud_leaders,
+            update_hud_status,
+            sync_controls_hint,
+        )
+            .after(Simulation),
+    );
 }
 
 fn font_with_size(font: &FontSource, size: f32) -> TextFont {
@@ -82,7 +91,7 @@ fn font_with_size(font: &FontSource, size: f32) -> TextFont {
     }
 }
 
-const TICKS_PER_SECOND: u32 = 90;
+const TICKS_PER_SECOND: u32 = APP_TICKS_PER_SECOND as u32;
 
 fn format_countdown(ticks: u32) -> String {
     let total_secs = ticks / TICKS_PER_SECOND;

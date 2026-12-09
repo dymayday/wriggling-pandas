@@ -349,7 +349,16 @@ fn run<W: World>(
     }
 
     if let Some(path) = shot_path {
-        let seed: Option<u64> = env("WRIGGLING_PANDAS_SEED");
+        let seed: Option<u64> = match std::env::var("WRIGGLING_PANDAS_SEED") {
+            Ok(raw) if !raw.is_empty() => match raw.parse::<u64>() {
+                Ok(parsed) => Some(parsed),
+                Err(e) => {
+                    eprintln!("Ignoring invalid WRIGGLING_PANDAS_SEED='{raw}': {e}");
+                    None
+                }
+            },
+            _ => None,
+        };
         let load_path = std::env::var_os("WRIGGLING_PANDAS_LOAD")
             .filter(|p| !p.is_empty())
             .map(PathBuf::from);
@@ -374,16 +383,37 @@ fn run<W: World>(
                         })
                         .collect();
                     if let Err(e) = game.adopt(populations) {
-                        panic!("Cannot adopt seeded populations: {e}");
+                        eprintln!("Cannot adopt seeded populations: {e}");
+                        return AppExit::error();
                     }
                 }
             }
             if let Some(file) = load_path {
-                let pop = Population::<f32>::load_from_file(&file).unwrap_or_else(|e| {
-                    panic!("Cannot load population from {}: {e}", file.display())
-                });
+                if W::SIDES.len() != 1 {
+                    eprintln!(
+                        "WRIGGLING_PANDAS_LOAD only supports single-side modes (mode '{}' has {} sides)",
+                        W::NAME,
+                        W::SIDES.len()
+                    );
+                    return AppExit::error();
+                }
+                if !file.is_file() {
+                    eprintln!("Cannot load population from {}: not a file", file.display());
+                    return AppExit::error();
+                }
+                let mut pop = match Population::<f32>::load_from_file(&file) {
+                    Ok(pop) => pop,
+                    Err(e) => {
+                        eprintln!("Cannot load population from {}: {e}", file.display());
+                        return AppExit::error();
+                    }
+                };
+                if let Some(seed) = seed {
+                    pop.set_seed(seed.wrapping_add(1));
+                }
                 if let Err(e) = game.adopt(vec![pop]) {
-                    panic!("Cannot adopt population from {}: {e}", file.display());
+                    eprintln!("Cannot adopt population from {}: {e}", file.display());
+                    return AppExit::error();
                 }
                 if let Some(label) = gen_label {
                     game.generation = label;

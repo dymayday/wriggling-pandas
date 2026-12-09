@@ -353,11 +353,12 @@ fn export_visual_bench_population() {
         .max()
         .unwrap_or(0);
     println!(
-        "gen80 morphology -> max_hidden: {max_hidden}, max_gyros: {max_gyros}, max_forward: {max_forward}"
+        "gen120 morphology -> max_hidden: {max_hidden}, max_gyros: {max_gyros}, max_forward: {max_forward}"
     );
 
     let mut sim = Game::<Nebula>::start(&[DEFAULT_SHIPS], WORLD_SIZE, 42);
-    let loaded = Population::<f32>::load_from_file(&file).unwrap();
+    let mut loaded = Population::<f32>::load_from_file(&file).unwrap();
+    loaded.set_seed(43);
     sim.adopt(vec![loaded]).unwrap();
 
     let mut core_ticks = Vec::new();

@@ -55,10 +55,13 @@ fn sample_cosmic_env(r: vec3<f32>, roughness: f32, warmth: f32) -> vec3<f32> {
     );
 
     let band_sharp = mix(11.0, 2.8, roughness);
-    let horizon_band = exp(-pow((ry - 0.04) * band_sharp, 2.0)) * (0.56 + 0.44 * az_wave);
+    let horizon_d = (ry - 0.04) * band_sharp;
+    let horizon_band = exp(-(horizon_d * horizon_d)) * (0.56 + 0.44 * az_wave);
     let upper_band = smoothstep(0.06, 0.68, ry) * (0.46 + 0.54 * az_fine);
-    let zenith_streak = exp(-pow((ry - 0.42) * mix(9.5, 2.8, roughness), 2.0)) * (0.48 + 0.52 * az_wave);
-    let lower_bounce = exp(-pow((ry + 0.52) * 3.6, 2.0)) * 0.28;
+    let zenith_d = (ry - 0.42) * mix(9.5, 2.8, roughness);
+    let zenith_streak = exp(-(zenith_d * zenith_d)) * (0.48 + 0.52 * az_wave);
+    let lower_d = (ry + 0.52) * 3.6;
+    let lower_bounce = exp(-(lower_d * lower_d)) * 0.28;
 
     var env = shadow_trough;
     env += mid_band_col * horizon_band * 1.10;

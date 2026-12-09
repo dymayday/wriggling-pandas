@@ -33,12 +33,6 @@ const CONTROLS: &[&str] = &[
     "P: screenshot to tmp/screenshot.png",
     "?: show/hide this panel",
 ];
-pub(crate) const EXTRA_BRAINS_CONTROLS: &[&str] = &[
-    "Wheel: zoom",
-    "Drag: orbit",
-    "F: follow top 3",
-    "Z: reset view",
-];
 /// Physical digit keys (top row, numpad), so typing a generation works on any layout.
 const DIGIT_KEYS: [(KeyCode, KeyCode); 10] = [
     (KeyCode::Digit0, KeyCode::Numpad0),
@@ -66,7 +60,9 @@ struct SaveDir(PathBuf);
 pub struct NoAutosave;
 /// Inserted by a mode that provides its own styled HUD and starts with the controls panel collapsed.
 #[derive(Resource)]
-pub struct CustomHud;
+pub struct CustomHud {
+    pub extra_controls: &'static [&'static str],
+}
 /// The toggleable on-screen panels.
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Panel {
@@ -107,7 +103,7 @@ fn systems<W: World>(app: &mut App, game: Game<W>, save_dir: PathBuf) {
         .insert_resource(Speed(TICKS_PER_SECOND))
         .insert_resource(game)
         .insert_resource(SaveDir(save_dir))
-        .add_systems(FixedUpdate, tick::<W>)
+        .add_systems(FixedUpdate, tick::<W>.in_set(Simulation))
         .add_systems(PreUpdate, keys::<W>.after(bevy::input::InputSystems))
         .add_systems(Update, fast_forward::<W>.in_set(Simulation));
 }
@@ -143,13 +139,13 @@ fn spawn_hud<W: World>(
         ..default()
     };
 
-    if custom_hud.is_some() {
+    if let Some(custom_hud) = custom_hud {
         let glass_bg = BackgroundColor(Color::srgba(0.03, 0.05, 0.13, 0.88));
         let glass_border = BorderColor::all(Color::srgba(0.24, 0.82, 1.0, 0.55));
         let glass_text = TextColor(Color::srgba(0.88, 0.96, 1.0, 0.95));
         let controls_text = CONTROLS
             .iter()
-            .chain(EXTRA_BRAINS_CONTROLS.iter())
+            .chain(custom_hud.extra_controls.iter())
             .copied()
             .collect::<Vec<_>>()
             .join("\n");

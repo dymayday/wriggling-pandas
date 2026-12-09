@@ -77,7 +77,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let filament = pow(max(0.0, 1.0 - abs(turb_b * 2.0 - 1.0)), 3.0);
 
     let outer_fade = pow(smoothstep(0.985, 0.10, r), 1.45);
-    let mid_ring = exp(-pow((r - 0.34) * 3.4, 2.0));
+    let mid_d = (r - 0.34) * 3.4;
+    let mid_ring = exp(-(mid_d * mid_d));
     let inner_eye = exp(-r * r * 19.0);
     let core_spark = exp(-r * r * 72.0);
 
