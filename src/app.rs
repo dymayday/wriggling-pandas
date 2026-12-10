@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bevy::input::ButtonState;
@@ -26,6 +28,7 @@ const CONTROLS: &[&str] = &[
     "N: reset the speed (and stop fast-forward)",
     "E: finish the current round (or stop fast-forward)",
     "G + digits + Enter: fast-forward to a generation",
+    "M: return to the game menu",
     "Esc: cancel fast-forward or typing, else quit",
     "S: save the last settled population, L: load last save",
     "T: show/hide the scores",
@@ -61,6 +64,23 @@ pub struct KeyCapture {
     pub suppress_fly_keys: bool,
     pub consume_escape: bool,
     pub gen_input_handled: bool,
+}
+
+#[derive(Resource, Clone, Default)]
+pub struct ReturnToMenu(Arc<AtomicBool>);
+
+impl ReturnToMenu {
+    pub fn request(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    pub fn clear(&self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+
+    pub fn is_requested(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
 }
 
 /// Where saves go. A resource so tests can point it at a temporary directory.
@@ -115,6 +135,7 @@ fn systems<W: World>(app: &mut App, game: Game<W>, save_dir: PathBuf) {
         .insert_resource(Speed(TICKS_PER_SECOND))
         .insert_resource(game)
         .insert_resource(SaveDir(save_dir))
+        .init_resource::<ReturnToMenu>()
         .add_systems(FixedUpdate, tick::<W>.in_set(Simulation))
         .add_systems(
             PreUpdate,
@@ -652,7 +673,7 @@ fn has_program(name: &str) -> bool {
 
 /// The digit typed by this key press: from the key's label when it is a digit, else from the
 /// physical key, so unshifted AZERTY digits and NumLock-off numpad keys still work.
-fn typed_digit(event: &KeyboardInput) -> Option<char> {
+pub(crate) fn typed_digit(event: &KeyboardInput) -> Option<char> {
     if let Key::Character(c) = &event.logical_key
         && let [d] = c.as_bytes()
         && d.is_ascii_digit()
@@ -666,12 +687,16 @@ fn typed_digit(event: &KeyboardInput) -> Option<char> {
 }
 
 /// Handle key presses by the key's label, so any keyboard layout works. OS key repeats are
-/// honored (e.g. holding the Up arrow), except for Esc, E, ?, R, P, S, L and T so holding them never
+/// honored (e.g. holding the Up arrow), except for Esc, E, ?, R, P, S, L, T and M so holding them never
 /// chains actions or file writes. While a generation is being typed (after G), keys only edit that input.
 fn keys<W: World>(
     mut game: ResMut<Game<W>>,
     (mut speed, mut time): (ResMut<Speed>, ResMut<Time<Fixed>>),
-    (dir, mut capture): (Res<SaveDir>, Option<ResMut<KeyCapture>>),
+    (dir, mut capture, return_to_menu): (
+        Res<SaveDir>,
+        Option<ResMut<KeyCapture>>,
+        Res<ReturnToMenu>,
+    ),
     mut events: MessageReader<KeyboardInput>,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
@@ -684,6 +709,9 @@ fn keys<W: World>(
             (c.suppress_fly_keys, c.consume_escape)
         })
         .unwrap_or((false, false));
+    let mut escape_handled = false;
+    let mut quit_requested = false;
+    let mut menu_requested = false;
     let game = &mut *game;
     for event in events.read() {
         if event.state != ButtonState::Pressed {
@@ -701,7 +729,7 @@ fn keys<W: World>(
         if event.repeat
             && matches!(
                 key.as_str(),
-                "escape" | "e" | "?" | "r" | "p" | "s" | "l" | "t"
+                "escape" | "e" | "?" | "r" | "p" | "s" | "l" | "t" | "m"
             )
         {
             continue;
@@ -719,7 +747,10 @@ fn keys<W: World>(
                 "backspace" => {
                     buf.pop();
                 }
-                "escape" => game.gen_input = None,
+                "escape" => {
+                    game.gen_input = None;
+                    escape_handled = true;
+                }
                 "enter" => {
                     let target = target_generation(buf, game.generation);
                     game.gen_input = None;
@@ -809,6 +840,9 @@ fn keys<W: World>(
                 save(&dir.0, game);
             }
             "t" => toggle_panel(&mut panels, Panel::Scores),
+            "m" => {
+                menu_requested = true;
+            }
             "n" => {
                 if game.fast_forward.take().is_some() {
                     info!("Fast-forward cancelled.");
@@ -823,14 +857,22 @@ fn keys<W: World>(
                 info!("{} ticks per second.", speed.0);
             }
             "escape" => {
+                escape_handled = true;
                 if game.fast_forward.take().is_some() {
                     info!("Fast-forward cancelled.");
                 } else if !escape_captured {
-                    exit.write(AppExit::Success);
+                    quit_requested = true;
                 }
             }
             _ => (),
         }
+    }
+    if quit_requested {
+        return_to_menu.clear();
+        exit.write(AppExit::Success);
+    } else if menu_requested && !escape_handled {
+        return_to_menu.request();
+        exit.write(AppExit::Success);
     }
 }
 
@@ -1804,5 +1846,83 @@ mod tests {
         app.update();
         assert_eq!(game(&app).gen_input, None);
         assert!(app.world().resource::<KeyCapture>().gen_input_handled);
+    }
+
+    fn enqueue_key(app: &mut App, key: Key, repeat: bool) {
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::F24,
+            logical_key: key,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat,
+            window: Entity::PLACEHOLDER,
+        });
+    }
+
+    #[test]
+    fn m_returns_to_menu_and_respects_repeat_and_gen_input() {
+        let dir = temp_dir("return-to-menu");
+        let mut app = test_app::<Garden>(&dir, Duration::ZERO);
+
+        enqueue_key(&mut app, letter("m"), true);
+        app.update();
+        assert!(!app.world().resource::<ReturnToMenu>().is_requested());
+        assert!(app.should_exit().is_none());
+
+        app.world_mut().resource_mut::<Game<Garden>>().gen_input = Some("12".into());
+        press(&mut app, letter("m"));
+        assert!(!app.world().resource::<ReturnToMenu>().is_requested());
+        assert!(app.should_exit().is_none());
+
+        app.world_mut().resource_mut::<Game<Garden>>().gen_input = None;
+        press(&mut app, letter("m"));
+        assert!(app.world().resource::<ReturnToMenu>().is_requested());
+        assert_eq!(app.should_exit(), Some(AppExit::Success));
+    }
+
+    #[test]
+    fn escape_overrides_m_in_both_orders_across_all_modal_states() {
+        let dir = temp_dir("m-vs-esc");
+        for order in [[letter("m"), Key::Escape], [Key::Escape, letter("m")]] {
+            let mut app = test_app::<Garden>(&dir, Duration::ZERO);
+            for key in &order {
+                enqueue_key(&mut app, key.clone(), false);
+            }
+            app.update();
+            assert!(!app.world().resource::<ReturnToMenu>().is_requested());
+            assert_eq!(app.should_exit(), Some(AppExit::Success));
+
+            let mut app = test_app::<Garden>(&dir, Duration::ZERO);
+            app.world_mut().resource_mut::<Game<Garden>>().gen_input = Some("7".into());
+            for key in &order {
+                enqueue_key(&mut app, key.clone(), false);
+            }
+            app.update();
+            assert_eq!(game(&app).gen_input, None);
+            assert!(!app.world().resource::<ReturnToMenu>().is_requested());
+            assert!(app.should_exit().is_none());
+
+            let mut app = test_app::<Garden>(&dir, Duration::ZERO);
+            app.world_mut().resource_mut::<Game<Garden>>().fast_forward = Some(999);
+            for key in &order {
+                enqueue_key(&mut app, key.clone(), false);
+            }
+            app.update();
+            assert_eq!(game(&app).fast_forward, None);
+            assert!(!app.world().resource::<ReturnToMenu>().is_requested());
+            assert!(app.should_exit().is_none());
+
+            let mut app = test_app::<Garden>(&dir, Duration::ZERO);
+            app.insert_resource(KeyCapture {
+                consume_escape: true,
+                ..default()
+            });
+            for key in &order {
+                enqueue_key(&mut app, key.clone(), false);
+            }
+            app.update();
+            assert!(!app.world().resource::<ReturnToMenu>().is_requested());
+            assert!(app.should_exit().is_none());
+        }
     }
 }
