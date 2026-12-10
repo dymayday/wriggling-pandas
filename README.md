@@ -78,6 +78,7 @@ to it tells a lure from a mote.
 ## Run
 
 ```bash
+cargo run --release              # open the choosing menu
 cargo run --release -- fighter   # the pandas
 cargo run --release -- bees      # the bees
 cargo run --release -- reef      # the reef
@@ -87,8 +88,10 @@ cargo run --release -- gods      # Puppeteer Gods (3D)
 cargo run --release -- minds     # the glass creatures
 ```
 
-With no word, `cargo run --release` starts the fighters. Any other word prints the modes and
-exits with an error.
+With no word, `cargo run --release` opens a graphical choosing menu where you can browse all
+seven games (with mouse clicks, arrow keys, or `1`–`7`), configure Reef and Sumo options before
+launch, and start with `Enter` or double-click. Any unknown word prints the modes and exits with
+an error.
 
 The reef takes options after its word, in any order: `--prey <count>` and `--hunters <count>`
 set each population's size at the start, from 2 to 200 fish (40 prey and 16 hunters when not
@@ -133,6 +136,7 @@ The same in every mode:
 - `N`: back to normal speed (also stops fast-forward)
 - `E`: finish the current round (or stop fast-forward)
 - `G`, digits, `Enter`: fast-forward to a generation
+- `M`: return to the choosing menu (preserving Reef/Sumo options)
 - `Esc`: cancel the typing or the fast-forward, else quit
 - `S`: save the last settled population (the brains as they stood after the last 10th round, or at the start or the last load if there was none since; rounds played after that are not in the save), `L`: load the last save
 - `T`: show or hide the round's scores on screen, best first, updated live (for large populations, shows the top ranks of each side so the panel stays on screen)
@@ -237,11 +241,16 @@ rounds than in the first 30.
 
 - `WRIGGLING_PANDAS_SHOT=<path>`: save a screenshot there, then quit. It is drawn off screen,
   2560 by 1440, and no window shows. Such a run saves no population, so `L` still loads your
-  own last save.
-- `WRIGGLING_PANDAS_GEN=<n>`: fast-forward to generation `n` first.
+  own last save. With no mode word, it captures the choosing menu (optional
+  `WRIGGLING_PANDAS_MENU_ARGS="<mode> [options]"` preselects a mode and its options, and
+  `WRIGGLING_PANDAS_MENU_SIZE=<width>x<height>` sets the menu's logical capture size).
+- `WRIGGLING_PANDAS_GEN=<n>`: fast-forward to generation `n` first (when a mode word is given).
 - `WRIGGLING_PANDAS_TICKS=<t>`: take it on the first frame drawn `t` ticks or more into the
-  round (default 300, at least 30).
+  round (default 300, at least 30; when a mode word is given).
 - `WRIGGLING_PANDAS_BURST=<k>`: take `k` screenshots, each due 30 ticks after the one
-  before was due and taken on the first frame drawn from then on, named `<stem>-<i>.<ext>`.
+  before was due and taken on the first frame drawn from then on, named `<stem>-<i>.<ext>`
+  (when a mode word is given).
+- Simulation screenshot variables (`WRIGGLING_PANDAS_GEN`, `_TICKS`, `_BURST`, `_SEED`, `_LOAD`,
+  `_GEN_LABEL`) only apply when launching a mode directly and are cleared across menu transitions.
 
 For example `WRIGGLING_PANDAS_SHOT=tmp/reef.png WRIGGLING_PANDAS_GEN=100 cargo run --release -- reef`.
