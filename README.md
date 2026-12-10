@@ -1,256 +1,277 @@
 # wriggling-pandas
 
-The project aims at improving my skills in Rust and in game dev just for fun.
+A Rust + Bevy neuroevolution arcade where every creature, fish, bee, bot, starship, and sky-deity is piloted by a small neural network trained by [`fluffy-penguin`](https://github.com/dymayday/fluffy-penguin) (an artificial neural network combined with a genetic algorithm).
 
-## About
+The project started as a way to learn Rust and game dev for fun, and grew into one executable housing six distinct 2D and 3D worlds—plus [one nostalgic museum piece](#where-it-all-started-fighter-pre-ai-driven-development) tucked at the bottom.
 
-The actual videogame is intended to be played by the A.I. engine ([fluffy-penguin](https://github.com/dymayday/fluffy-penguin)), an artificial neural network combined with a genetic algorithm.
+## Quick Start
 
-It is one program with seven modes, seven games the same engine learns to play. In each, every
-actor is flown by a small neural network from the engine, and the engine tunes and reshapes
-those networks round after round.
+### Requirements
 
-**fighter**: pandas in an arena shoot at each other. A panda scores +33 each time one of its
-bullets hits another panda, and loses 77 each time it is hit.
+- [Rust](https://rustup.rs/) (edition 2024; Bevy 0.20.1 requires Rust 1.97.1+)
+- [Bevy](https://bevyengine.org/) 0.20 — on Linux, install [Bevy's Linux dependencies](https://github.com/bevyengine/bevy/blob/main/docs/linux_dependencies.md)
+- [Graphviz](https://graphviz.org/) *(optional)* — pressing `R` exports every brain to `.dot`/`.svg` using `dot`
 
-**bees**: a garden where bees learn to forage. A bee scores by carrying nectar from flowers to
-the hive and by drinking at a pond when thirsty, and loses its load to a trap.
+### Launch the Choosing Menu
 
-**reef**: a lagoon where two groups of fish evolve against each other, each group with its own
-population of brains. Small silver prey feed on clouds of plankton. Bigger, darker hunters feed
-on prey. A prey scores for each piece of plankton it eats, and loses points each time it is
-caught (it comes back at once inside a coral) and each time it goes too long without eating. A
-hunter scores for each catch, then digests for a moment: its belly shows orange and it cannot
-catch. A prey inside a coral clump can be neither seen nor caught, and a hunter cannot swim in.
-Hunters are faster in a straight line; prey turn much tighter.
-
-**sumo**: forty bumper bots on a round stone platform in the sky. A round is cut into bouts.
-In each, the platform starts whole and shrinks from its rim in; a bot whose centre passes the
-rim falls and is out until the next bout, and the bout ends when at most one bot still stands.
-Two bots that meet are thrown apart, never slower than a fixed kick however gently they
-touched, so a crowd that keeps pushing cannot pile up and stand still. A bot can brace: it then
-cannot drive, brakes harder and weighs twice as much in a collision. A bot scores for each
-knockout (a rival that falls within moments of its hit; the knockout goes to the last bot to
-hit that rival, if it still stands), for the share of each bout it stood and for being the last
-one standing. Its score is the average of that per bout.
-
-**brains**: twenty-four translucent 3D neural-constellation spaceships dogfighting inside a
-shrinking crystal nebula sphere. Each ship's physical hull is built straight from its live
-`fluffy-penguin` genome: genome length sets its mass and agility, active sensor inputs mount
-four front crystal dishes, four stern cores drive yaw, pitch, thrust and the plasma cannon,
-hidden neurons form an ablative crystal shield shell around the spine, active forward jumpers
-back up damaged actuator cores, and active recurrent jumpers spin golden gyro-rings that
-preserve decaying sensor echoes after a dish is lost. Plasma hits shatter individual pods
-mid-bout—blinding dishes, degrading engines or cannons, or absorbing onto hidden armor pods—and
-a ship shatters after two spine hits or three vital lobotomies. A round is cut into bouts and
-scored as the average per bout.
-
-**gods**: Puppeteer Gods, drawn in 3D, where two populations evolve against each other on a
-floating emerald archipelago. Forty-eight mortals forage wild and blessed fruit on the central
-plaza, carry offerings across the canal and arched bridges to outer totem shrines, and can
-dash out of incoming smite warnings. Eight floating mask-deities above the sky ring move a
-ground cursor in their own totem-aligned frame, casting golden blessing rain onto the plaza to
-spawn high-value speed-boosting fruit or crimson smite lightning anywhere on the island. A
-mortal earns more by scamming a deity's blessed fruit to a rival shrine; a deity scores for
-blessed offerings at its own shrine and for smiting off-plaza scammers carrying its blessed
-fruit closer to a rival totem than to its own, and loses points when scammed or when smiting innocent mortals.
-
-**minds**: forty glass creatures in a box of deep water, drawn in 3D, whose bodies are their own
-networks: a tendril at the front for each sense the network still reads, an orb for each hidden
-neuron, fins at the back for its three controls, and a filament for each link, lit by the
-network's live activity. A creature turns left and right, pitches up and down (never past 70
-degrees) and thrusts. A bigger network makes a heavier body: its mass is 1 for a fresh network and
-grows with the network's length, so a big brain speeds up and turns more slowly, and a pruned one
-more quickly. Golden motes sink through the water, and a creature scores 10 for each it eats. Two
-scripted anglerfish chase the nearest creature within 350, or wander, each with a lure that looks
-exactly like a mote to the creatures' senses. An angler lunges at a creature in front of its
-mouth, or at one that touches its lure; a creature it catches loses 50 and comes back at once far
-from every angler, and the angler then digests for a while and cannot strike. Only the angler next
-to it tells a lure from a mote.
-
-## Requirements
-
-- [Rust](https://rustup.rs/).
-- [Bevy](https://bevyengine.org/) is the game engine. On Linux it needs a few system packages,
-  see [Bevy's Linux dependencies](https://github.com/bevyengine/bevy/blob/main/docs/linux_dependencies.md).
-- [Graphviz](http://www.graphviz.org/), optional: `R` renders the brains and needs Graphviz's `dot`.
-
-## Run
+Running with no arguments opens the graphical launcher, where you can browse all worlds, tweak Reef and Sumo options before launching, and preview the exact CLI command:
 
 ```bash
-cargo run --release              # open the choosing menu
-cargo run --release -- fighter   # the pandas
-cargo run --release -- bees      # the bees
-cargo run --release -- reef      # the reef
-cargo run --release -- sumo      # the bumper bots
-cargo run --release -- brains    # the glass brains
-cargo run --release -- gods      # Puppeteer Gods (3D)
-cargo run --release -- minds     # the glass creatures
+cargo run --release
 ```
 
-With no word, `cargo run --release` opens a graphical choosing menu where you can browse all
-seven games (with mouse clicks, arrow keys, or `1`–`7`), configure Reef and Sumo options before
-launch, and start with `Enter` or double-click. Any unknown word prints the modes and exits with
-an error.
+![Graphical choosing menu with Reef options](docs/screenshots/menu.png)
 
-The reef takes options after its word, in any order: `--prey <count>` and `--hunters <count>`
-set each population's size at the start, from 2 to 200 fish (40 prey and 16 hunters when not
-set), and `--size <width>x<height>` sets the board. Each side must be between 400 and 4000,
-and the board must be large enough for the six coral clumps (960x540 when not set). The
-fighter, bees, brains, gods and minds take no options.
+**Menu controls:** click a card or use `↑`/`↓` (`W`/`S`, `K`/`J`) or `1`–`7` to pick a mode; adjust **Reef** or **Sumo Storm** options with the stepper buttons (`Scale fish` matches default density on Reef, `R` resets options to defaults); press `Enter`, `Space`, or double-click a card to launch; `Esc` quits. Press `M` inside any game to return to the menu (preserving the current mode's Reef or Sumo options).
+
+### Launch a Game Directly
 
 ```bash
+cargo run --release -- bees                                              # foraging meadow (2D)
+cargo run --release -- reef                                              # predator-prey lagoon (2D)
+cargo run --release -- reef --prey 150 --hunters 40 --size 1920x1080     # larger lagoon
+cargo run --release -- sumo                                              # crumbling sky-ring (3D)
+cargo run --release -- sumo --bots 80 --radius 500 --bout 500            # faster, bigger arena
+cargo run --release -- brains                                            # Glass Brains (3D)
+cargo run --release -- gods                                              # Puppeteer Gods (3D)
+cargo run --release -- minds                                             # Glass Minds (3D)
+```
+
+Passing an unknown mode name prints all valid modes (`fighter, bees, reef, sumo, brains, gods, minds`) and exits with an error.
+
+## Games at a Glance
+
+| Mode | View | Populations | Configurable CLI Options |
+| --- | --- | --- | --- |
+| [**Bees**](#bees) | 2D | 48 bees | None |
+| [**Reef**](#reef) | 2D | 40 prey / 16 hunters | `--prey`, `--hunters`, `--size` |
+| [**Sumo Storm**](#sumo-storm) | 3D | 40 bots | `--bots`, `--radius`, `--bout` |
+| [**Glass Brains**](#glass-brains) | 3D | 24 ships | None |
+| [**Puppeteer Gods**](#puppeteer-gods) | 3D | 48 mortals / 8 deities | None |
+| [**Glass Minds**](#glass-minds) | 3D | 40 creatures (+ 2 anglers) | None |
+
+*(Looking for mode `1`, `fighter`? Scroll down to [Where It All Started](#where-it-all-started-fighter-pre-ai-driven-development).)*
+
+---
+
+## Bees
+
+![Bees gameplay screenshot](docs/screenshots/bees.png)
+
+A sunlit 2D meadow where 48 bees learn to forage. Bees score by gathering nectar from flowers (`+10`) and delivering it back to the central hive (`+50`), hydrate at two ponds (`+1` when thirsty—going 1,200 ticks without water dries a bee out and cuts its top speed to 10%), and avoid two carnivorous traps (`-30` and loss of carried nectar).
+
+**Run:**
+
+```bash
+cargo run --release -- bees
+```
+
+**Configuration:** `bees` takes no CLI options (fixed `960×540` board, 48 bees, 12 flowers, 2 ponds, 2 traps). Fixed 2D camera.
+
+---
+
+## Reef
+
+![Reef gameplay screenshot](docs/screenshots/reef.png)
+
+A 2D lagoon where two independent populations co-evolve against each other. Agile silver prey graze on glowing plankton clouds (`+10` per piece; each cloud holds 6 pieces), lose points when caught (`-80`, respawning immediately inside a coral clump) or when starving (`-10` per 600 ticks without food), and can hide inside six coral clumps where hunters can neither see nor enter. Bigger, darker hunters are faster in a straight line while prey turn much tighter; each catch scores `+10` and puts the hunter into a 90-tick digestion state (orange belly, unable to catch).
+
+**Run:**
+
+```bash
+cargo run --release -- reef
 cargo run --release -- reef --prey 150 --hunters 40 --size 1920x1080
 ```
 
-Without `--size`, the reef prints a list of boards in the window's shape, from 960x540 to
-3840x2160. Each comes with populations of the default's density, up to 200 prey with the
-hunters in the default's ratio. Each line can be copied as it is.
+**Configuration** *(options may appear in any order, or be tuned in the choosing menu)*:
 
-A loaded save brings its own population sizes, and keeps the board the game started with.
+| Option | Default | Allowed Range / Format | Description |
+| --- | --- | --- | --- |
+| `--prey <count>` | `40` | `2..=200` | Starting prey population |
+| `--hunters <count>` | `16` | `2..=200` | Starting hunter population |
+| `--size <width>x<height>` | `960x540` | Each side `400..=4000` | Board dimensions (must fit the 6 coral clumps) |
 
-The plankton grows with the reef: 8 clouds on the default board with 40 prey, and more on a
-bigger board or with more prey, whichever calls for more. A board twice as wide and twice as
-high holds 32 clouds; 200 prey get 40.
+- Without `--size`, `reef` prints copy-pasteable 16:9 board presets from `960x540` up to `3840x2160` with density-matched populations (capped at 200 prey, keeping the default hunter ratio).
+- Plankton scales automatically with the lagoon: 8 clouds on `960x540` with 40 prey, increasing with board area or prey count (whichever calls for more—e.g. `1920x1080` spawns 32 clouds; 200 prey get 40).
+- Loading a save (`L`) adopts the save's population sizes while keeping the board size you launched with.
 
-Sumo takes options after its word too, in any order: `--bots <count>` sets the bots at the
-start, from 2 to 200 (40 when not set), `--radius <units>` sets the platform's starting radius,
-from 100 to 1000 (250 when not set; a bot's radius is 10), and `--bout <ticks>` sets how many
-ticks the platform takes to crumble from its full size to nothing, which is how long a bout
-lasts at most, from 300 to 4940 (1000 when not set). The fewer the ticks, the faster the ground
-breaks. A bout's length does not depend on the radius, so a bigger platform's rim recedes
-faster. With or without `--bout`, a bout that starts with fewer ticks left in the round is
-shortened to fit them, so its ground breaks faster. A loaded save brings its own bots, and
-keeps the radius and the bout length the game started with.
+---
+
+## Sumo Storm
+
+![Sumo Storm gameplay screenshot](docs/screenshots/sumo.png)
+
+Bumper bots battling across timed bouts on a crumbling stone ring high in the clouds. Each bout starts with a full stone platform that shrinks inward from the rim; any bot whose center passes the edge plunges off until the next bout, and a bout ends when at most one bot remains standing. Collisions always kick bots apart above a minimum speed so crowds never deadlock. A bot can **brace** to sacrifice drive for stronger braking and double collision mass. Scores are averaged per bout across knockouts (`100`, awarded to the last still-standing rival to hit a bot within 90 ticks before it falls), survival share (`50`), and last standing (`50`).
+
+**Run:**
 
 ```bash
+cargo run --release -- sumo
 cargo run --release -- sumo --bots 80 --radius 500
-cargo run --release -- sumo --bout 500    # the ground breaks twice as fast
+cargo run --release -- sumo --bout 500    # platform crumbles twice as fast
 ```
 
-## Keys
+**Configuration** *(options may appear in any order, or be tuned in the choosing menu)*:
 
-The same in every mode:
+| Option | Default | Allowed Range | Description |
+| --- | --- | --- | --- |
+| `--bots <count>` | `40` | `2..=200` | Starting bumper bots |
+| `--radius <units>` | `250` | `100..=1000` | Starting platform radius (each bot has radius `10`) |
+| `--bout <ticks>` | `1000` | `300..=4940` | Ticks for the platform to crumble completely (max bout length) |
 
-- Up/Down arrows: double or halve the simulation's speed
-- `N`: back to normal speed (also stops fast-forward)
-- `E`: finish the current round (or stop fast-forward)
-- `G`, digits, `Enter`: fast-forward to a generation
-- `M`: return to the choosing menu (preserving Reef/Sumo options)
-- `Esc`: cancel the typing or the fast-forward, else quit
-- `S`: save the last settled population (the brains as they stood after the last 10th round, or at the start or the last load if there was none since; rounds played after that are not in the save), `L`: load the last save
-- `T`: show or hide the round's scores on screen, best first, updated live (for large populations, shows the top ranks of each side so the panel stays on screen)
-- `R`: render each brain to dot/svg in `tmp/<mode>/` (needs Graphviz); the reef's go to
-  `tmp/reef/prey/` and `tmp/reef/hunters/`, and the gods' go to `tmp/gods/mortals/` and
-  `tmp/gods/deities/`
-- `P`: screenshot to `tmp/screenshot.png`
-- `?`: show or hide the controls panel
+- Fewer `--bout` ticks make the stone ring collapse faster. Bout duration does not scale with `--radius`, so larger platforms recede faster in units per tick.
+- A bout starting with fewer ticks remaining in the round is shortened to fit them (a new bout starts only when enough ticks remain for the minimum bout plus break).
+- Loading a save (`L`) adopts the save's bot count while keeping the `--radius` and `--bout` you launched with.
 
-In sumo only: the mouse wheel zooms in and out, up to about 4 times closer; holding the left
-mouse button and dragging moves the view over the platform; `Z` shows the whole platform again.
+**Camera controls:** mouse wheel zooms up to ~4× closer; left-drag pans across the platform; `Z` resets to the full platform view.
 
-In brains only: the mouse wheel zooms from macro close-up out to the crystal canyon (or dollies
-forward/back while free-flying); left-dragging orbits the camera; middle-dragging or
-`Shift` + left-dragging pans the 3D focus anywhere in the world; holding the right mouse button or
-pressing `V` enters Free-Fly observer mode (`WASD` move, `Q`/`E` descend/ascend, `Shift` boosts
-speed, drag looks around, `V` or `Esc` exits Free-Fly; `S` and `E` are suppressed while flying);
-`F` follows the top 3 leaders; `Z` resets the view. The controls panel starts collapsed and opens
-with `?`.
+---
 
-In minds only: left-dragging orbits the camera; `Shift` + left-dragging or middle-dragging pans in
-the camera plane; the mouse wheel zooms; holding the right mouse button enables free-look and
-`WASD`/`QE` free-fly (`Shift` boosts speed, and `S`/`E` plus physical fly keys are suppressed while
-flying); left-clicking a creature or pressing `F` (toggles) / `Left` / `Right` (`[` / `]`) follows a
-creature up close to inspect its live network (panning, right-click free-fly, `F`, or `Z` releases
-follow); `Z` resets to the default overview.
+## Glass Brains
 
-In gods only: uses the same observer camera controls (left-drag orbits, `Shift` + left-drag or
-middle-drag pans, mouse wheel zooms, holding the right mouse button enables free-look and
-`WASD`/`QE` free-fly with `Shift` boost); left-clicking a mortal or deity, pressing `F` (toggles),
-`Left` / `Right` (`[` / `]`) to cycle, or `Tab` to switch between mortals and deities follows an
-actor up close; `Z` resets to the default overview.
+![Glass Brains gameplay screenshot](docs/screenshots/brains.png)
 
-The three best-scoring pandas, bees, bots, brains or creatures of the round wear a gold, a silver
-and a bronze ring, and the HUD gives their specimen numbers and scores; one whose score is not
-above zero wears none. A bot's ring hides while the bot is off the platform, and a brain's ring
-hides while the ship is destroyed. A creature's ring is a halo floating above it. A specimen's
-number is the one `R` gives its brain's file.
+Twenty-four translucent 3D neural-constellation spaceships dogfighting inside a shrinking crystal nebula sphere. Each ship's physical hull is built straight from its live `fluffy-penguin` genome: genome length sets mass and agility, active sensor inputs mount four front crystal dishes, four stern cores drive yaw, pitch, thrust, and the plasma cannon, hidden neurons form an ablative crystal shield shell around the spine, active forward jumpers back up damaged actuator cores, and active recurrent jumpers spin golden gyro-rings that preserve decaying sensor echoes after a dish is lost. Plasma hits shatter individual pods mid-bout—blinding dishes, degrading engines or cannons, or absorbing onto hidden armor pods—and a ship is destroyed after two spine hits or three vital lobotomies. Rounds are split into bouts and scored as the average per bout.
 
-The reef and gods modes show all of this once per group. The reef's HUD has two blocks under the
-generation line: the plankton eaten this round and in the best round with the top three prey,
-then the prey caught this round and in the best round with the top three hunters. The gods' HUD
-shows offerings delivered with the top three mortals and blessed sacrifices with the top three
-deities; in 3D, the top three mortals wear rings on the island and the top three deities wear
-celestial halos above the sky ring and around their totems. `T` shows one table per group, with
-`offer` and `bless` as the last columns in `gods` (`meals` and `catch` in `reef`). A specimen's
-number counts within its group.
-
-A generation is one round: every brain tries new weights, and keeps them if it scored at least
-as well as before. Every 10th round the engine also keeps the best brains and refills the
-population with their children, each one structural change away; the population is saved then.
-
-## Saves
-
-Saves are per mode, in `tmp/save/<mode>/`: `tmp/save/fighter/`, `tmp/save/bees/`,
-`tmp/save/reef/`, `tmp/save/sumo/`, `tmp/save/brains/`, `tmp/save/gods/` and `tmp/save/minds/`. A
-fighter, bee, sumo, brains or minds save is one file. A reef save is one folder holding `prey.bc`
-and `hunters.bc`, and a gods save is one folder holding `mortals.bc` and `deities.bc`; `L` loads
-both or nothing. Saves of the old fighter game (before the modes) are not loaded.
-
-## Tests
+**Run:**
 
 ```bash
-cargo test --release                                                  # the rules, the senses, the loop, the app
-cargo test --release learning_check -- --ignored --nocapture          # the bees' learning check: trains 300 rounds, minutes
-cargo test --release learning_report -- --ignored --nocapture         # the reef's learning report: minutes too
-cargo test --release sumo_training_report -- --ignored --nocapture    # the sumo training report: minutes too
-cargo test --release brains_training_report -- --ignored --nocapture  # the glass brains training report: minutes too
-cargo test --release gods_training_report -- --ignored --nocapture    # the gods training report: minutes too
-cargo test --release minds_training_report -- --ignored --nocapture   # the minds training report: minutes too
+cargo run --release -- brains
 ```
 
-The learning check trains a fresh swarm and asserts that late rounds deliver nectar, drink and
-stay hydrated. With the engine's current weight tuner it passes on some runs and misses on
-others, mostly on water.
+**Configuration:** `brains` takes no CLI options (24 ships, 12 senses, 4 controls, shrinking nebula bouts).
 
-The learning report trains fresh prey and hunters against each other and prints, round by
-round, what the prey ate, how often they were caught, how long they hid and what the hunters
-caught. It then compares the first and the last round's fish against fixed opponents. It asserts
-only that the prey learn to feed: in an arms race nothing else is promised on a given run.
+**Camera & HUD controls:**
+- The custom glassmorphic HUD starts with the controls panel collapsed—press `?` to toggle it.
+- **Left-drag:** orbit · **Middle-drag** or **`Shift` + Left-drag:** pan · **Mouse wheel:** zoom (or dolly forward/back while free-flying)
+- **Hold Right-click** (temporary) or press **`V`** (toggle): Free-Fly observer mode (`WASD` move, `Q`/`E` descend/ascend, `Shift` speed boost, right-drag or left-drag while toggled to look; `V` or `Esc` exits; `S` and `E` are suppressed while flying)
+- **`F`:** cycle through the top 3 leaders (then release) · **`Z`:** reset view
 
-The sumo training report trains fresh bots for 300 rounds and prints, round by round, the lone
-falls and the knockouts per bout, how fast the standing bots move in the second half of a bout
-and the share of their bouts the bots stood. It then sums up the first and the last 30 rounds,
-and asserts only that the bots stand a larger share of their bouts in the last than in the first.
+---
 
-The gods training report trains fresh mortals and deities with seeded populations for 150 rounds
-and replays the first and last rounds' networks one side at a time against fixed reference
-opponents, asserting that evolved mortals improve against a fixed smiting deity and evolved
-deities improve against loyal mortals (the scammer-mortal replay is printed alongside).
+## Puppeteer Gods
 
-The glass brains training report trains 24 seeded brains headless, prints per-round lobotomies,
-kills and topology stats, and evaluates frozen generation-0 vs evolved populations against fixed
-reference opponents with swapped spawn slots.
+![Puppeteer Gods gameplay screenshot](docs/screenshots/gods.png)
 
-The minds training report trains fresh creatures for 300 rounds and prints, round by round, the
-motes eaten, the catches, the mean score, the mean, smallest and largest network length, and how
-many creatures have a hidden neuron. It asserts only that the mean score is higher in the last 30
-rounds than in the first 30.
+Two 3D populations co-evolving on a floating emerald archipelago ringed by waterfalls. Forty-eight mortals forage wild and blessed fruit on the central plaza, carry offerings across the canal and arched bridges to outer totem shrines, and can dash out of incoming smite warnings. Eight expressive mask-deities perched on the sky bridge move a ground cursor in their own totem-aligned frame, casting golden **blessing rain** onto the plaza (spawning high-value, speed-boosting fruit) or crimson **smite lightning** anywhere on the island. Mortals earn more by scamming a deity's blessed fruit to a rival shrine; deities score for blessed offerings at their own shrine and for smiting off-plaza scammers carrying their blessed fruit closer to a rival totem, and lose points when scammed or when smiting innocent mortals.
 
-## Pictures without a hand on the keyboard
+**Run:**
 
-- `WRIGGLING_PANDAS_SHOT=<path>`: save a screenshot there, then quit. It is drawn off screen,
-  2560 by 1440, and no window shows. Such a run saves no population, so `L` still loads your
-  own last save. With no mode word, it captures the choosing menu (optional
-  `WRIGGLING_PANDAS_MENU_ARGS="<mode> [options]"` preselects a mode and its options, and
-  `WRIGGLING_PANDAS_MENU_SIZE=<width>x<height>` sets the menu's logical capture size).
-- `WRIGGLING_PANDAS_GEN=<n>`: fast-forward to generation `n` first (when a mode word is given).
-- `WRIGGLING_PANDAS_TICKS=<t>`: take it on the first frame drawn `t` ticks or more into the
-  round (default 300, at least 30; when a mode word is given).
-- `WRIGGLING_PANDAS_BURST=<k>`: take `k` screenshots, each due 30 ticks after the one
-  before was due and taken on the first frame drawn from then on, named `<stem>-<i>.<ext>`
-  (when a mode word is given).
-- Simulation screenshot variables (`WRIGGLING_PANDAS_GEN`, `_TICKS`, `_BURST`, `_SEED`, `_LOAD`,
-  `_GEN_LABEL`) only apply when launching a mode directly and are cleared across menu transitions.
+```bash
+cargo run --release -- gods
+```
 
-For example `WRIGGLING_PANDAS_SHOT=tmp/reef.png WRIGGLING_PANDAS_GEN=100 cargo run --release -- reef`.
+**Configuration:** `gods` takes no CLI options (48 mortals, 8 deities).
+
+**Camera controls:**
+- **Left-drag:** orbit · **`Shift` + Left-drag** or **Middle-drag:** pan · **Mouse wheel:** zoom
+- **Hold Right-click:** free-look + `WASD`/`Q`/`E` free-fly (`Shift` boosts speed; fly keys are suppressed from global shortcuts while flying)
+- **Left-click** a mortal or deity, or press **`F`** (toggle), **`Left`/`Right`** (`[`/`]`) to cycle, or **`Tab`** to switch between mortals and deities to follow up close
+- **`Z`:** reset to the default overview
+
+---
+
+## Glass Minds
+
+![Glass Minds gameplay screenshot](docs/screenshots/minds.png)
+
+Forty translucent creatures swimming through a 3D deep-water box (`960×540×540`) whose bodies *are* their own live networks: a front tendril for every sense still read, a glowing orb for each hidden neuron, rear fins for the three controls (yaw, pitch clamped to ±70°, thrust), and internal filaments lit by live activation. A larger genome builds a heavier body (mass `1` for a fresh network, growing linearly with genome length), making bloated brains slower to accelerate and turn while pruned ones stay nimble. Golden motes sink through the light shafts (`+10` each). Two scripted anglerfish chase the nearest creature within 350 units (or wander), dangling a glowing lure indistinguishable from a mote to the creatures' senses; getting caught costs `-50` (respawning far from all anglers) and puts the angler into a digestion cooldown. Only the angler body next to the lure reveals the trap.
+
+**Run:**
+
+```bash
+cargo run --release -- minds
+```
+
+**Configuration:** `minds` takes no CLI options (40 creatures, 2 scripted anglerfish).
+
+**Camera controls:**
+- **Left-drag:** orbit · **`Shift` + Left-drag** or **Middle-drag:** pan · **Mouse wheel:** zoom
+- **Hold Right-click:** free-look + `WASD`/`Q`/`E` free-fly (`Shift` boosts speed; fly keys are suppressed from global shortcuts while flying)
+- **Left-click** a creature, or press **`F`** (toggle) / **`Left`/`Right`** (`[`/`]`) to follow a creature up close and inspect its live neural network (panning, right-click free-fly, `F`, or `Z` releases follow)
+- **`Z`:** reset to the default overview
+
+---
+
+## Shared Controls & HUD
+
+These keys work in every mode:
+
+| Key | Action |
+| --- | --- |
+| `Up` / `Down` | Double or halve simulation speed (`22.5` to `1,440` ticks/sec; default `90`) |
+| `N` | Reset to normal speed (also stops fast-forward) |
+| `E` | Finish the current round (or stop fast-forward) |
+| `G`, digits, `Enter` | Fast-forward to a target generation (`Backspace` edits, `Esc` cancels) |
+| `M` | Return to the choosing menu (preserving the current mode's Reef/Sumo options) |
+| `Esc` | Cancel generation typing or fast-forward, else quit |
+| `S` / `L` | Save the last settled population / load the latest save |
+| `T` | Toggle live on-screen scores table, ranked best-first (capped for large populations so every side fits) |
+| `R` | Render every brain to `.dot`/`.svg` in `tmp/<mode>/` (or `tmp/<mode>/<side>/` for 2-side modes; requires Graphviz) |
+| `P` | Save a screenshot of the active window to `tmp/screenshot.png` |
+| `?` | Show or hide the controls panel |
+
+**Top-3 leaders:** The top three positive-scoring actors of each round wear gold, silver, and bronze rings (floating halos above creatures in `minds`, and both island rings for mortals and celestial halos for deities in `gods`). Rings hide while a `sumo` bot is off the platform or a `brains` ship is destroyed. Each specimen's ID in the HUD and `T` table matches the number `R` writes to its brain graph file. Two-side modes (`reef` and `gods`) show separate HUD blocks and `T` score tables per side (`meals`/`catch` in `reef`; `offer`/`bless` in `gods`).
+
+## Evolution & Saves
+
+One generation is one 5,000-tick round: every brain tests perturbed weights and keeps them if it scores at least as well as before. Every 10th round, `fluffy-penguin` keeps the strongest brains, refills the population with children one structural mutation away, and autosaves that settled snapshot.
+
+Saves are stored per mode under `tmp/save/<mode>/`:
+- **Single-side modes** (`bees`, `sumo`, `brains`, `minds`, `fighter`): one `.bc` file per save.
+- **Two-side modes** (`reef`, `gods`): one timestamped folder holding `prey.bc` + `hunters.bc` or `mortals.bc` + `deities.bc` (`L` loads both or nothing).
+
+`S` saves the last settled population (after the most recent 10th round, or the start/last load if none has settled since; rounds played afterward are not included). Legacy pre-modes fighter saves directly in `tmp/save/` are not loaded.
+
+## Tests & Training Reports
+
+```bash
+cargo test --release                                                  # unit & integration tests (rules, senses, loop, app, menu)
+cargo test --release learning_check -- --ignored --nocapture          # bees: trains 300 rounds (~minutes)
+cargo test --release learning_report -- --ignored --nocapture         # reef: co-evolution & reference replay (~minutes)
+cargo test --release sumo_training_report -- --ignored --nocapture    # sumo: 300-round survival & knockout report (~minutes)
+cargo test --release brains_training_report -- --ignored --nocapture  # brains: seeded topology & lobotomy benchmark (~minutes)
+cargo test --release gods_training_report -- --ignored --nocapture    # gods: 150-round co-evolution & reference replay (~minutes)
+cargo test --release minds_training_report -- --ignored --nocapture   # minds: 300-round foraging & genome-length report (~minutes)
+```
+
+Note: `learning_check` trains from a fresh clock seed and, with the current weight tuner, passes on some runs and misses on others (mostly on hydration).
+
+## Headless Screenshots
+
+You can capture crisp `2560×1440` off-screen PNGs without opening a window or touching your autosaves (`L` still loads your own last save):
+
+| Environment Variable | Applies To | Description |
+| --- | --- | --- |
+| `WRIGGLING_PANDAS_SHOT=<path>` | Menu or mode | Render off-screen, write PNG to `<path>`, and exit |
+| `WRIGGLING_PANDAS_GEN=<n>` | Direct mode (with `_SHOT`) | Fast-forward to generation `n` before capturing |
+| `WRIGGLING_PANDAS_TICKS=<t>` | Direct mode (with `_SHOT`) | Capture on the first frame at or after `t` ticks into the round (default `300`, min `30`) |
+| `WRIGGLING_PANDAS_BURST=<k>` | Direct mode (with `_SHOT`) | Capture `k` frames (`1..=100`), spaced 30 ticks apart; `k = 1` writes `<path>`, `k > 1` writes zero-based `<stem>-<i>.<ext>` |
+| `WRIGGLING_PANDAS_SEED=<u64>` | Direct mode (with `_SHOT`) | Seed the world and fresh (or loaded) population deterministically |
+| `WRIGGLING_PANDAS_LOAD=<file>` | Single-side mode (with `_SHOT`) | Load a `.bc` population file before capturing |
+| `WRIGGLING_PANDAS_GEN_LABEL=<n>` | With `_SHOT` + `_LOAD` | Override the starting generation counter (used by the HUD and `_GEN`) |
+| `WRIGGLING_PANDAS_BRAINS_VIEW=<v>` | `brains` (with `_SHOT`) | Select shot camera preset: `wide` (default), `hero`, or `impact` |
+| `WRIGGLING_PANDAS_MENU_ARGS="<args>"` | Menu only | Preselect a mode and options in the choosing menu |
+| `WRIGGLING_PANDAS_MENU_SIZE=<W>x<H>` | Menu only (with `_SHOT`) | Logical capture dimensions for the choosing menu |
+
+All simulation screenshot variables require `WRIGGLING_PANDAS_SHOT`, only apply when launching a mode directly, and are deactivated (cleared along with `_SHOT`) across menu transitions.
+
+```bash
+WRIGGLING_PANDAS_SHOT=tmp/reef.png WRIGGLING_PANDAS_GEN=100 cargo run --release -- reef
+```
+
+---
+
+## Where It All Started: Fighter (Pre-AI-Driven Development)
+
+Before there were Fresnel crystal starships, floating sky-temples, or bioluminescent abyssal brains, there were thirty-two wireframe circles with sensor sticks politely shooting tiny ring bullets at each other in a dark gray void.
+
+This is what having fun with Rust and neuroevolution looked like **pre-AI-driven development**—and it still lives right here in slot `1` as a humble, playable reminder of where the whole project came from:
+
+![Fighter pre-AI-driven development screenshot](docs/screenshots/fighter.png)
+
+Each of the 32 pandas scores `+33` when one of its bullets hits a rival and loses `77` whenever it takes a hit. No shaders, no 3D camera, no CLI flags—just pure vintage circles and sticks:
+
+```bash
+cargo run --release -- fighter
+```
