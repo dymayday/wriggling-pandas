@@ -2,6 +2,7 @@ mod app;
 mod bees;
 mod brains;
 mod fighter;
+mod galebone;
 mod game;
 mod gods;
 #[cfg(test)]
