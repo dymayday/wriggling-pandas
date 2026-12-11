@@ -130,8 +130,8 @@ fn setup_scene(
     let rim_dir = Vec3::new(-0.52, 0.65, 0.55).normalize();
     commands.spawn((
         DirectionalLight {
-            color: Color::srgb(0.70, 0.78, 0.92),
-            illuminance: 1_850.0,
+            color: Color::srgb(0.92, 0.90, 0.85),
+            illuminance: 3_800.0,
             shadow_maps_enabled: false,
             ..default()
         },
@@ -242,9 +242,9 @@ fn spawn_stack_entry(
             Mesh3d(meshes.foam_collar.clone()),
             MeshMaterial3d(palette.foam.clone()),
             Transform {
-                translation: Vec3::new(stack.pos.x, 0.12, stack.pos.y),
+                translation: Vec3::new(stack.pos.x, 0.22, stack.pos.y),
                 rotation: Quat::default(),
-                scale: Vec3::new(stack.rock_radius * 0.82, 1.0, stack.rock_radius * 0.82),
+                scale: Vec3::new(stack.rock_radius * 1.18, 2.0, stack.rock_radius * 1.18),
             },
             Visibility::Visible,
             NotShadowCaster,
@@ -319,8 +319,8 @@ fn sync_environment(
     mut pool: ResMut<EnvironmentPool>,
     mut sky_assets: ResMut<Assets<SkyDomeMaterial>>,
     mut ocean_assets: ResMut<Assets<OceanMaterial>>,
-    skies: Query<(&SkyDome, &MeshMaterial3d<SkyDomeMaterial>)>,
-    oceans: Query<(&OceanSurface, &MeshMaterial3d<OceanMaterial>)>,
+    skies: Query<&MeshMaterial3d<SkyDomeMaterial>, With<SkyDome>>,
+    oceans: Query<&MeshMaterial3d<OceanMaterial>, With<OceanSurface>>,
     mut lightning: Query<&mut DirectionalLight, With<LightningLight>>,
     mut transforms: Query<&mut Transform>,
 ) {
@@ -334,21 +334,19 @@ fn sync_environment(
     let storm_params =
         Vec4::new(sim_time, storm.wind_speed, storm.gust_factor, storm.lightning_flash);
     let wind_dir = storm.wind_vec.normalize_or(Vec2::X);
-    for (_, mat) in &skies {
+    for mat in &skies {
         if let Some(mut mat) = sky_assets.get_mut(&mat.0) {
             mat.storm_params = storm_params;
             mat.vortex_params =
                 Vec4::new(VORTEX_DIR.x, VORTEX_DIR.y, VORTEX_DIR.z, storm.vortex_intensity);
         }
     }
-    for (_, mat) in &oceans {
+    for mat in &oceans {
         if let Some(mut mat) = ocean_assets.get_mut(&mat.0) {
             mat.ocean_params = storm_params;
             mat.wave_params = Vec4::new(wind_dir.x, wind_dir.y, storm.vortex_intensity, 0.0);
             mat.vortex_params =
                 Vec4::new(VORTEX_DIR.x, VORTEX_DIR.y, VORTEX_DIR.z, storm.vortex_intensity);
-            mat.fog_params =
-                Vec4::new(FOG_COLOR_RGB[0], FOG_COLOR_RGB[1], FOG_COLOR_RGB[2], FOG_END);
         }
     }
     for mut light in &mut lightning {
@@ -365,14 +363,14 @@ fn sync_environment(
         let pulse = 1.0 + 0.055
             * (sim_time * (1.1 + 1.7 * storm.wind_speed) + i as f32 * 1.9).sin();
         *transform = Transform {
-            translation: Vec3::new(stack.pos.x, 0.12, stack.pos.y),
+            translation: Vec3::new(stack.pos.x, 0.22, stack.pos.y),
             rotation: Quat::from_rotation_y(
                 sim_time * (0.04 + 0.11 * storm.wind_speed) + i as f32 * 0.7,
             ),
             scale: Vec3::new(
-                stack.rock_radius * 0.82 * pulse,
-                1.0,
-                stack.rock_radius * 0.82 * pulse,
+                stack.rock_radius * 1.18 * pulse,
+                2.0,
+                stack.rock_radius * 1.18 * pulse,
             ),
         };
     }

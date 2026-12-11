@@ -231,9 +231,9 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
         ..default()
     });
     let damper_gold = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.96, 0.66, 0.15),
-        emissive: LinearRgba::rgb(0.60, 0.28, 0.02),
-        metallic: 0.46,
+        base_color: Color::srgb(0.96, 0.68, 0.16),
+        emissive: LinearRgba::rgb(0.28, 0.13, 0.01),
+        metallic: 0.34,
         perceptual_roughness: 0.20,
         ..default()
     });
@@ -272,7 +272,7 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
     let basalt_rock = materials.add(StandardMaterial {
         base_color: Color::srgb(0.68, 0.69, 0.72),
         metallic: 0.06,
-        perceptual_roughness: 0.60,
+        perceptual_roughness: 0.38,
         ..default()
     });
     let bridge_stone = materials.add(StandardMaterial {
@@ -287,21 +287,21 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
         ..default()
     });
     let foam = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.90, 0.96, 1.0, 0.38),
+        base_color: Color::srgba(0.92, 0.97, 1.0, 0.72),
         unlit: true,
         alpha_mode: AlphaMode::Blend,
         cull_mode: None,
         ..default()
     });
     let waterfall = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.84, 0.93, 1.0, 0.36),
+        base_color: Color::srgba(0.95, 0.98, 1.0, 0.56),
         unlit: true,
         alpha_mode: AlphaMode::Blend,
         cull_mode: None,
         ..default()
     });
     let wind_ribbon = materials.add(StandardMaterial {
-        base_color: Color::LinearRgba(LinearRgba::new(0.36, 0.98, 1.38, 0.28)),
+        base_color: Color::LinearRgba(LinearRgba::new(0.80, 1.48, 1.98, 0.54)),
         unlit: true,
         alpha_mode: AlphaMode::Add,
         cull_mode: None,

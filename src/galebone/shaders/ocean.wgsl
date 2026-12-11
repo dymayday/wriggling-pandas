@@ -98,14 +98,15 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     let vfade = 1.0 - smoothstep(260.0, 920.0, dist);
     var disp_y = 0.0;
     var disp_xz = vec2<f32>(0.0);
-    for (var i: i32 = 0; i < 4; i = i + 1) {
+    for (var i: i32 = 0; i < 3; i = i + 1) {
         let d = SWELL_DIRS[i];
         let k = SWELL_K[i];
         let a = SWELL_A[i] * gain * WAVE_AMP;
+        let atten = 1.0 / (1.0 + dist * k * 0.012);
         let omega = sqrt(9.81 * k) * (0.55 + 0.75 * wind);
         let ph = dot(d, q) * k - t * omega + f32(i) * 1.7;
-        disp_y += a * sin(ph);
-        let horiz = (0.48 * a / max(k * 4.0, 1.0)) * cos(ph);
+        disp_y += a * sin(ph) * atten;
+        let horiz = (0.48 * a / max(k * 4.0, 1.0)) * cos(ph) * atten;
         disp_xz += d * horiz;
     }
     wp.y += disp_y * vfade;
@@ -140,7 +141,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let h = field.x;
     let gain = (0.30 + 0.85 * wind) * (1.0 + 0.45 * gust);
     let hn = h / max(gain * WAVE_AMP * 1.15, 0.4);
-    let crest = pow(smoothstep(0.34, 0.94, hn), 1.8) * (1.0 / (1.0 + dist * 0.0055));
+    let crest = pow(smoothstep(0.22, 0.84, hn), 1.35) * (1.0 / (1.0 + dist * 0.005));
     let g = vec2<f32>(field.y, field.z);
     let gl = length(g);
     let gc = g * min(1.0, 0.56 / max(gl, 1e-4));
@@ -162,7 +163,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let trough = vec3<f32>(0.007, 0.018, 0.040);
     let teal = vec3<f32>(0.020, 0.155, 0.185);
-    let base = mix(trough, teal, clamp(crest * 0.85 + smoothstep(-0.5, 0.7, h) * 0.2, 0.0, 1.0));
+    let base = mix(trough, teal, clamp(crest * 0.78 + smoothstep(-0.35, 0.65, hn) * 0.26, 0.0, 1.0));
 
     let sss = vec3<f32>(0.048, 0.31, 0.29) * crest * (1.0 - fresnel);
 
@@ -170,8 +171,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let across = dot(p, vec2<f32>(-wdir.y, wdir.x));
     let fq = vec2<f32>(along * 0.16, across * 0.85) + vec2<f32>(t * (0.4 + 0.8 * wind), 0.0);
     let streak = fbm2(fq * 1.4);
-    let foam = smoothstep(0.62, 0.85, streak) * crest * (0.40 + 0.55 * gust + 0.30 * wind);
-    let spray = pow(smoothstep(0.60, 0.90, fbm2(fq * 3.3 + vec2<f32>(t * 0.7, 2.7))), 3.0) * crest;
+    let foam = smoothstep(0.46, 0.78, streak) * smoothstep(0.14, 0.62, hn) * (0.55 + 0.55 * gust + 0.35 * wind);
+    let spray = pow(smoothstep(0.52, 0.86, fbm2(fq * 3.1 + vec2<f32>(t * 0.7, 2.7))), 2.4) * crest;
     let foam_col = vec3<f32>(0.95, 1.02, 1.10);
 
     let spec = pow(eye_amt, 360.0) * (0.65 + 0.75 * wind);
@@ -183,7 +184,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     var col = base * (1.0 - fresnel) + sky_ref * fresnel + sss;
     let far_fade = 1.0 / (1.0 + dist * 0.006);
-    col = col + foam_col * (foam * 0.92 + spray * 0.65) * far_fade;
+    col = col + foam_col * (foam * 1.10 + spray * 0.85) * far_fade;
     col = col + vec3<f32>(1.5, 0.95, 0.40) * spec + vec3<f32>(0.26, 0.34, 0.48) * glow;
     col = col + vec3<f32>(0.45, 0.42, 0.62) * broad_flash + vec3<f32>(0.75, 0.70, 1.0) * sharp_flash;
 
