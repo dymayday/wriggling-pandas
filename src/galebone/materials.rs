@@ -5,8 +5,7 @@ use bevy::reflect::TypePath;
 use bevy::render::render_resource::AsBindGroup;
 use bevy::shader::{Shader, ShaderRef};
 
-pub const SKY_SHADER_HANDLE: Handle<Shader> =
-    uuid_handle!("a74c19e2-8b3d-4f6a-912c-5e8d0f4a2b19");
+pub const SKY_SHADER_HANDLE: Handle<Shader> = uuid_handle!("a74c19e2-8b3d-4f6a-912c-5e8d0f4a2b19");
 pub const OCEAN_SHADER_HANDLE: Handle<Shader> =
     uuid_handle!("c39e51d4-2f7a-4b8e-a401-6d9c3e7f8a21");
 
@@ -130,28 +129,213 @@ pub fn truss_bucket(strength: f32, stress: f32) -> usize {
 }
 
 pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialPalette {
-    let default_mat = materials.add(StandardMaterial::default());
+    let bone = Color::srgb(0.92, 0.89, 0.82);
+    let dark = Color::srgb(0.09, 0.11, 0.15);
+
+    let stress_ribs = std::array::from_fn(|i| {
+        materials.add(StandardMaterial {
+            base_color: bone,
+            emissive: if i == 4 {
+                LinearRgba::rgb(3.6, 0.95, 0.18)
+            } else {
+                LinearRgba::BLACK
+            },
+            perceptual_roughness: 0.42,
+            ..default()
+        })
+    });
+
+    let floor_glow = [
+        LinearRgba::rgb(0.34, 0.24, 0.86),
+        LinearRgba::rgb(0.52, 0.34, 1.20),
+        LinearRgba::rgb(0.70, 0.44, 1.55),
+        LinearRgba::rgb(2.30, 0.85, 1.05),
+        LinearRgba::rgb(3.10, 1.35, 0.42),
+    ];
+    let stress_floors = std::array::from_fn(|i| {
+        materials.add(StandardMaterial {
+            base_color: Color::srgba(0.16, 0.14, 0.30, 0.62),
+            emissive: floor_glow[i],
+            alpha_mode: AlphaMode::Blend,
+            metallic: 0.0,
+            perceptual_roughness: 0.28,
+            ..default()
+        })
+    });
+
+    let rim_glow = [
+        LinearRgba::rgb(0.35, 0.85, 1.30),
+        LinearRgba::rgb(0.50, 1.10, 1.70),
+        LinearRgba::rgb(0.70, 1.40, 2.10),
+        LinearRgba::rgb(1.10, 1.70, 2.40),
+        LinearRgba::rgb(3.40, 1.10, 0.30),
+    ];
+    let stress_rims = std::array::from_fn(|i| {
+        materials.add(StandardMaterial {
+            base_color: dark,
+            emissive: rim_glow[i],
+            metallic: 0.2,
+            perceptual_roughness: 0.30,
+            ..default()
+        })
+    });
+
+    let truss_tiers = std::array::from_fn(|i| {
+        let t = i as f32 / 2.0;
+        materials.add(StandardMaterial {
+            base_color: Color::srgb(0.08, 0.10, 0.13),
+            emissive: LinearRgba::rgb(0.18 + 0.37 * t, 1.35 + 1.45 * t, 1.85 + 1.75 * t),
+            metallic: 0.25,
+            perceptual_roughness: 0.34,
+            ..default()
+        })
+    });
+
+    let piston_bone = materials.add(StandardMaterial {
+        base_color: bone,
+        perceptual_roughness: 0.38,
+        ..default()
+    });
+    let piston_core = materials.add(StandardMaterial {
+        base_color: dark,
+        emissive: LinearRgba::rgb(0.45, 2.30, 3.10),
+        perceptual_roughness: 0.24,
+        ..default()
+    });
+    let louver = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.72, 0.86, 0.94, 0.55),
+        emissive: LinearRgba::rgb(0.14, 0.26, 0.34),
+        alpha_mode: AlphaMode::Blend,
+        metallic: 0.0,
+        perceptual_roughness: 0.62,
+        ..default()
+    });
+    let damper_gold = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.86, 0.64, 0.26),
+        emissive: LinearRgba::rgb(0.50, 0.28, 0.07),
+        metallic: 0.95,
+        perceptual_roughness: 0.16,
+        ..default()
+    });
+    let damper_tether = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.10, 0.13, 0.16),
+        emissive: LinearRgba::rgb(0.35, 1.95, 2.65),
+        perceptual_roughness: 0.30,
+        ..default()
+    });
+
+    let crown_specs = [
+        (
+            Color::srgb(0.95, 0.76, 0.30),
+            LinearRgba::rgb(3.4, 2.35, 0.42),
+        ),
+        (
+            Color::srgb(0.88, 0.90, 0.95),
+            LinearRgba::rgb(2.1, 2.35, 2.9),
+        ),
+        (
+            Color::srgb(0.80, 0.52, 0.30),
+            LinearRgba::rgb(2.6, 1.28, 0.45),
+        ),
+    ];
+    let crowns = std::array::from_fn(|i| {
+        let (base, glow) = crown_specs[i];
+        materials.add(StandardMaterial {
+            base_color: base,
+            emissive: glow,
+            metallic: 0.9,
+            perceptual_roughness: 0.22,
+            ..default()
+        })
+    });
+
+    let basalt_rock = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.10, 0.12, 0.16),
+        metallic: 0.05,
+        perceptual_roughness: 0.36,
+        ..default()
+    });
+    let bridge_stone = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.17, 0.18, 0.21),
+        perceptual_roughness: 0.82,
+        ..default()
+    });
+    let bridge_lantern = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.20, 0.14, 0.06),
+        emissive: LinearRgba::rgb(3.6, 2.1, 0.55),
+        perceptual_roughness: 0.40,
+        ..default()
+    });
+    let foam = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.90, 0.96, 1.00, 0.72),
+        emissive: LinearRgba::rgb(0.30, 0.36, 0.40),
+        alpha_mode: AlphaMode::Blend,
+        perceptual_roughness: 0.90,
+        ..default()
+    });
+    let waterfall = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.78, 0.90, 0.98, 0.46),
+        emissive: LinearRgba::rgb(0.24, 0.34, 0.42),
+        alpha_mode: AlphaMode::Blend,
+        cull_mode: None,
+        perceptual_roughness: 0.50,
+        ..default()
+    });
+    let wind_ribbon = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.70, 0.84, 0.95, 0.30),
+        emissive: LinearRgba::rgb(0.18, 0.26, 0.36),
+        alpha_mode: AlphaMode::Blend,
+        cull_mode: None,
+        perceptual_roughness: 0.70,
+        ..default()
+    });
+    let lightning = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.05, 0.04, 0.08),
+        emissive: LinearRgba::rgb(3.2, 2.8, 5.2),
+        perceptual_roughness: 0.40,
+        ..default()
+    });
+    let spark = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.12, 0.06, 0.02),
+        emissive: LinearRgba::rgb(4.8, 2.2, 0.35),
+        perceptual_roughness: 0.35,
+        ..default()
+    });
+    let debris = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.12, 0.12, 0.15),
+        emissive: LinearRgba::rgb(0.10, 0.14, 0.30),
+        perceptual_roughness: 0.50,
+        ..default()
+    });
+    let splash = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.88, 0.95, 1.00, 0.80),
+        emissive: LinearRgba::rgb(0.34, 0.40, 0.46),
+        alpha_mode: AlphaMode::Blend,
+        perceptual_roughness: 0.85,
+        ..default()
+    });
+
     TowerMaterialPalette {
-        stress_ribs: std::array::from_fn(|_| default_mat.clone()),
-        stress_floors: std::array::from_fn(|_| default_mat.clone()),
-        stress_rims: std::array::from_fn(|_| default_mat.clone()),
-        truss_tiers: std::array::from_fn(|_| default_mat.clone()),
-        piston_bone: default_mat.clone(),
-        piston_core: default_mat.clone(),
-        louver: default_mat.clone(),
-        damper_gold: default_mat.clone(),
-        damper_tether: default_mat.clone(),
-        crowns: std::array::from_fn(|_| default_mat.clone()),
-        basalt_rock: default_mat.clone(),
-        bridge_stone: default_mat.clone(),
-        bridge_lantern: default_mat.clone(),
-        foam: default_mat.clone(),
-        waterfall: default_mat.clone(),
-        wind_ribbon: default_mat.clone(),
-        lightning: default_mat.clone(),
-        spark: default_mat.clone(),
-        debris: default_mat.clone(),
-        splash: default_mat,
+        stress_ribs,
+        stress_floors,
+        stress_rims,
+        truss_tiers,
+        piston_bone,
+        piston_core,
+        louver,
+        damper_gold,
+        damper_tether,
+        crowns,
+        basalt_rock,
+        bridge_stone,
+        bridge_lantern,
+        foam,
+        waterfall,
+        wind_ribbon,
+        lightning,
+        spark,
+        debris,
+        splash,
     }
 }
 
