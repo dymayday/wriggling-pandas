@@ -832,15 +832,15 @@ fn wind_ribbon_mesh() -> Mesh {
         let r = 1.0 + 0.40 * u * u + 0.07 * (TAU * u).sin();
         let y_center = 0.62 * (u - 0.5) + 0.06 * (TAU * u).sin();
         let center = radial * r + Vec3::Y * y_center;
-        let w = 0.30 * (0.12 + 0.88 * (PI * u).sin().max(0.0).powf(0.65));
+        let w = 0.085 * (PI * u).sin().max(0.0).powf(1.25);
         let twist = 0.55 * PI * (u - 0.5);
         let side = Vec3::Y * twist.cos() + radial * twist.sin();
         center + side * ((v - 0.5) * 2.0 * w)
     });
     for i in 0..b.uvs.len() {
         let [u, v] = b.uvs[i];
-        let end_fade = (PI * u).sin().max(0.0).powf(1.05);
-        let edge_fade = (PI * v).sin().max(0.0).powf(1.15);
+        let end_fade = (PI * u).sin().max(0.0).powf(2.2);
+        let edge_fade = (PI * v).sin().max(0.0).powf(1.8);
         let strands = 0.55 + 0.45 * (v * 3.0 * PI).sin().abs();
         b.colors[i][3] = (end_fade * edge_fade * strands).clamp(0.0, 1.0);
     }

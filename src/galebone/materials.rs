@@ -301,7 +301,7 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
         ..default()
     });
     let wind_ribbon = materials.add(StandardMaterial {
-        base_color: Color::LinearRgba(LinearRgba::new(0.80, 1.48, 1.98, 0.54)),
+        base_color: Color::LinearRgba(LinearRgba::new(0.55, 1.18, 1.62, 0.42)),
         unlit: true,
         alpha_mode: AlphaMode::Add,
         cull_mode: None,
