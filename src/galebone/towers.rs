@@ -280,12 +280,14 @@ fn update_tower(
                 let rib_radius = ((0.74 + 0.20 * bp.wall_thickness)
                     * (pose.radius_bottom / 4.8).clamp(0.78, 1.30))
                     .min(1.28);
+                let seg_dir = (p1 - p0).normalize_or(Vec3::Y);
+                let pad = seg_dir * 0.34;
                 place(
                     parts,
                     entity,
                     true,
                     &palette.stress_ribs[bucket],
-                    segment_transform(p0, p1, rib_radius),
+                    segment_transform(p0 - pad, p1 + pad, rib_radius),
                 );
             } else {
                 place(
@@ -445,6 +447,7 @@ fn update_tower(
     }
 
     let w_perp = Vec3::new(-storm.wind_azimuth.sin(), 0.0, storm.wind_azimuth.cos());
+    let render_len = MAX_RENDER_DAMPERS.min(bp.render_dampers.len());
     for d in 0..MAX_RENDER_DAMPERS {
         let sphere = slot.dampers[d * 3];
         let ring = slot.dampers[d * 3 + 1];
@@ -457,9 +460,28 @@ fn update_tower(
         {
             let tier = damper.anchor_tier.min(tier_count.saturating_sub(1));
             if let Some(pose) = poses[tier] {
-                let pos = pose.center_pos + w_perp * (tower.tmd_pos * pose.radius_bottom * 0.32);
-                let sphere_scale =
-                    (pose.radius_bottom * (0.64 + 0.16 * damper.strength)).clamp(1.8, 5.2);
+                let mut same_total = 0;
+                let mut same_rank = 0;
+                for (j, other) in bp.render_dampers[..render_len].iter().enumerate() {
+                    if other.anchor_tier < intact
+                        && other.anchor_tier.min(tier_count.saturating_sub(1)) == tier
+                    {
+                        same_total += 1;
+                        if j < d {
+                            same_rank += 1;
+                        }
+                    }
+                }
+                let anchor_pos = if same_total > 1 {
+                    let frac = (same_rank as f32 + 1.0) / (same_total as f32 + 1.0);
+                    pose.bottom_pos.lerp(pose.top_pos, frac)
+                } else {
+                    pose.center_pos
+                };
+                let pos = anchor_pos + w_perp * (tower.tmd_pos * pose.radius_bottom * 0.32);
+                let sphere_scale = (pose.radius_bottom * (0.48 + 0.14 * damper.strength))
+                    .clamp(1.6, 3.8)
+                    * (1.0 / (1.0 + 0.22 * (same_total - 1) as f32));
                 place(
                     parts,
                     sphere,

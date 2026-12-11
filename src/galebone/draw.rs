@@ -114,7 +114,7 @@ fn setup_scene(
     let sun_dir = Vec3::new(0.72, 0.42, -0.55).normalize();
     commands.spawn((
         DirectionalLight {
-            color: Color::srgb(1.0, 0.86, 0.62),
+            color: Color::srgb(1.0, 0.92, 0.78),
             illuminance: 7_400.0,
             shadow_maps_enabled: true,
             ..default()
@@ -352,6 +352,9 @@ fn sync_environment(
     for mut light in &mut lightning {
         light.illuminance = storm.lightning_flash * 8_500.0;
     }
+    let wave_h = (0.30 + 0.85 * storm.wind_speed) * (1.0 + 0.45 * storm.gust_factor) * 2.23;
+    let foam_y = 0.16 + wave_h * 0.30;
+    let foam_sy = (1.15 + wave_h * 0.48).clamp(1.15, 3.8);
     let want = game.world.stacks.len();
     for (i, entry) in pool.stacks.iter().enumerate().take(want) {
         let Some(stack) = game.world.stacks.get(i) else {
@@ -362,16 +365,13 @@ fn sync_environment(
         };
         let pulse = 1.0 + 0.055
             * (sim_time * (1.1 + 1.7 * storm.wind_speed) + i as f32 * 1.9).sin();
+        let r = stack.rock_radius * 1.18 * pulse;
         *transform = Transform {
-            translation: Vec3::new(stack.pos.x, 0.22, stack.pos.y),
+            translation: Vec3::new(stack.pos.x, foam_y, stack.pos.y),
             rotation: Quat::from_rotation_y(
                 sim_time * (0.04 + 0.11 * storm.wind_speed) + i as f32 * 0.7,
             ),
-            scale: Vec3::new(
-                stack.rock_radius * 1.18 * pulse,
-                2.0,
-                stack.rock_radius * 1.18 * pulse,
-            ),
+            scale: Vec3::new(r, foam_sy, r),
         };
     }
 }
@@ -410,7 +410,7 @@ pub fn camera(camera: &mut EntityCommands) {
         DebandDither::Enabled,
         Bloom {
             intensity: 0.20,
-            low_frequency_boost: 0.65,
+            low_frequency_boost: 0.28,
             low_frequency_boost_curvature: 0.88,
             high_pass_frequency: 1.0,
             prefilter: BloomPrefilter {
