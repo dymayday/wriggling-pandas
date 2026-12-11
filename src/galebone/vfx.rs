@@ -193,18 +193,15 @@ fn spawn_pool(
 }
 
 fn bolt_placement(slot: usize) -> (f32, f32) {
-    if slot < 3 {
-        (
-            -115.0 + ((slot * 23) % 60) as f32,
-            -350.0 + ((slot * 47) % 100) as f32,
-        )
-    } else {
-        let k = slot - 3;
-        (
-            145.0 + ((k * 26) % 80) as f32,
-            -210.0 + ((k * 49 + 21) % 155) as f32,
-        )
-    }
+    const SLOTS: [(f32, f32); LIGHTNING_BOLTS] = [
+        (-178.0, -340.0),
+        (-136.0, -370.0),
+        (-92.0, -355.0),
+        (-162.0, -315.0),
+        (-114.0, -385.0),
+        (-74.0, -330.0),
+    ];
+    SLOTS[slot % LIGHTNING_BOLTS]
 }
 
 fn sync_vfx(
@@ -269,7 +266,7 @@ fn sync_vfx(
                 *visibility = Visibility::Visible;
             }
         } else if let Some(bolt) = bolt {
-            let show = storm.lightning_flash > 0.08 && (tick / 5 + bolt.slot as u32) % 4 == 0;
+            let show = storm.lightning_flash > 0.08 && (tick / 5 + bolt.slot as u32) % 6 == 0;
             let target = if show {
                 Visibility::Visible
             } else {

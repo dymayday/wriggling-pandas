@@ -205,16 +205,16 @@ fn hide_slot(
     }
 }
 
-fn crown_flare_factors(tier: usize, intact: usize, total: usize) -> (f32, f32) {
-    if intact == total && intact >= 3 {
-        let tall_blend = ((intact as f32 - 3.0) / 4.0).clamp(0.0, 1.0);
+fn crown_flare_factors(tier: usize, _intact: usize, total: usize) -> (f32, f32) {
+    if total >= 3 {
+        let tall_blend = ((total as f32 - 3.0) / 4.0).clamp(0.0, 1.0);
         let profile = |u: f32| -> f32 {
             let waist = -0.16 * (0.45 + 0.55 * tall_blend) * (PI * u).sin().max(0.0).powf(1.4);
             let bell_t = ((u - 0.55) / 0.45).clamp(0.0, 1.0);
             let trumpet = (0.20 + 0.22 * tall_blend) * bell_t * bell_t * (2.0 - bell_t);
             1.0 + waist + trumpet
         };
-        (profile(tier as f32 / intact as f32), profile((tier + 1) as f32 / intact as f32))
+        (profile(tier as f32 / total as f32), profile((tier + 1) as f32 / total as f32))
     } else {
         (1.0, 1.0)
     }
@@ -796,7 +796,6 @@ mod tests {
             let tower = &mut game.world.towers[0];
             tower.lean = Vec2::ZERO;
             tower.sway = Vec2::ZERO;
-            tower.intact_tiers = 1;
             tower.blueprint.twist_per_tier = 0.0;
             for tier in &mut tower.blueprint.tiers {
                 tier.radius = 4.8;
@@ -823,10 +822,14 @@ mod tests {
             );
             let (a0, a1) = endpoints(pool.slots[0].rods[0]);
             let (b0, b1) = endpoints(pool.slots[0].rods[1]);
+            let w_bot = a0.distance(b0);
+            let w_top = a1.distance(b1);
+            let t = w_bot / (w_bot + w_top);
             assert!(
-                ((a0 + a1) * 0.5).distance((b0 + b1) * 0.5) < 1e-2,
-                "the two rods must share the face midpoint"
+                a0.lerp(a1, t).distance(b0.lerp(b1, t)) < 1e-2,
+                "the two rods must cross at the trapezoid diagonal intersection"
             );
+            assert!(t > 0.2 && t < 0.8);
             let dir_a = (a1 - a0).normalize();
             let dir_b = (b1 - b0).normalize();
             assert!(
@@ -888,11 +891,12 @@ mod tests {
     }
 
     #[test]
-    fn crown_flare_only_blooms_on_intact_crowns() {
+    fn spire_profile_is_continuous_and_fracture_invariant() {
         assert_eq!(crown_flare_factors(0, 3, 3).0, 1.0);
         assert_eq!(crown_flare_factors(0, 7, 7).0, 1.0);
         assert_eq!(crown_flare_factors(1, 2, 2), (1.0, 1.0));
-        assert_eq!(crown_flare_factors(2, 4, 5), (1.0, 1.0));
+        assert_eq!(crown_flare_factors(2, 4, 5), crown_flare_factors(2, 5, 5));
+        assert_eq!(crown_flare_factors(3, 4, 7), crown_flare_factors(3, 7, 7));
         let (_, three_top) = crown_flare_factors(2, 3, 3);
         assert!((three_top - 1.20).abs() < 1e-4);
         let (_, tall_top) = crown_flare_factors(6, 7, 7);
