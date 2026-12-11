@@ -66,11 +66,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let n2 = fbm_storm(cl * 6.4 - drift * 1.6 + vec2<f32>(3.7, 8.2));
     let n_up = fbm_storm(cl * 2.6 + drift + vec2<f32>(0.0, 0.14));
     let cloud = 0.38 + 0.62 * smoothstep(-0.10, 0.72, 0.58 * n1 + 0.42 * n2);
-    let cloud_shadow = vec3<f32>(0.062, 0.072, 0.094);
-    let cloud_lit = vec3<f32>(0.24, 0.28, 0.36);
+    let body = smoothstep(0.24, 0.76, n1);
+    let cloud_shadow = vec3<f32>(0.048, 0.056, 0.076);
+    let cloud_lit = vec3<f32>(0.135, 0.160, 0.220);
     let edge_lit = clamp((n2 - n1) * 2.2 + smoothstep(-0.12, 0.28, n1 - n_up) * 0.65, 0.0, 1.0);
-    let rim = pow(edge_lit, 2.2) * vec3<f32>(0.14, 0.17, 0.24);
-    sky = mix(sky, mix(cloud_shadow, cloud_lit, edge_lit) + rim, cloud * 0.94);
+    let rim = pow(edge_lit, 2.4) * vec3<f32>(0.11, 0.14, 0.20);
+    let horiz_fade = smoothstep(0.0, 0.15, h);
+    sky = mix(sky, mix(cloud_shadow, cloud_lit, body) + rim, cloud * 0.94 * horiz_fade);
 
     let up_ref = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(eye.y) > 0.94);
     let right = normalize(cross(eye, up_ref));
@@ -102,9 +104,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let eyewall = smoothstep(0.42, 0.12, radius) * smoothstep(0.038, 0.11, radius);
     sky = mix(sky, vec3<f32>(0.050, 0.062, 0.084), eyewall * (1.0 - arm_val * 0.65) * vortex_mask * 0.36);
 
-    let arm_reach = smoothstep(0.72, 0.02, radius) * smoothstep(0.015, 0.06, radius) * vortex_mask;
-    let spiral_col = mix(vec3<f32>(0.068, 0.082, 0.108), vec3<f32>(0.42, 0.50, 0.64), smoothstep(0.32, 0.82, arm_val));
-    sky = mix(sky, spiral_col, arm_reach * 0.78);
+    let arm_reach = smoothstep(0.56, 0.02, radius) * smoothstep(0.015, 0.06, radius) * vortex_mask * horiz_fade;
+    let spiral_col = mix(vec3<f32>(0.055, 0.068, 0.092), vec3<f32>(0.38, 0.46, 0.60), smoothstep(0.32, 0.82, arm_val));
+    sky = mix(sky, spiral_col, arm_reach * 0.72);
 
     let break_dir = normalize(eye - right * 0.12 - up * 0.14);
     let break_align = max(dot(dir, break_dir), 0.0);
@@ -126,6 +128,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let flash_shape = 0.30 + 0.70 * smoothstep(0.32, 0.88, fbm_storm(cl * 4.6 + vec2<f32>(tick * 0.22, 1.3)));
     sky = sky + vec3<f32>(0.33, 0.29, 0.52) * flash * flash_shape * (0.30 + 0.70 * cloud);
+
+    sky = mix(horizon_storm * (1.0 + 0.30 * flash), sky, smoothstep(-0.02, 0.12, h));
 
     sky = min(sky, vec3<f32>(2.4, 2.6, 3.0));
     return vec4<f32>(sky, 1.0);

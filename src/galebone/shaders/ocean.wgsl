@@ -169,9 +169,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let along = dot(p, wdir);
     let across = dot(p, vec2<f32>(-wdir.y, wdir.x));
-    let fq = vec2<f32>(along * 0.16, across * 0.85) + vec2<f32>(t * (0.4 + 0.8 * wind), 0.0);
+    let fq = vec2<f32>(along * 0.28, across * 0.64) + vec2<f32>(t * (0.4 + 0.8 * wind), 0.0);
     let streak = fbm2(fq * 1.4);
-    let foam = smoothstep(0.46, 0.78, streak) * smoothstep(0.14, 0.62, hn) * (0.55 + 0.55 * gust + 0.35 * wind);
+    let foam = smoothstep(0.46, 0.78, streak) * crest * (0.85 + 0.65 * gust + 0.40 * wind);
     let spray = pow(smoothstep(0.52, 0.86, fbm2(fq * 3.1 + vec2<f32>(t * 0.7, 2.7))), 2.4) * crest;
     let wind_foam = smoothstep(0.56, 0.86, streak) * 0.24 * (0.35 + 0.65 * wind) * (1.0 - smoothstep(140.0, 520.0, dist));
     let foam_col = vec3<f32>(0.95, 1.02, 1.10);

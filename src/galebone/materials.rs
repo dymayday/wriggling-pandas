@@ -288,7 +288,7 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
         ..default()
     });
     let foam = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.92, 0.97, 1.0, 0.45),
+        base_color: Color::LinearRgba(LinearRgba::new(1.85, 2.00, 2.15, 0.52)),
         unlit: true,
         alpha_mode: AlphaMode::Blend,
         cull_mode: None,
