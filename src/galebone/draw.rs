@@ -242,9 +242,9 @@ fn spawn_stack_entry(
             Mesh3d(meshes.foam_collar.clone()),
             MeshMaterial3d(palette.foam.clone()),
             Transform {
-                translation: Vec3::new(stack.pos.x, 0.22, stack.pos.y),
+                translation: Vec3::new(stack.pos.x, 0.16, stack.pos.y),
                 rotation: Quat::default(),
-                scale: Vec3::new(stack.rock_radius * 1.18, 2.0, stack.rock_radius * 1.18),
+                scale: Vec3::new(stack.rock_radius * 1.18, 1.2, stack.rock_radius * 1.18),
             },
             Visibility::Visible,
             NotShadowCaster,
@@ -262,9 +262,9 @@ fn spawn_stack_entry(
                         + wf_dir * (stack.rock_radius * 1.12),
                     rotation: Quat::from_rotation_arc(Vec3::Z, wf_dir),
                     scale: Vec3::new(
-                        stack.rock_radius * 0.56,
+                        stack.rock_radius * 0.34,
                         stack.plinth_y + 1.4,
-                        stack.rock_radius * 0.56,
+                        stack.rock_radius * 0.50,
                     ),
                 },
                 Visibility::Visible,
@@ -353,8 +353,8 @@ fn sync_environment(
         light.illuminance = storm.lightning_flash * 8_500.0;
     }
     let wave_h = (0.30 + 0.85 * storm.wind_speed) * (1.0 + 0.45 * storm.gust_factor) * 2.23;
-    let foam_y = 0.16 + wave_h * 0.30;
-    let foam_sy = (1.15 + wave_h * 0.48).clamp(1.15, 3.8);
+    let foam_y = 0.14 + wave_h * 0.18;
+    let foam_sy = (1.05 + wave_h * 0.28).clamp(1.05, 2.2);
     let want = game.world.stacks.len();
     for (i, entry) in pool.stacks.iter().enumerate().take(want) {
         let Some(stack) = game.world.stacks.get(i) else {

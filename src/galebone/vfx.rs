@@ -11,7 +11,7 @@ use crate::galebone::materials::TowerMaterialPalette;
 use crate::galebone::meshes::GaleboneMeshes;
 use crate::galebone::storm::{DT, StormArena, sea_stack_pose};
 
-const WIND_RIBBONS: usize = 18;
+const WIND_RIBBONS: usize = 24;
 const LIGHTNING_BOLTS: usize = 6;
 const SPARK_POOL: usize = 96;
 const DEBRIS_POOL: usize = 48;
