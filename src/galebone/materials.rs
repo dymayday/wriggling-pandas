@@ -145,7 +145,7 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
     let dark = Color::srgb(0.09, 0.11, 0.15);
 
     let rib_glow = [
-        LinearRgba::rgb(0.035, 0.028, 0.020),
+        LinearRgba::rgb(0.065, 0.055, 0.042),
         LinearRgba::rgb(0.14, 0.11, 0.07),
         LinearRgba::rgb(0.45, 0.28, 0.09),
         LinearRgba::rgb(1.45, 0.52, 0.08),
@@ -270,9 +270,9 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
     });
 
     let basalt_rock = materials.add(StandardMaterial {
-        base_color: Color::srgb(1.0, 1.0, 1.0),
+        base_color: Color::srgb(1.25, 1.25, 1.28),
         metallic: 0.04,
-        perceptual_roughness: 0.88,
+        perceptual_roughness: 0.78,
         ..default()
     });
     let bridge_stone = materials.add(StandardMaterial {
@@ -287,7 +287,7 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
         ..default()
     });
     let foam = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.92, 0.97, 1.0, 0.78),
+        base_color: Color::srgba(0.76, 0.88, 0.96, 0.46),
         unlit: true,
         alpha_mode: AlphaMode::Blend,
         cull_mode: None,
@@ -301,7 +301,7 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
         ..default()
     });
     let wind_ribbon = materials.add(StandardMaterial {
-        base_color: Color::LinearRgba(LinearRgba::new(0.42, 1.15, 1.55, 0.36)),
+        base_color: Color::LinearRgba(LinearRgba::new(0.32, 0.88, 1.25, 0.22)),
         unlit: true,
         alpha_mode: AlphaMode::Add,
         cull_mode: None,

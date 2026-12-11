@@ -62,8 +62,8 @@ pub fn plugin(app: &mut App) {
     register_materials(app);
     app.insert_resource(ClearColor(CLEAR_SKY))
         .insert_resource(GlobalAmbientLight {
-            color: Color::srgb_u8(68, 84, 114),
-            brightness: 60.0,
+            color: Color::srgb_u8(96, 114, 144),
+            brightness: 120.0,
             ..default()
         })
         .init_resource::<GaleboneMeshes>()
@@ -111,11 +111,11 @@ fn setup_scene(
         NotShadowCaster,
         Transform::from_translation(Vec3::ZERO),
     ));
-    let sun_dir = Vec3::new(VORTEX_DIR.x, 0.34, VORTEX_DIR.z).normalize();
+    let sun_dir = Vec3::new(0.72, 0.42, -0.55).normalize();
     commands.spawn((
         DirectionalLight {
-            color: Color::srgb(1.0, 0.85, 0.60),
-            illuminance: 7_200.0,
+            color: Color::srgb(1.0, 0.86, 0.62),
+            illuminance: 7_400.0,
             shadow_maps_enabled: true,
             ..default()
         },
@@ -127,11 +127,11 @@ fn setup_scene(
         .build(),
         Transform::from_rotation(Quat::from_rotation_arc(Vec3::Z, sun_dir)),
     ));
-    let rim_dir = Vec3::new(-0.75, 0.30, -0.45).normalize();
+    let rim_dir = Vec3::new(-0.52, 0.65, 0.55).normalize();
     commands.spawn((
         DirectionalLight {
-            color: Color::srgb(0.55, 0.68, 0.95),
-            illuminance: 1_400.0,
+            color: Color::srgb(0.70, 0.78, 0.92),
+            illuminance: 1_850.0,
             shadow_maps_enabled: false,
             ..default()
         },
@@ -241,9 +241,9 @@ fn spawn_stack_entry(
             Mesh3d(meshes.foam_collar.clone()),
             MeshMaterial3d(palette.foam.clone()),
             Transform {
-                translation: Vec3::new(stack.pos.x, 0.15, stack.pos.y),
+                translation: Vec3::new(stack.pos.x, 0.12, stack.pos.y),
                 rotation: Quat::default(),
-                scale: Vec3::new(stack.rock_radius * 1.08, 1.0, stack.rock_radius * 1.08),
+                scale: Vec3::new(stack.rock_radius * 0.82, 1.0, stack.rock_radius * 0.82),
             },
             Visibility::Visible,
             NotShadowCaster,
@@ -363,14 +363,14 @@ fn sync_environment(
         let pulse = 1.0 + 0.055
             * (sim_time * (1.1 + 1.7 * storm.wind_speed) + i as f32 * 1.9).sin();
         *transform = Transform {
-            translation: Vec3::new(stack.pos.x, 0.15, stack.pos.y),
+            translation: Vec3::new(stack.pos.x, 0.12, stack.pos.y),
             rotation: Quat::from_rotation_y(
                 sim_time * (0.04 + 0.11 * storm.wind_speed) + i as f32 * 0.7,
             ),
             scale: Vec3::new(
-                stack.rock_radius * 1.08 * pulse,
+                stack.rock_radius * 0.82 * pulse,
                 1.0,
-                stack.rock_radius * 1.08 * pulse,
+                stack.rock_radius * 0.82 * pulse,
             ),
         };
     }
@@ -390,20 +390,20 @@ pub fn camera(camera: &mut EntityCommands) {
         Tonemapping::AgX,
         ColorGrading {
             global: ColorGradingGlobal {
-                post_saturation: 1.28,
+                post_saturation: 1.18,
                 ..default()
             },
             shadows: ColorGradingSection {
-                contrast: 1.22,
-                lift: -0.025,
+                contrast: 1.08,
+                lift: 0.0,
                 ..default()
             },
             midtones: ColorGradingSection {
-                contrast: 1.14,
+                contrast: 1.06,
                 ..default()
             },
             highlights: ColorGradingSection {
-                saturation: 1.18,
+                saturation: 1.12,
                 ..default()
             },
         },
