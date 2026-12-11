@@ -19,6 +19,7 @@ const SWELL_DIRS = array<vec2<f32>, 5>(
 );
 const SWELL_K = array<f32, 5>(0.121, 0.203, 0.370, 0.661, 1.208);
 const SWELL_A = array<f32, 5>(0.62, 0.34, 0.18, 0.085, 0.04);
+const WAVE_AMP: f32 = 3.6;
 
 fn hash21(p: vec2<f32>) -> f32 {
     var q = fract(p * vec2<f32>(127.1, 311.7));
@@ -67,7 +68,7 @@ fn sea_field(
     for (var i: i32 = 0; i < 5; i = i + 1) {
         let d = SWELL_DIRS[i];
         let k = SWELL_K[i];
-        let a = SWELL_A[i] * gain;
+        let a = SWELL_A[i] * gain * WAVE_AMP;
         let atten = 1.0 / (1.0 + dist * k * 0.028);
         let lod = 1.0 - smoothstep(0.32, 1.15, fw_p * k);
         let omega = sqrt(9.81 * k) * (0.55 + 0.75 * wind);
@@ -95,16 +96,21 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     let gain = (0.30 + 0.85 * wind) * (1.0 + 0.45 * gust);
     let dist = length(view.world_position - wp.xyz);
     let vfade = 1.0 - smoothstep(260.0, 920.0, dist);
-    var disp = 0.0;
+    var disp_y = 0.0;
+    var disp_xz = vec2<f32>(0.0);
     for (var i: i32 = 0; i < 4; i = i + 1) {
         let d = SWELL_DIRS[i];
         let k = SWELL_K[i];
-        let a = SWELL_A[i] * gain * 1.55;
+        let a = SWELL_A[i] * gain * WAVE_AMP;
         let omega = sqrt(9.81 * k) * (0.55 + 0.75 * wind);
         let ph = dot(d, q) * k - t * omega + f32(i) * 1.7;
-        disp = disp + a * sin(ph);
+        disp_y += a * sin(ph);
+        let horiz = (0.48 * a / max(k * 4.0, 1.0)) * cos(ph);
+        disp_xz += d * horiz;
     }
-    wp.y += disp * vfade;
+    wp.y += disp_y * vfade;
+    wp.x += disp_xz.x * vfade;
+    wp.z += disp_xz.y * vfade;
     out.world_position = wp;
     out.position = position_world_to_clip(wp.xyz);
     @if(VERTEX_NORMALS) {
@@ -133,7 +139,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let field = sea_field(p, t, wind, gust, wdir, dist, fw_p);
     let h = field.x;
     let gain = (0.30 + 0.85 * wind) * (1.0 + 0.45 * gust);
-    let hn = h / max(gain * 1.27, 0.25);
+    let hn = h / max(gain * WAVE_AMP * 1.15, 0.4);
     let crest = pow(smoothstep(0.34, 0.94, hn), 1.8) * (1.0 / (1.0 + dist * 0.0055));
     let g = vec2<f32>(field.y, field.z);
     let gl = length(g);
@@ -152,13 +158,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let cloud = fbm2(r.xz * 2.6 + vec2<f32>(t * 0.03, 0.0));
     var sky_ref = mix(vec3<f32>(0.055, 0.080, 0.140), vec3<f32>(0.030, 0.040, 0.078), cloud * 0.6);
-    sky_ref = mix(sky_ref, vec3<f32>(1.05, 0.72, 0.34), pow(eye_amt, 36.0) * 0.32);
+    sky_ref = mix(sky_ref, vec3<f32>(1.05, 0.72, 0.34), pow(eye_amt, 80.0) * 0.22);
 
-    let trough = vec3<f32>(0.006, 0.016, 0.036);
-    let teal = vec3<f32>(0.012, 0.088, 0.115);
+    let trough = vec3<f32>(0.007, 0.018, 0.040);
+    let teal = vec3<f32>(0.020, 0.155, 0.185);
     let base = mix(trough, teal, clamp(crest * 0.85 + smoothstep(-0.5, 0.7, h) * 0.2, 0.0, 1.0));
 
-    let sss = vec3<f32>(0.024, 0.19, 0.18) * crest * (1.0 - fresnel);
+    let sss = vec3<f32>(0.048, 0.31, 0.29) * crest * (1.0 - fresnel);
 
     let along = dot(p, wdir);
     let across = dot(p, vec2<f32>(-wdir.y, wdir.x));

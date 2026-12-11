@@ -6,8 +6,7 @@ pub const EYE: Vec3 = Vec3::new(-38.0, 34.0, 148.0);
 pub const AIM: Vec3 = Vec3::new(-12.0, 53.0, -18.0);
 pub const FIELD_OF_VIEW: f32 = 45.0_f32.to_radians();
 pub const VORTEX_DIR: Vec3 = Vec3::new(0.52, 0.30, -0.80);
-pub const FOG_COLOR_RGB: [f32; 3] = [0.028, 0.046, 0.088];
-#[allow(dead_code)]
+pub const FOG_COLOR_RGB: [f32; 3] = [0.034, 0.048, 0.078];
 pub const FOG_START: f32 = 240.0;
 pub const FOG_END: f32 = 1450.0;
 pub const FAR: f32 = 3200.0;

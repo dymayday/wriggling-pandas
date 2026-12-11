@@ -141,11 +141,11 @@ pub fn truss_bucket(strength: f32, stress: f32) -> usize {
 }
 
 pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialPalette {
-    let bone = Color::srgb(0.94, 0.87, 0.74);
+    let bone = Color::srgb(0.96, 0.93, 0.87);
     let dark = Color::srgb(0.09, 0.11, 0.15);
 
     let rib_glow = [
-        LinearRgba::rgb(0.065, 0.055, 0.042),
+        LinearRgba::rgb(0.08, 0.074, 0.064),
         LinearRgba::rgb(0.14, 0.11, 0.07),
         LinearRgba::rgb(0.45, 0.28, 0.09),
         LinearRgba::rgb(1.45, 0.52, 0.08),
@@ -155,21 +155,21 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
         materials.add(StandardMaterial {
             base_color: bone,
             emissive: rib_glow[i],
-            perceptual_roughness: 0.56,
+            perceptual_roughness: 0.42,
             ..default()
         })
     });
 
     let floor_glow = [
-        LinearRgba::rgb(0.52, 0.12, 1.32),
-        LinearRgba::rgb(0.72, 0.18, 1.70),
-        LinearRgba::rgb(0.95, 0.25, 2.05),
+        LinearRgba::rgb(0.48, 0.12, 1.38),
+        LinearRgba::rgb(0.68, 0.20, 1.78),
+        LinearRgba::rgb(0.92, 0.28, 2.15),
         LinearRgba::rgb(1.60, 0.52, 0.16),
         LinearRgba::rgb(2.90, 0.74, 0.12),
     ];
     let stress_floors = std::array::from_fn(|i| {
         materials.add(StandardMaterial {
-            base_color: Color::srgba(0.16, 0.10, 0.34, 0.70),
+            base_color: Color::srgba(0.18, 0.08, 0.45, 0.48),
             emissive: floor_glow[i],
             alpha_mode: AlphaMode::Blend,
             metallic: 0.0,
@@ -213,7 +213,7 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
     let piston_bone = materials.add(StandardMaterial {
         base_color: bone,
         emissive: rib_glow[0],
-        perceptual_roughness: 0.56,
+        perceptual_roughness: 0.42,
         ..default()
     });
     let piston_core = materials.add(StandardMaterial {
@@ -231,9 +231,9 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
         ..default()
     });
     let damper_gold = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.98, 0.66, 0.12),
-        emissive: LinearRgba::rgb(1.55, 0.72, 0.04),
-        metallic: 0.38,
+        base_color: Color::srgb(0.96, 0.66, 0.15),
+        emissive: LinearRgba::rgb(0.60, 0.28, 0.02),
+        metallic: 0.46,
         perceptual_roughness: 0.20,
         ..default()
     });
@@ -247,15 +247,15 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
     let crown_specs = [
         (
             Color::srgb(0.98, 0.72, 0.18),
-            LinearRgba::rgb(2.4, 1.25, 0.08),
+            LinearRgba::rgb(1.85, 0.98, 0.08),
         ),
         (
-            Color::srgb(0.86, 0.92, 1.0),
-            LinearRgba::rgb(1.3, 1.6, 2.3),
+            Color::srgb(0.88, 0.94, 1.0),
+            LinearRgba::rgb(0.95, 1.15, 1.55),
         ),
         (
-            Color::srgb(0.86, 0.46, 0.22),
-            LinearRgba::rgb(2.0, 0.80, 0.20),
+            Color::srgb(0.86, 0.46, 0.20),
+            LinearRgba::rgb(1.65, 0.65, 0.16),
         ),
     ];
     let crowns = std::array::from_fn(|i| {
@@ -263,16 +263,16 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
         materials.add(StandardMaterial {
             base_color: base,
             emissive: glow,
-            metallic: 0.42,
+            metallic: 0.45,
             perceptual_roughness: 0.22,
             ..default()
         })
     });
 
     let basalt_rock = materials.add(StandardMaterial {
-        base_color: Color::srgb(1.25, 1.25, 1.28),
-        metallic: 0.04,
-        perceptual_roughness: 0.78,
+        base_color: Color::srgb(0.68, 0.69, 0.72),
+        metallic: 0.06,
+        perceptual_roughness: 0.60,
         ..default()
     });
     let bridge_stone = materials.add(StandardMaterial {
@@ -287,7 +287,7 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
         ..default()
     });
     let foam = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.76, 0.88, 0.96, 0.46),
+        base_color: Color::srgba(0.90, 0.96, 1.0, 0.38),
         unlit: true,
         alpha_mode: AlphaMode::Blend,
         cull_mode: None,
@@ -301,7 +301,7 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
         ..default()
     });
     let wind_ribbon = materials.add(StandardMaterial {
-        base_color: Color::LinearRgba(LinearRgba::new(0.32, 0.88, 1.25, 0.22)),
+        base_color: Color::LinearRgba(LinearRgba::new(0.36, 0.98, 1.38, 0.28)),
         unlit: true,
         alpha_mode: AlphaMode::Add,
         cull_mode: None,
