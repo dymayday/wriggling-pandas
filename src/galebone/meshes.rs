@@ -246,8 +246,8 @@ fn sky_dome_mesh() -> Mesh {
 }
 
 fn ocean_disc_mesh() -> Mesh {
-    let rings = 96u32;
-    let segs = 112u32;
+    let rings = 160u32;
+    let segs = 192u32;
     let mut b = Builder::default();
     let center = b.vertex([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.5, 0.5], WHITE);
     let mut prev: Vec<u32> = Vec::new();
@@ -300,9 +300,9 @@ fn sea_stack_mesh(seed: u32) -> Mesh {
         (-2.06, 1.47),
         (-2.40, 1.56),
     ];
-    let slate = [0.13, 0.132, 0.138, 1.0];
-    let wall = [0.048, 0.050, 0.056, 1.0];
-    let hi = [0.21, 0.212, 0.220, 1.0];
+    let slate = [0.29, 0.305, 0.34, 1.0];
+    let wall = [0.16, 0.175, 0.20, 1.0];
+    let hi = [0.46, 0.48, 0.52, 1.0];
     let col_at = |s: usize, t: f32| -> [f32; 4] {
         let (base, tgt) = if s % 2 == 0 { (hi, wall) } else { (slate, wall) };
         [
@@ -395,7 +395,7 @@ fn foam_collar_mesh() -> Mesh {
             + 0.22 * (11.0 * TAU * u + 1.4).cos()
             + 0.15 * (19.0 * TAU * u - 0.6).sin())
             .clamp(0.0, 1.0);
-        b.colors[i][3] = ((PI * v).sin().max(0.0).powf(1.35) * lobe.powf(2.2)).clamp(0.0, 1.0);
+        b.colors[i][3] = ((PI * v).sin().max(0.0).powf(1.35) * lobe.max(0.0).powf(1.5)).clamp(0.0, 1.0);
     }
     b.finish()
 }
@@ -415,7 +415,7 @@ fn waterfall_mesh() -> Mesh {
         let s1 = 0.5 + 0.5 * (u * 19.3 + v * 6.2 + (u * 7.1).sin() * 1.4).sin();
         let s2 = 0.5 + 0.5 * (u * 31.7 - v * 9.4 + 1.8).sin();
         let mist = v * v * 0.45;
-        let strand = (0.28 + 0.55 * s1 * (0.45 + 0.55 * s2) + mist).clamp(0.0, 1.0);
+        let strand = (0.06 + 0.72 * s1 * (0.45 + 0.55 * s2) + mist).clamp(0.0, 1.0);
         b.colors[i][3] = (edge * top_fade * bot_fade * strand).clamp(0.0, 1.0);
     }
     flip(&mut b);
@@ -557,9 +557,9 @@ fn bone_rib_mesh() -> Mesh {
     param_surface(48, 32, &|u, v| {
         let th = TAU * u;
         let t = v;
-        let hour = 0.58 * (0.86 + 0.14 * (2.0 * t - 1.0) * (2.0 * t - 1.0));
-        let mid_swell = 0.045 * (-(((t - 0.5) / 0.30) * ((t - 0.5) / 0.30))).exp();
-        let flute = 1.0 - 0.06 * (0.5 + 0.5 * (8.0 * th).cos());
+        let hour = 0.52 * (1.0 - 0.06 * (2.0 * t - 1.0) * (2.0 * t - 1.0));
+        let mid_swell = 0.03 * (-((t - 0.5) / 0.32) * ((t - 0.5) / 0.32)).exp();
+        let flute = 1.0 - 0.03 * (0.5 + 0.5 * (8.0 * th).cos());
         let r = (hour + mid_swell) * flute;
         Vec3::new(r * th.cos(), t, -r * th.sin())
     })
@@ -827,20 +827,20 @@ fn crown_halo_mesh() -> Mesh {
 
 fn wind_ribbon_mesh() -> Mesh {
     let mut b = param_surface(56, 12, &|u, v| {
-        let theta = (u - 0.5) * 2.70;
+        let theta = (u - 0.5) * 3.20;
         let radial = Vec3::new(theta.cos(), 0.0, theta.sin());
-        let r = 1.0 + 0.08 * (TAU * u).sin();
+        let r = 1.0 + 0.40 * u * u + 0.07 * (TAU * u).sin();
         let y_center = 0.62 * (u - 0.5) + 0.06 * (TAU * u).sin();
         let center = radial * r + Vec3::Y * y_center;
-        let w = 0.16 * (0.10 + 0.90 * (PI * u).sin().max(0.0).powf(0.65));
+        let w = 0.30 * (0.12 + 0.88 * (PI * u).sin().max(0.0).powf(0.65));
         let twist = 0.55 * PI * (u - 0.5);
         let side = Vec3::Y * twist.cos() + radial * twist.sin();
         center + side * ((v - 0.5) * 2.0 * w)
     });
     for i in 0..b.uvs.len() {
         let [u, v] = b.uvs[i];
-        let end_fade = (PI * u).sin().max(0.0).powf(1.25);
-        let edge_fade = (PI * v).sin().max(0.0).powf(1.85);
+        let end_fade = (PI * u).sin().max(0.0).powf(1.05);
+        let edge_fade = (PI * v).sin().max(0.0).powf(1.15);
         let strands = 0.55 + 0.45 * (v * 3.0 * PI).sin().abs();
         b.colors[i][3] = (end_fade * edge_fade * strands).clamp(0.0, 1.0);
     }
@@ -1167,7 +1167,7 @@ mod tests {
         else {
             panic!("missing positions");
         };
-        assert_eq!(pos.len(), 1 + 96 * 112);
+        assert_eq!(pos.len(), 1 + 160 * 192);
         for p in pos {
             assert_eq!(p[1], 0.0);
             let r = (p[0] * p[0] + p[2] * p[2]).sqrt();
