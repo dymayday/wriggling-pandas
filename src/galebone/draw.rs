@@ -14,7 +14,7 @@ use crate::galebone::materials::{
     OceanMaterial, SkyDomeMaterial, TowerMaterialPalette, build_palette, register_materials,
 };
 use crate::galebone::meshes::{GaleboneMeshes, build_meshes};
-use crate::galebone::scene::{AIM, EYE, FAR, FIELD_OF_VIEW, OceanSurface, SkyDome};
+use crate::galebone::scene::{AIM, EYE, FAR, FIELD_OF_VIEW, VORTEX_DIR, OceanSurface, SkyDome};
 use crate::galebone::storm::{DT, SeaStackPose, StormArena, sea_stack_pose};
 
 const CLEAR_SKY: Color = Color::srgb_u8(10, 16, 30);
@@ -48,8 +48,8 @@ pub fn plugin(app: &mut App) {
     register_materials(app);
     app.insert_resource(ClearColor(CLEAR_SKY))
         .insert_resource(GlobalAmbientLight {
-            color: Color::srgb_u8(104, 136, 188),
-            brightness: 240.0,
+            color: Color::srgb_u8(88, 118, 168),
+            brightness: 125.0,
             ..default()
         })
         .init_resource::<GaleboneMeshes>()
@@ -97,11 +97,11 @@ fn setup_scene(
         NotShadowCaster,
         Transform::from_translation(Vec3::ZERO),
     ));
-    let sun_dir = Vec3::new(0.58, 0.42, -0.69).normalize();
+    let sun_dir = Vec3::new(VORTEX_DIR.x, 0.34, VORTEX_DIR.z).normalize();
     commands.spawn((
         DirectionalLight {
-            color: Color::srgb(1.0, 0.88, 0.68),
-            illuminance: 14_500.0,
+            color: Color::srgb(1.0, 0.86, 0.64),
+            illuminance: 6_800.0,
             shadow_maps_enabled: true,
             ..default()
         },
@@ -117,7 +117,7 @@ fn setup_scene(
     commands.spawn((
         DirectionalLight {
             color: Color::srgb(0.42, 0.64, 1.0),
-            illuminance: 5_200.0,
+            illuminance: 2_900.0,
             shadow_maps_enabled: false,
             ..default()
         },
@@ -138,7 +138,7 @@ fn setup_scene(
         commands.spawn((
             PointLight {
                 color: Color::srgb(1.0, 0.72, 0.34),
-                intensity: 420_000.0,
+                intensity: 240_000.0,
                 range: 65.0,
                 shadow_maps_enabled: false,
                 ..default()
@@ -152,6 +152,8 @@ fn setup_scene(
     }
     spawn_bridge(&mut commands, &meshes, &palette, sea_stack_pose(0), sea_stack_pose(1));
     spawn_bridge(&mut commands, &meshes, &palette, sea_stack_pose(0), sea_stack_pose(2));
+    spawn_bridge(&mut commands, &meshes, &palette, sea_stack_pose(1), sea_stack_pose(4));
+    spawn_bridge(&mut commands, &meshes, &palette, sea_stack_pose(2), sea_stack_pose(5));
 }
 
 fn spawn_bridge(
@@ -225,9 +227,9 @@ fn spawn_stack_entry(
             Mesh3d(meshes.foam_collar.clone()),
             MeshMaterial3d(palette.foam.clone()),
             Transform {
-                translation: Vec3::new(stack.pos.x, 0.35, stack.pos.y),
+                translation: Vec3::new(stack.pos.x, 0.25, stack.pos.y),
                 rotation: Quat::default(),
-                scale: Vec3::splat(stack.rock_radius * 0.92),
+                scale: Vec3::splat(stack.rock_radius * 1.08),
             },
             Visibility::Visible,
             NotShadowCaster,
@@ -239,13 +241,13 @@ fn spawn_stack_entry(
                 Mesh3d(meshes.waterfall.clone()),
                 MeshMaterial3d(palette.waterfall.clone()),
                 Transform {
-                    translation: Vec3::new(stack.pos.x, stack.plinth_y - 0.5, stack.pos.y)
-                        + outward * (stack.rock_radius * 0.96),
+                    translation: Vec3::new(stack.pos.x, stack.plinth_y - 0.35, stack.pos.y)
+                        + outward * (stack.rock_radius * 1.14),
                     rotation: Quat::from_rotation_arc(Vec3::Z, outward),
                     scale: Vec3::new(
-                        stack.rock_radius * 0.52,
-                        stack.plinth_y + 1.0,
-                        stack.rock_radius * 0.52,
+                        stack.rock_radius * 0.56,
+                        stack.plinth_y + 1.4,
+                        stack.rock_radius * 0.56,
                     ),
                 },
                 Visibility::Visible,
@@ -282,11 +284,14 @@ fn reconcile_stacks(
         let visible = i < want;
         for entity in entry.entities() {
             if let Ok(mut vis) = parts.get_mut(entity) {
-                *vis = if visible {
+                let target = if visible {
                     Visibility::Visible
                 } else {
                     Visibility::Hidden
                 };
+                if *vis != target {
+                    *vis = target;
+                }
             }
         }
     }
@@ -310,7 +315,8 @@ fn sync_environment(
     for (_, mat) in &skies {
         if let Some(mut mat) = sky_assets.get_mut(&mat.0) {
             mat.storm_params = storm_params;
-            mat.vortex_params = Vec4::new(0.58, 0.34, -0.74, storm.vortex_intensity);
+            mat.vortex_params =
+                Vec4::new(VORTEX_DIR.x, VORTEX_DIR.y, VORTEX_DIR.z, storm.vortex_intensity);
         }
     }
     for (_, mat) in &oceans {
@@ -333,11 +339,11 @@ fn sync_environment(
         let pulse = 1.0 + 0.055
             * (sim_time * (1.1 + 1.7 * storm.wind_speed) + i as f32 * 1.9).sin();
         *transform = Transform {
-            translation: Vec3::new(stack.pos.x, 0.35, stack.pos.y),
+            translation: Vec3::new(stack.pos.x, 0.25, stack.pos.y),
             rotation: Quat::from_rotation_y(
                 sim_time * (0.04 + 0.11 * storm.wind_speed) + i as f32 * 0.7,
             ),
-            scale: Vec3::splat(stack.rock_radius * 0.92 * pulse),
+            scale: Vec3::splat(stack.rock_radius * 1.08 * pulse),
         };
     }
 }
@@ -353,18 +359,18 @@ pub fn camera(camera: &mut EntityCommands) {
         }),
         Transform::from_translation(EYE).looking_at(AIM, Vec3::Y),
         Hdr,
-        Tonemapping::TonyMcMapface,
+        Tonemapping::AgX,
         DebandDither::Enabled,
         Bloom {
-            intensity: 0.22,
+            intensity: 0.18,
             low_frequency_boost: 0.65,
             low_frequency_boost_curvature: 0.88,
             high_pass_frequency: 1.0,
             prefilter: BloomPrefilter {
-                threshold: 1.15,
-                threshold_softness: 0.30,
+                threshold: 1.25,
+                threshold_softness: 0.35,
             },
-            composite_mode: BloomCompositeMode::Additive,
+            composite_mode: BloomCompositeMode::EnergyConserving,
             ..Bloom::NATURAL
         },
         DistanceFog {

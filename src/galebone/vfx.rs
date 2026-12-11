@@ -9,7 +9,7 @@ use crate::app::Simulation;
 use crate::game::Game;
 use crate::galebone::materials::TowerMaterialPalette;
 use crate::galebone::meshes::GaleboneMeshes;
-use crate::galebone::storm::{DT, FractureEvent, StormArena, sea_stack_pose};
+use crate::galebone::storm::{DT, StormArena, sea_stack_pose};
 
 const WIND_RIBBONS: usize = 18;
 const LIGHTNING_BOLTS: usize = 6;
@@ -22,12 +22,15 @@ const SPARK_TTL: f32 = 0.48;
 const SPLASH_TTL: f32 = 0.55;
 const GRAVITY: f32 = -26.0;
 const WIND_ACCEL: f32 = 14.0;
-const RIBBON_SPAN: f32 = 260.0;
+const RIBBON_SPAN: f32 = 140.0;
 const EVENT_SEED_MUL: u64 = 0x9E37_79B9_7F4A_7C15;
 
 #[derive(Component)]
 struct WindRibbon {
-    anchor: Vec3,
+    slot: usize,
+    height_offset: f32,
+    lateral_offset: f32,
+    bank_angle: f32,
     phase: f32,
     speed_mul: f32,
 }
@@ -102,12 +105,6 @@ fn spawn_pool(
 ) {
     let mut rng = StdRng::seed_from_u64(0x09E3_779B_97F4_A7C1);
     for i in 0..WIND_RIBBONS {
-        let stack = sea_stack_pose(i % 6);
-        let anchor = Vec3::new(
-            stack.pos.x + rng.random::<f32>() * 34.0 - 17.0,
-            16.0 + (i * 53).rem_euclid(60) as f32,
-            stack.pos.y + rng.random::<f32>() * 34.0 - 17.0,
-        );
         let phase = rng.random::<f32>();
         let speed_mul = 0.85 + 0.5 * rng.random::<f32>();
         let ribbon = commands
@@ -115,7 +112,10 @@ fn spawn_pool(
                 Mesh3d(meshes.wind_ribbon.clone()),
                 MeshMaterial3d(palette.wind_ribbon.clone()),
                 WindRibbon {
-                    anchor,
+                    slot: i % 6,
+                    height_offset: 10.0 + (i * 53).rem_euclid(48) as f32,
+                    lateral_offset: rng.random::<f32>() * 16.0 - 8.0,
+                    bank_angle: rng.random::<f32>() * 0.8 - 0.4,
                     phase,
                     speed_mul,
                 },
@@ -137,7 +137,7 @@ fn spawn_pool(
                 NotShadowCaster,
                 Transform {
                     translation: Vec3::new(x, 0.0, z),
-                    scale: Vec3::new(55.0, 260.0, 55.0),
+                    scale: Vec3::new(42.0, 270.0, 42.0),
                     ..default()
                 },
             ))
@@ -172,6 +172,7 @@ fn spawn_pool(
                     age: 0.0,
                 },
                 Visibility::Hidden,
+                NotShadowCaster,
                 Transform::default(),
             ))
             .id();
@@ -233,43 +234,67 @@ fn sync_vfx(
     let sim_time = tick as f32 * DT;
     let wind_dir = storm.wind_vec.normalize_or(Vec2::X);
     let wind3 = Vec3::new(wind_dir.x, 0.0, wind_dir.y);
+    let cross_wind = Vec3::new(-wind3.z, 0.0, wind3.x);
     let wind_push = wind3 * (storm.wind_speed * WIND_ACCEL);
 
     for (mut transform, mut visibility, ribbon, bolt, ..) in &mut pools {
         if let Some(ribbon) = ribbon {
+            let stack = game
+                .world
+                .stacks
+                .get(ribbon.slot)
+                .copied()
+                .unwrap_or_else(|| sea_stack_pose(ribbon.slot));
             let travel = (sim_time * (9.0 + 30.0 * storm.wind_speed)
                 * (1.0 + 0.85 * storm.gust_factor)
                 * ribbon.speed_mul
                 + ribbon.phase * RIBBON_SPAN)
                 .rem_euclid(RIBBON_SPAN)
                 - RIBBON_SPAN * 0.5;
+            let sway = ribbon.lateral_offset + 5.5 * (sim_time * 1.1 + ribbon.phase * TAU).cos();
             *transform = Transform {
-                translation: ribbon.anchor
-                    + wind3 * travel
-                    + Vec3::Y * (2.4 * (sim_time * 1.35 + ribbon.phase * TAU).sin()),
-                rotation: Quat::from_rotation_arc(Vec3::Z, wind3),
+                translation: Vec3::new(
+                    stack.pos.x,
+                    stack.plinth_y + ribbon.height_offset,
+                    stack.pos.y,
+                ) + wind3 * travel
+                    + cross_wind * sway
+                    + Vec3::Y * (3.2 * (sim_time * 1.35 + ribbon.phase * TAU).sin()),
+                rotation: Quat::from_rotation_arc(Vec3::Z, wind3)
+                    * Quat::from_rotation_z(ribbon.bank_angle),
                 scale: Vec3::new(
-                    1.1 + 0.6 * storm.gust_factor,
-                    1.1 + 0.6 * storm.gust_factor,
-                    13.0 * (1.0 + 2.1 * storm.wind_speed + 1.5 * storm.gust_factor),
+                    3.6 + 1.6 * storm.gust_factor,
+                    2.6 + 1.2 * storm.gust_factor,
+                    24.0 + 18.0 * storm.wind_speed + 10.0 * storm.gust_factor,
                 ),
             };
-            *visibility = Visibility::Visible;
+            if *visibility != Visibility::Visible {
+                *visibility = Visibility::Visible;
+            }
         } else if let Some(bolt) = bolt {
-            *visibility =
-                if storm.lightning_flash > 0.08 && (tick / 6 + bolt.slot as u32) % 3 == 0 {
-                    Visibility::Visible
-                } else {
-                    Visibility::Hidden
-                };
+            let show = storm.lightning_flash > 0.08 && (tick / 5 + bolt.slot as u32) % 4 == 0;
+            let target = if show {
+                Visibility::Visible
+            } else {
+                Visibility::Hidden
+            };
+            if *visibility != target {
+                *visibility = target;
+            }
         }
+    }
+
+    if tick == pool.last_tick {
+        return;
     }
 
     if tick < pool.last_tick || tick.saturating_sub(pool.last_tick) > 60 {
         pool.last_event_id = game.world.events.back().map_or(pool.last_event_id, |ev| ev.id);
         for (_, mut visibility, _, _, spark, chunk, splash) in &mut pools {
             if spark.is_some() || chunk.is_some() || splash.is_some() {
-                *visibility = Visibility::Hidden;
+                if *visibility != Visibility::Hidden {
+                    *visibility = Visibility::Hidden;
+                }
             }
         }
         pool.last_tick = tick;
@@ -278,38 +303,41 @@ fn sync_vfx(
 
     let dt = tick.saturating_sub(pool.last_tick).clamp(1, 4) as f32 * DT;
 
-    let pending: Vec<FractureEvent> = game
+    let last_event_id = pool.last_event_id;
+    let mut max_event_id = last_event_id;
+    for ev in game
         .world
         .events
         .iter()
-        .copied()
-        .filter(|ev| ev.id > pool.last_event_id)
-        .collect();
-    let mut max_event_id = pool.last_event_id;
-    for ev in &pending {
+        .filter(|ev| ev.id > last_event_id)
+    {
         max_event_id = max_event_id.max(ev.id);
         let mut rng = StdRng::seed_from_u64(ev.id.wrapping_mul(EVENT_SEED_MUL));
         let outward = Vec3::new(ev.world_pos.x, 0.0, ev.world_pos.z).normalize_or(Vec3::Z);
         for _ in 0..SPARKS_PER_EVENT {
             let idx = pool.spark_cursor;
             pool.spark_cursor = (idx + 1) % SPARK_POOL;
-            commands.entity(pool.sparks[idx]).insert((
-                Spark {
+            if let Ok((mut transform, mut visibility, _, _, Some(mut spark), _, _)) =
+                pools.get_mut(pool.sparks[idx])
+            {
+                *spark = Spark {
                     vel: outward * (7.0 + 9.0 * rng.random::<f32>())
                         + wind3 * (5.0 + 9.0 * storm.wind_speed)
                         + Vec3::Y * (3.0 + 6.0 * rng.random::<f32>()),
                     ttl: SPARK_TTL,
                     size: 0.35 + 0.35 * rng.random::<f32>(),
-                },
-                Visibility::Visible,
-                Transform::from_translation(ev.world_pos),
-            ));
+                };
+                *visibility = Visibility::Visible;
+                *transform = Transform::from_translation(ev.world_pos);
+            }
         }
         for _ in 0..DEBRIS_PER_EVENT {
             let idx = pool.debris_cursor;
             pool.debris_cursor = (idx + 1) % DEBRIS_POOL;
-            commands.entity(pool.debris[idx]).insert((
-                Debris {
+            if let Ok((mut transform, mut visibility, _, _, _, Some(mut chunk), _)) =
+                pools.get_mut(pool.debris[idx])
+            {
+                *chunk = Debris {
                     vel: ev.launch_vel
                         + Vec3::new(
                             rng.random::<f32>() * 6.0 - 3.0,
@@ -322,9 +350,9 @@ fn sync_vfx(
                         rng.random::<f32>() * 18.0 - 9.0,
                     ),
                     age: 0.0,
-                },
-                Visibility::Visible,
-                Transform {
+                };
+                *visibility = Visibility::Visible;
+                *transform = Transform {
                     translation: ev.world_pos,
                     rotation: Quat::from_euler(
                         EulerRot::XYZ,
@@ -333,13 +361,15 @@ fn sync_vfx(
                         rng.random::<f32>() * TAU,
                     ),
                     ..default()
-                },
-            ));
+                };
+            }
         }
     }
     pool.last_event_id = max_event_id;
 
     let fall = Vec3::Y * GRAVITY + wind_push;
+    let mut splash_hits: [(f32, f32); DEBRIS_POOL] = [(0.0, 0.0); DEBRIS_POOL];
+    let mut splash_count = 0usize;
     for (mut transform, mut visibility, _, _, spark, chunk, splash) in &mut pools {
         if *visibility != Visibility::Visible {
             continue;
@@ -365,21 +395,8 @@ fn sync_vfx(
             );
             if transform.translation.y <= 0.2 {
                 *visibility = Visibility::Hidden;
-                let idx = pool.splash_cursor;
-                pool.splash_cursor = (idx + 1) % SPLASH_POOL;
-                commands.entity(pool.splashes[idx]).insert((
-                    Splash { ttl: SPLASH_TTL },
-                    Visibility::Visible,
-                    Transform {
-                        translation: Vec3::new(
-                            transform.translation.x,
-                            0.5,
-                            transform.translation.z,
-                        ),
-                        scale: Vec3::new(0.7, 0.7 * 0.62, 0.7),
-                        ..default()
-                    },
-                ));
+                splash_hits[splash_count] = (transform.translation.x, transform.translation.z);
+                splash_count += 1;
             }
         } else if let Some(mut splash) = splash {
             splash.ttl -= dt;
@@ -391,6 +408,21 @@ fn sync_vfx(
             transform.scale = Vec3::new(grow, grow * 0.62, grow);
         }
     }
+    for k in 0..splash_count {
+        let idx = pool.splash_cursor;
+        pool.splash_cursor = (idx + 1) % SPLASH_POOL;
+        if let Ok((mut transform, mut visibility, _, _, _, _, Some(mut splash))) =
+            pools.get_mut(pool.splashes[idx])
+        {
+            *splash = Splash { ttl: SPLASH_TTL };
+            *visibility = Visibility::Visible;
+            *transform = Transform {
+                translation: Vec3::new(splash_hits[k].0, 0.5, splash_hits[k].1),
+                scale: Vec3::new(0.7, 0.7 * 0.62, 0.7),
+                ..default()
+            };
+        }
+    }
 
     pool.last_tick = tick;
 }
@@ -398,6 +430,7 @@ fn sync_vfx(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::galebone::storm::FractureEvent;
 
     fn vfx_app() -> App {
         let mut app = App::new();
@@ -500,6 +533,47 @@ mod tests {
             let pool = app.world().resource::<VfxPool>();
             assert_eq!(visible_count(&app, &pool.debris), 0);
             assert_eq!(visible_count(&app, &pool.sparks), 0);
+        }
+    }
+
+    #[test]
+    fn pause_holds_active_sparks_and_debris() {
+        let mut app = vfx_app();
+        app.update();
+        {
+            let mut game = app.world_mut().resource_mut::<Game<StormArena>>();
+            game.world.events.push_back(fracture_event(
+                11,
+                1,
+                Vec3::new(0.0, 14.0, 0.0),
+                Vec3::new(1.5, 4.0, 0.5),
+            ));
+            game.world.tick = 1;
+        }
+        app.update();
+        let spark_pos = {
+            let pool = app.world().resource::<VfxPool>();
+            app.world().get::<Transform>(pool.sparks[0]).unwrap().translation
+        };
+        let debris_pos = {
+            let pool = app.world().resource::<VfxPool>();
+            app.world().get::<Transform>(pool.debris[0]).unwrap().translation
+        };
+        app.update();
+        app.update();
+        {
+            let pool = app.world().resource::<VfxPool>();
+            assert_eq!(visible_count(&app, &pool.sparks), SPARKS_PER_EVENT);
+            assert_eq!(visible_count(&app, &pool.debris), DEBRIS_PER_EVENT);
+            let world = app.world();
+            assert_eq!(
+                world.get::<Transform>(pool.sparks[0]).unwrap().translation,
+                spark_pos
+            );
+            assert_eq!(
+                world.get::<Transform>(pool.debris[0]).unwrap().translation,
+                debris_pos
+            );
         }
     }
 }
