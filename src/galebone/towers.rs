@@ -9,10 +9,11 @@ use crate::galebone::blueprint::{MAX_RENDER_DAMPERS, MAX_RENDER_TRUSSES, MAX_TIE
 use crate::galebone::materials::{stress_bucket, truss_bucket, TowerMaterialPalette};
 use crate::galebone::meshes::GaleboneMeshes;
 use crate::galebone::storm::{
-    crown_world_pos, sea_stack_pose, SeaStackPose, StormArena, StormState, tier_world_pose, Tower,
+    sea_stack_pose, SeaStackPose, StormArena, StormState, tier_world_pose, TierWorldPose, Tower,
 };
 
 const HALO_RANKS: usize = 3;
+const RIBS_PER_TIER: usize = 6;
 
 #[derive(Resource, Default)]
 struct TowerVisualPool {
@@ -104,7 +105,7 @@ fn spawn_slot(
             false,
         ));
     }
-    for _ in 0..MAX_TIERS * 4 {
+    for _ in 0..MAX_TIERS * RIBS_PER_TIER {
         slot.ribs.push(spawn_part(
             commands,
             meshes.bone_rib.clone(),
@@ -173,13 +174,19 @@ fn place(
     transform: Transform,
 ) {
     if let Ok((mut t, mut v, mut m)) = parts.get_mut(entity) {
+        if !visible {
+            if *v != Visibility::Hidden {
+                *v = Visibility::Hidden;
+            }
+            return;
+        }
         *t = transform;
-        *v = if visible {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
-        *m = MeshMaterial3d(material.clone());
+        if *v != Visibility::Visible {
+            *v = Visibility::Visible;
+        }
+        if m.0 != *material {
+            m.0 = material.clone();
+        }
     }
 }
 
@@ -189,7 +196,9 @@ fn hide_slot(
 ) {
     for entity in slot.entities() {
         if let Ok((_, mut v, _)) = parts.get_mut(*entity) {
-            *v = Visibility::Hidden;
+            if *v != Visibility::Hidden {
+                *v = Visibility::Hidden;
+            }
         }
     }
 }
@@ -206,19 +215,23 @@ fn update_tower(
     let bp = &tower.blueprint;
     let tier_count = bp.tiers.len().min(MAX_TIERS);
     let intact = tower.intact_tiers.min(tier_count);
+    let mut poses: [Option<TierWorldPose>; MAX_TIERS] = [None; MAX_TIERS];
+    for k in 0..intact {
+        poses[k] = Some(tier_world_pose(stack, tower, k));
+    }
 
     let base_len = bp
         .tiers
         .first()
         .map_or(TIER_HEIGHT, |s| s.visual_height)
-        .max(2.0)
-        * 0.75;
-    let strut_scale = bp.base_radius * 0.26;
+        .max(2.4)
+        * 0.95;
+    let strut_scale = bp.base_radius * 0.46;
     for p in 0..4 {
         let angle = TAU * p as f32 / 4.0 + PI / 4.0;
         let (sin, cos) = angle.sin_cos();
         let dir = Vec3::new(cos, 0.0, sin);
-        let spread = bp.base_radius * 0.92;
+        let spread = bp.base_radius * 0.86;
         let base = Vec3::new(
             stack.pos.x + dir.x * spread,
             stack.plinth_y,
@@ -237,34 +250,34 @@ fn update_tower(
         );
         let pulse = (tower.lean.dot(Vec2::new(cos, sin)) * 1.8 + bp.root_weights[p].abs())
             .clamp(0.15, 1.8);
-        let core = base + dir * (strut_scale * 0.4);
-        let core_scale = 0.7 + pulse * 0.5;
+        let core = base + dir * (strut_scale * 0.32);
+        let core_scale = 0.85 + pulse * 0.50;
         place(
             parts,
             slot.pistons[p * 2 + 1],
             true,
             &palette.piston_core,
             Transform::from_translation(core)
-                .with_scale(Vec3::new(core_scale, base_len * 0.8, core_scale)),
+                .with_scale(Vec3::new(core_scale, base_len * 0.82, core_scale)),
         );
     }
 
     for k in 0..MAX_TIERS {
-        let visible = k < intact;
         let bucket = stress_bucket(tower.tier_stress[k.min(MAX_TIERS - 1)]);
-        let pose = visible.then(|| tier_world_pose(stack, tower, k));
-        for j in 0..4 {
-            let entity = slot.ribs[k * 4 + j];
-            if let Some(pose) = pose {
+        for j in 0..RIBS_PER_TIER {
+            let entity = slot.ribs[k * RIBS_PER_TIER + j];
+            if let Some(pose) = poses[k] {
                 let next_twist =
                     pose.twist_rad + bp.twist_per_tier * (bp.tiers[k].visual_height / TIER_HEIGHT);
-                let a0 = TAU * j as f32 / 4.0 + pose.twist_rad;
-                let a1 = TAU * j as f32 / 4.0 + next_twist;
+                let a0 = TAU * j as f32 / RIBS_PER_TIER as f32 + pose.twist_rad;
+                let a1 = TAU * j as f32 / RIBS_PER_TIER as f32 + next_twist;
                 let p0 = pose.bottom_pos
-                    + Vec3::new(a0.cos(), 0.0, a0.sin()) * pose.radius_bottom;
+                    + pose.tilt_quat * Vec3::new(a0.cos(), 0.0, a0.sin()) * pose.radius_bottom;
                 let p1 =
-                    pose.top_pos + Vec3::new(a1.cos(), 0.0, a1.sin()) * pose.radius_top;
-                let rib_radius = (0.42 + 0.14 * bp.wall_thickness).min(0.95);
+                    pose.top_pos + pose.tilt_quat * Vec3::new(a1.cos(), 0.0, a1.sin()) * pose.radius_top;
+                let rib_radius = ((1.05 + 0.28 * bp.wall_thickness)
+                    * (pose.radius_bottom / 4.8).clamp(0.78, 1.45))
+                    .min(1.85);
                 place(
                     parts,
                     entity,
@@ -282,7 +295,7 @@ fn update_tower(
                 );
             }
         }
-        if let Some(pose) = pose {
+        if let Some(pose) = poses[k] {
             let next_twist =
                 pose.twist_rad + bp.twist_per_tier * (bp.tiers[k].visual_height / TIER_HEIGHT);
             let rotation = pose.tilt_quat * Quat::from_rotation_y(next_twist);
@@ -324,15 +337,15 @@ fn update_tower(
         }
         for f in 0..4 {
             let entity = slot.louvers[k * 4 + f];
-            if let Some(pose) = pose {
-                let angle = TAU * f as f32 / 4.0 + PI / 4.0;
+            if let Some(pose) = poses[k] {
+                let angle = TAU * f as f32 / 4.0 + PI / 4.0 + pose.twist_rad;
                 let (sin, cos) = angle.sin_cos();
                 let mid = 0.5 * (pose.radius_bottom + pose.radius_top) * 0.96;
-                let position = pose.center_pos + Vec3::new(cos, 0.0, sin) * mid;
-                let tangent = Vec3::new(-sin, 0.0, cos);
-                let rotation = Quat::from_rotation_arc(Vec3::X, tangent)
+                let radial = pose.tilt_quat * Vec3::new(cos, 0.0, sin);
+                let position = pose.center_pos + radial * mid;
+                let rotation = pose.tilt_quat
+                    * Quat::from_rotation_y(-angle + PI * 0.5)
                     * Quat::from_rotation_x(tower.feather * 1.15);
-                let span = mid * 0.72;
                 place(
                     parts,
                     entity,
@@ -341,7 +354,7 @@ fn update_tower(
                     Transform {
                         translation: position,
                         rotation,
-                        scale: Vec3::new(span, mid * 0.42, mid * 0.42),
+                        scale: Vec3::new(mid * 0.54, mid * 0.24, mid * 0.24),
                     },
                 );
             } else {
@@ -359,6 +372,7 @@ fn update_tower(
     for t in 0..MAX_RENDER_TRUSSES {
         let rod_a = slot.rods[t * 2];
         let rod_b = slot.rods[t * 2 + 1];
+        let mut placed = false;
         if let Some(truss) = bp
             .render_trusses
             .get(t)
@@ -366,26 +380,51 @@ fn update_tower(
         {
             let lo = truss.lower_tier.min(tier_count.saturating_sub(1));
             let up = truss.upper_tier.min(tier_count.saturating_sub(1));
-            let pose_lo = tier_world_pose(stack, tower, lo);
-            let pose_up = tier_world_pose(stack, tower, up);
-            let face = (t % 4) as f32;
-            let extra_twist = bp.twist_per_tier * (bp.tiers[up].visual_height / TIER_HEIGHT);
-            let radius = 0.11 + 0.14 * truss.strength;
-            let hi = up.min(MAX_TIERS - 1);
-            let bay_stress = tower.tier_stress[lo.min(hi)..=hi]
-                .iter()
-                .copied()
-                .fold(0.0, f32::max);
-            let material = &palette.truss_tiers[truss_bucket(truss.strength, bay_stress)];
-            for (corner, rod) in [(face, rod_a), (face + 1.0, rod_b)] {
-                let a0 = TAU * corner / 4.0 + pose_lo.twist_rad;
-                let a1 = TAU * corner / 4.0 + pose_up.twist_rad + extra_twist;
-                let p0 = pose_lo.bottom_pos
-                    + Vec3::new(a0.cos(), 0.0, a0.sin()) * pose_lo.radius_bottom;
-                let p1 = pose_up.top_pos + Vec3::new(a1.cos(), 0.0, a1.sin()) * pose_up.radius_top;
-                place(parts, rod, true, material, segment_transform(p0, p1, radius));
+            if let (Some(pose_lo), Some(pose_up)) = (poses[lo], poses[up]) {
+                let face = (t % RIBS_PER_TIER) as f32;
+                let next_face = ((t + 1) % RIBS_PER_TIER) as f32;
+                let extra_twist = bp.twist_per_tier * (bp.tiers[up].visual_height / TIER_HEIGHT);
+                let radius = 0.13 + 0.11 * truss.strength;
+                let hi = up.min(MAX_TIERS - 1);
+                let bay_stress = tower.tier_stress[lo.min(hi)..=hi]
+                    .iter()
+                    .copied()
+                    .fold(0.0, f32::max);
+                let material = &palette.truss_tiers[truss_bucket(truss.strength, bay_stress)];
+                let a_lo_0 = TAU * face / RIBS_PER_TIER as f32 + pose_lo.twist_rad;
+                let a_lo_1 = TAU * next_face / RIBS_PER_TIER as f32 + pose_lo.twist_rad;
+                let a_up_0 = TAU * face / RIBS_PER_TIER as f32 + pose_up.twist_rad + extra_twist;
+                let a_up_1 = TAU * next_face / RIBS_PER_TIER as f32 + pose_up.twist_rad + extra_twist;
+                let p_lo_0 = pose_lo.bottom_pos
+                    + pose_lo.tilt_quat * Vec3::new(a_lo_0.cos(), 0.0, a_lo_0.sin())
+                        * pose_lo.radius_bottom;
+                let p_lo_1 = pose_lo.bottom_pos
+                    + pose_lo.tilt_quat * Vec3::new(a_lo_1.cos(), 0.0, a_lo_1.sin())
+                        * pose_lo.radius_bottom;
+                let p_up_0 = pose_up.top_pos
+                    + pose_up.tilt_quat * Vec3::new(a_up_0.cos(), 0.0, a_up_0.sin())
+                        * pose_up.radius_top;
+                let p_up_1 = pose_up.top_pos
+                    + pose_up.tilt_quat * Vec3::new(a_up_1.cos(), 0.0, a_up_1.sin())
+                        * pose_up.radius_top;
+                place(
+                    parts,
+                    rod_a,
+                    true,
+                    material,
+                    segment_transform(p_lo_0, p_up_1, radius),
+                );
+                place(
+                    parts,
+                    rod_b,
+                    true,
+                    material,
+                    segment_transform(p_lo_1, p_up_0, radius),
+                );
+                placed = true;
             }
-        } else {
+        }
+        if !placed {
             place(
                 parts,
                 rod_a,
@@ -408,38 +447,46 @@ fn update_tower(
         let sphere = slot.dampers[d * 3];
         let ring = slot.dampers[d * 3 + 1];
         let tether = slot.dampers[d * 3 + 2];
+        let mut placed = false;
         if let Some(damper) = bp
             .render_dampers
             .get(d)
             .filter(|damper| damper.anchor_tier < intact)
         {
             let tier = damper.anchor_tier.min(tier_count.saturating_sub(1));
-            let pose = tier_world_pose(stack, tower, tier);
-            let pos = pose.center_pos + w_perp * (tower.tmd_pos * pose.radius_bottom * 0.36);
-            place(
-                parts,
-                sphere,
-                true,
-                &palette.damper_gold,
-                Transform::from_translation(pos).with_scale(Vec3::splat(1.5)),
-            );
-            let rotation = Quat::from_rotation_y(tick as f32 * 0.09 + d as f32 * 0.7)
-                * Quat::from_rotation_z(0.55);
-            place(
-                parts,
-                ring,
-                true,
-                &palette.damper_gold,
-                Transform {
-                    translation: pos,
-                    rotation,
-                    scale: Vec3::splat(1.35),
-                },
-            );
-            let mut tether_transform = segment_transform(pose.top_pos, pos, 1.0);
-            tether_transform.translation = (pose.top_pos + pos) * 0.5;
-            place(parts, tether, true, &palette.damper_tether, tether_transform);
-        } else {
+            if let Some(pose) = poses[tier] {
+                let pos = pose.center_pos + w_perp * (tower.tmd_pos * pose.radius_bottom * 0.32);
+                let sphere_scale =
+                    (pose.radius_bottom * (0.64 + 0.16 * damper.strength)).clamp(1.8, 5.2);
+                place(
+                    parts,
+                    sphere,
+                    true,
+                    &palette.damper_gold,
+                    Transform::from_translation(pos).with_scale(Vec3::splat(sphere_scale)),
+                );
+                let ring_scale = sphere_scale * 0.86;
+                let rotation = pose.tilt_quat
+                    * Quat::from_rotation_y(tick as f32 * 0.09 + d as f32 * 0.7)
+                    * Quat::from_rotation_z(0.42);
+                place(
+                    parts,
+                    ring,
+                    true,
+                    &palette.damper_gold,
+                    Transform {
+                        translation: pos,
+                        rotation,
+                        scale: Vec3::splat(ring_scale),
+                    },
+                );
+                let mut tether_transform = segment_transform(pose.top_pos, pos, 2.4);
+                tether_transform.translation = (pose.top_pos + pos) * 0.5;
+                place(parts, tether, true, &palette.damper_tether, tether_transform);
+                placed = true;
+            }
+        }
+        if !placed {
             place(
                 parts,
                 sphere,
@@ -487,10 +534,10 @@ fn update_halos(
                         .unwrap_or_else(|| sea_stack_pose(tower_idx));
                     let pose = tier_world_pose(stack, tower, tower.intact_tiers - 1);
                     transform = Transform {
-                        translation: crown_world_pos(stack, tower) + Vec3::Y * 1.35,
-                        rotation: Quat::from_rotation_y(tick * 0.018 + rank as f32)
-                            * pose.tilt_quat,
-                        scale: Vec3::new(pose.radius_top * 1.24, 1.35, pose.radius_top * 1.24),
+                        translation: pose.top_pos + pose.tilt_quat * Vec3::Y * 0.85,
+                        rotation: pose.tilt_quat
+                            * Quat::from_rotation_y(tick * 0.018 + rank as f32),
+                        scale: Vec3::new(pose.radius_top * 1.38, 2.1, pose.radius_top * 1.38),
                     };
                     visible = true;
                 }
@@ -551,7 +598,7 @@ fn sync_towers(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::galebone::blueprint::{CONTROL_COUNT, SENSE_COUNT};
+    use crate::galebone::blueprint::{CONTROL_COUNT, SENSE_COUNT, TrussSpec};
     use fluffy_penguin::genetic_algorithm::Population;
 
     fn tower_app() -> App {
@@ -603,7 +650,7 @@ mod tests {
             let pool = app.world().resource::<TowerVisualPool>();
             assert_eq!(pool.slots.len(), 24);
             assert_eq!(pool.halos.len(), 3);
-            assert_eq!(pool.slots[0].entities().count(), 210);
+            assert_eq!(pool.slots[0].entities().count(), 236);
             let vis = |e: Entity| *app.world().get::<Visibility>(e).unwrap();
             let intact = app
                 .world()
@@ -616,10 +663,10 @@ mod tests {
                 .pistons
                 .iter()
                 .all(|e| vis(*e) == Visibility::Visible));
-            assert!(pool.slots[0].ribs[..intact * 4]
+            assert!(pool.slots[0].ribs[..intact * RIBS_PER_TIER]
                 .iter()
                 .all(|e| vis(*e) == Visibility::Visible));
-            assert!(pool.slots[0].ribs[intact * 4..]
+            assert!(pool.slots[0].ribs[intact * RIBS_PER_TIER..]
                 .iter()
                 .all(|e| vis(*e) == Visibility::Hidden));
             assert!(pool.slots[0].floors[..intact]
@@ -690,6 +737,101 @@ mod tests {
             assert!(pool.slots[12..]
                 .iter()
                 .all(|slot| slot.entities().all(|e| vis(*e) == Visibility::Hidden)));
+        }
+    }
+
+    #[test]
+    fn truss_rods_cross_the_face_diagonally() {
+        let mut app = tower_app();
+        app.update();
+        {
+            let mut game = app.world_mut().resource_mut::<Game<StormArena>>();
+            let tower = &mut game.world.towers[0];
+            tower.lean = Vec2::ZERO;
+            tower.sway = Vec2::ZERO;
+            tower.blueprint.twist_per_tier = 0.0;
+            for tier in &mut tower.blueprint.tiers {
+                tier.radius = 4.8;
+            }
+            tower.blueprint.render_trusses.clear();
+            tower.blueprint.render_trusses.push(TrussSpec {
+                lower_tier: 0,
+                upper_tier: 0,
+                strength: 0.5,
+                weight: 1.0,
+            });
+        }
+        app.update();
+        {
+            let pool = app.world().resource::<TowerVisualPool>();
+            let endpoints = |entity: Entity| {
+                let t = *app.world().get::<Transform>(entity).unwrap();
+                let start = t.translation;
+                (start, start + t.rotation * (Vec3::Y * t.scale.y))
+            };
+            assert_eq!(
+                *app.world().get::<Visibility>(pool.slots[0].rods[0]).unwrap(),
+                Visibility::Visible
+            );
+            let (a0, a1) = endpoints(pool.slots[0].rods[0]);
+            let (b0, b1) = endpoints(pool.slots[0].rods[1]);
+            assert!(
+                ((a0 + a1) * 0.5).distance((b0 + b1) * 0.5) < 1e-2,
+                "the two rods must share the face midpoint"
+            );
+            let dir_a = (a1 - a0).normalize();
+            let dir_b = (b1 - b0).normalize();
+            assert!(
+                dir_a.dot(dir_b) < 0.6,
+                "the rods must cross, not run parallel"
+            );
+            assert!(dir_a.distance(dir_b) > 0.5);
+        }
+    }
+
+    #[test]
+    fn crown_halo_seats_on_the_tilted_spire() {
+        let mut app = tower_app();
+        app.update();
+        {
+            let mut game = app.world_mut().resource_mut::<Game<StormArena>>();
+            game.world.towers[0].banked_energy = 120.0;
+            game.world.towers[0].shear_penalty = 0.0;
+        }
+        app.update();
+        {
+            let game = app.world().resource::<Game<StormArena>>();
+            let tower = &game.world.towers[0];
+            let stack = game
+                .world
+                .stacks
+                .get(0)
+                .copied()
+                .unwrap_or_else(|| sea_stack_pose(0));
+            let pose = tier_world_pose(stack, tower, tower.intact_tiers - 1);
+            let tops = game.top(0, HALO_RANKS);
+            let rank = tops
+                .iter()
+                .position(|&i| i == 0)
+                .expect("a scoring tower must hold a crown halo rank");
+            let pool = app.world().resource::<TowerVisualPool>();
+            let halo = pool.halos[rank];
+            assert_eq!(
+                *app.world().get::<Visibility>(halo).unwrap(),
+                Visibility::Visible
+            );
+            let t = *app.world().get::<Transform>(halo).unwrap();
+            let expected_rotation =
+                pose.tilt_quat * Quat::from_rotation_y(game.world.tick as f32 * 0.018 + rank as f32);
+            assert!((t.rotation * Vec3::Y - pose.tilt_quat * Vec3::Y).length() < 1e-5);
+            assert!((t.rotation - expected_rotation).length() < 1e-5);
+            assert!(
+                (t.translation - (pose.top_pos + pose.tilt_quat * Vec3::Y * 0.85)).length() < 1e-5
+            );
+            assert!(
+                (t.scale - Vec3::new(pose.radius_top * 1.38, 2.1, pose.radius_top * 1.38)).length()
+                    < 1e-5
+            );
         }
     }
 }
