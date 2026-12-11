@@ -312,12 +312,12 @@ fn sea_stack_mesh(seed: u32) -> Mesh {
     let sides = 30usize;
     let levels = [
         (0.0f32, 1.0f32),
-        (-0.30, 1.05),
-        (-0.64, 1.11),
-        (-1.00, 1.18),
-        (-1.36, 1.26),
-        (-1.72, 1.36),
-        (-2.06, 1.47),
+        (-0.32, 1.04),
+        (-0.64, 1.08),
+        (-0.72, 1.16),
+        (-1.20, 1.24),
+        (-1.30, 1.34),
+        (-1.85, 1.44),
         (-2.40, 1.56),
     ];
     let slate = [0.23, 0.245, 0.275, 1.0];
@@ -365,8 +365,8 @@ fn sea_stack_mesh(seed: u32) -> Mesh {
         let td = (li + 1) as f32 / last as f32;
         for s in 0..sides {
             let s2 = (s + 1) % sides;
-            let n_face = (rings[0][s2] - rings[0][s])
-                .cross(rings[last][s2] - rings[0][s])
+            let n_face = (upper[s2] - upper[s])
+                .cross(lower[s2] - upper[s])
                 .normalize_or_zero();
             let face_var = 0.92 + 0.16 * hash01(seed * 701 + s as u32 * 53);
             let col_face = |t: f32| -> [f32; 4] {
@@ -416,28 +416,39 @@ fn sea_stack_mesh(seed: u32) -> Mesh {
     let cap_col = [0.27, 0.285, 0.32, 1.0];
     for p in 0..12usize {
         let pa = TAU * p as f32 / 12.0 + 0.41 * hash01(seed * 419 + p as u32 * 13);
-        let pr = 1.06 + 0.24 * hash01(seed * 613 + p as u32 * 17);
-        let rad = 0.18 + 0.12 * hash01(seed * 827 + p as u32 * 19);
-        let y_top = -0.32 - 1.05 * hash01(seed * 941 + p as u32 * 23);
+        let t_rad = hash01(seed * 613 + p as u32 * 17);
+        let pr = 0.88 + 0.26 * t_rad;
+        let rad_top = (0.16 + 0.09 * hash01(seed * 827 + p as u32 * 19)) * 0.84;
+        let rad_bot = rad_top * 1.42;
+        let y_top = -0.26 - 0.85 * t_rad - 0.25 * hash01(seed * 941 + p as u32 * 23);
         let y_bot = -2.40f32;
         let (cx, cz) = (pr * pa.cos(), pr * pa.sin());
-        let mut top = Vec::with_capacity(6);
-        let mut bot = Vec::with_capacity(6);
+        let mut top_ring = Vec::with_capacity(6);
+        let mut bot_ring = Vec::with_capacity(6);
         for k in 0..6usize {
             let ka = TAU * k as f32 / 6.0;
-            let (ox, oz) = (rad * ka.cos(), rad * ka.sin());
-            top.push(Vec3::new(cx + ox, y_top, cz + oz));
-            bot.push(Vec3::new(cx + ox, y_bot, cz + oz));
+            top_ring.push(Vec3::new(
+                cx + rad_top * ka.cos(),
+                y_top,
+                cz + rad_top * ka.sin(),
+            ));
+            bot_ring.push(Vec3::new(
+                cx + rad_bot * ka.cos(),
+                y_bot,
+                cz + rad_bot * ka.sin(),
+            ));
         }
         for k in 0..6usize {
             let k2 = (k + 1) % 6;
-            let n_face = (top[k2] - top[k]).cross(bot[k2] - top[k]).normalize_or_zero();
+            let n_face = (top_ring[k2] - top_ring[k])
+                .cross(bot_ring[k2] - top_ring[k])
+                .normalize_or_zero();
             quad_normal(
                 &mut b,
-                top[k],
-                top[k2],
-                bot[k2],
-                bot[k],
+                top_ring[k],
+                top_ring[k2],
+                bot_ring[k2],
+                bot_ring[k],
                 n_face,
                 cap_col,
                 cap_col,
@@ -445,7 +456,7 @@ fn sea_stack_mesh(seed: u32) -> Mesh {
                 wall,
             );
         }
-        b.fan(Vec3::new(cx, y_top, cz), &top, true, cap_col);
+        b.fan(Vec3::new(cx, y_top, cz), &top_ring, true, cap_col);
     }
     b.finish()
 }
@@ -465,7 +476,9 @@ fn foam_collar_mesh() -> Mesh {
             + 0.18 * (9.0 * TAU * u + 1.4).cos())
             .clamp(0.0, 1.0);
         let smooth_lobe = raw_lobe * raw_lobe * (3.0 - 2.0 * raw_lobe);
-        let radial_fade = (PI * v).sin().max(0.0).powf(2.4);
+        let inner_fade = (v / 0.14).clamp(0.0, 1.0);
+        let outer_fade = (1.0 - v).max(0.0).powf(1.65);
+        let radial_fade = inner_fade * outer_fade;
         b.colors[i][3] = (radial_fade * smooth_lobe).clamp(0.0, 1.0);
     }
     b.finish()
