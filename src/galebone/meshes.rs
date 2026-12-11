@@ -129,6 +129,26 @@ impl Builder {
     }
 }
 
+fn quad_normal(
+    b: &mut Builder,
+    a: Vec3,
+    bb: Vec3,
+    c: Vec3,
+    d: Vec3,
+    n: Vec3,
+    ca: [f32; 4],
+    cb: [f32; 4],
+    cc: [f32; 4],
+    cd: [f32; 4],
+) {
+    let na = n.to_array();
+    let i0 = b.vertex(a.to_array(), na, [a.x * 0.25 + 0.5, a.z * 0.25 + 0.5], ca);
+    let i1 = b.vertex(bb.to_array(), na, [bb.x * 0.25 + 0.5, bb.z * 0.25 + 0.5], cb);
+    let i2 = b.vertex(c.to_array(), na, [c.x * 0.25 + 0.5, c.z * 0.25 + 0.5], cc);
+    let i3 = b.vertex(d.to_array(), na, [d.x * 0.25 + 0.5, d.z * 0.25 + 0.5], cd);
+    b.indices.extend_from_slice(&[i0, i1, i2, i0, i2, i3]);
+}
+
 fn param_surface(us: u32, vs: u32, f: &dyn Fn(f32, f32) -> Vec3) -> Builder {
     let mut b = Builder::default();
     let eps = 1e-3;
@@ -300,18 +320,8 @@ fn sea_stack_mesh(seed: u32) -> Mesh {
         (-2.06, 1.47),
         (-2.40, 1.56),
     ];
-    let slate = [0.29, 0.305, 0.34, 1.0];
-    let wall = [0.16, 0.175, 0.20, 1.0];
-    let hi = [0.46, 0.48, 0.52, 1.0];
-    let col_at = |s: usize, t: f32| -> [f32; 4] {
-        let (base, tgt) = if s % 2 == 0 { (hi, wall) } else { (slate, wall) };
-        [
-            base[0] + (tgt[0] - base[0]) * t,
-            base[1] + (tgt[1] - base[1]) * t,
-            base[2] + (tgt[2] - base[2]) * t,
-            1.0,
-        ]
-    };
+    let slate = [0.20, 0.215, 0.24, 1.0];
+    let wall = [0.105, 0.115, 0.135, 1.0];
     let col_scale: Vec<f32> = (0..sides)
         .map(|s| {
             let a = TAU * s as f32 / sides as f32 + 0.26;
@@ -339,16 +349,10 @@ fn sea_stack_mesh(seed: u32) -> Mesh {
     let last = levels.len() - 1;
     let mut rings: Vec<Vec<Vec3>> = Vec::new();
     for (li, &(y, r)) in levels.iter().enumerate() {
-        let interior = li > 0 && li < last;
         let mut pts = Vec::with_capacity(sides);
         for s in 0..sides {
             let a = TAU * s as f32 / sides as f32 + 0.26;
-            let chip = if interior {
-                0.91 + 0.18 * hash01(seed * 337 + li as u32 * 23 + s as u32 * 11)
-            } else {
-                1.0
-            };
-            let rr = r * col_scale[s] * chip;
+            let rr = r * col_scale[s];
             let yy = if li == 0 { y_rim[s] } else { y };
             pts.push(Vec3::new(rr * a.cos(), yy, rr * a.sin()));
         }
@@ -361,18 +365,51 @@ fn sea_stack_mesh(seed: u32) -> Mesh {
         let td = (li + 1) as f32 / last as f32;
         for s in 0..sides {
             let s2 = (s + 1) % sides;
-            let cu = col_at(s, tu);
-            let cu2 = col_at(s2, tu);
-            let cd = col_at(s, td);
-            let cd2 = col_at(s2, td);
-            b.tri_flat(upper[s], upper[s2], lower[s2], cu, cu2, cd2);
-            b.tri_flat(upper[s], lower[s2], lower[s], cu, cd2, cd);
+            let n_face = (rings[0][s2] - rings[0][s])
+                .cross(rings[last][s2] - rings[0][s])
+                .normalize_or_zero();
+            let face_var = 0.85 + 0.30 * hash01(seed * 701 + s as u32 * 53);
+            let col_face = |t: f32| -> [f32; 4] {
+                [
+                    (slate[0] + (wall[0] - slate[0]) * t) * face_var,
+                    (slate[1] + (wall[1] - slate[1]) * t) * face_var,
+                    (slate[2] + (wall[2] - slate[2]) * t) * face_var,
+                    1.0,
+                ]
+            };
+            let cu = col_face(tu);
+            let cd = col_face(td);
+            quad_normal(
+                &mut b,
+                upper[s],
+                upper[s2],
+                lower[s2],
+                lower[s],
+                n_face,
+                cu,
+                cu,
+                cd,
+                cd,
+            );
         }
     }
     for s in 0..sides {
         let s2 = (s + 1) % sides;
-        b.tri_flat(plinth[s], plinth[s2], rings[0][s2], slate, slate, slate);
-        b.tri_flat(plinth[s], rings[0][s2], rings[0][s], slate, slate, slate);
+        let n_shoulder = ((plinth[s2] - plinth[s]).cross(rings[0][s2] - plinth[s])
+            + (rings[0][s2] - plinth[s]).cross(rings[0][s] - plinth[s]))
+            .normalize_or_zero();
+        quad_normal(
+            &mut b,
+            plinth[s],
+            plinth[s2],
+            rings[0][s2],
+            rings[0][s],
+            n_shoulder,
+            slate,
+            slate,
+            slate,
+            slate,
+        );
     }
     b.fan(Vec3::ZERO, &plinth, true, slate);
     b.fan(Vec3::new(0.0, -2.4, 0.0), &rings[last], false, wall);
@@ -459,8 +496,8 @@ fn bridge_span_mesh() -> Mesh {
     let hw = 0.23f32;
     let thick = 0.075f32;
     let arch = |z: f32| 0.18 * (PI * (z + 0.5)).sin();
-    let deck = [0.32, 0.33, 0.38, 1.0];
-    let post = [0.40, 0.40, 0.46, 1.0];
+    let deck = [0.78, 0.78, 0.82, 1.0];
+    let post = [0.90, 0.90, 0.94, 1.0];
     let pt = |z: f32, x: f32, dy: f32| Vec3::new(x, arch(z) + dy, z);
     for i in 0..n {
         let z0 = -0.5 + i as f32 / n as f32;
