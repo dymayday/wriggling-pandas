@@ -97,14 +97,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let wisp = fbm_storm(warped * 9.5 + vec2<f32>(spin * 0.5, 3.1));
     let arm_val = clamp(spiral_wave * 0.48 + ridged * 0.42 + wisp * 0.24 - 0.14, 0.0, 1.0);
 
-    let eye_core = smoothstep(0.068, 0.0, radius) * cone * (0.45 + 0.55 * intensity);
+    let eye_core = (1.0 - smoothstep(0.0, 0.068, radius)) * cone * (0.45 + 0.55 * intensity);
     let eye_white = vec3<f32>(0.90, 1.25, 1.75);
     sky = mix(sky, eye_white, clamp(eye_core * (0.72 + 0.28 * arm_val), 0.0, 1.0));
 
-    let eyewall = smoothstep(0.42, 0.12, radius) * smoothstep(0.038, 0.11, radius);
+    let eyewall = (1.0 - smoothstep(0.12, 0.42, radius)) * smoothstep(0.038, 0.11, radius);
     sky = mix(sky, vec3<f32>(0.050, 0.062, 0.084), eyewall * (1.0 - arm_val * 0.65) * vortex_mask * 0.36);
 
-    let arm_reach = smoothstep(0.40, 0.025, radius) * smoothstep(0.016, 0.055, radius) * vortex_mask * horiz_fade;
+    let arm_reach = (1.0 - smoothstep(0.025, 0.40, radius)) * smoothstep(0.016, 0.055, radius) * vortex_mask * horiz_fade;
     let v_up = fbm_storm(warped * 5.2 + vec2<f32>(0.0, 0.16));
     let v_relief = smoothstep(-0.08, 0.22, band_lo - v_up);
     let arm_crest = smoothstep(0.42, 0.78, arm_val);

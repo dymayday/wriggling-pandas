@@ -30,17 +30,31 @@ const LAMP_SLOTS: usize = 3;
 #[derive(Component)]
 struct LightningLight;
 
+struct BridgeEntry {
+    from_slot: usize,
+    to_slot: usize,
+    entities: Vec<Entity>,
+}
+
 #[derive(Resource)]
 struct EnvironmentPool {
     stacks: Vec<StackEntry>,
+    bridges: Vec<BridgeEntry>,
     last_tick: u32,
+    last_round: u64,
+    last_adopted: u64,
+    last_stack_count: usize,
 }
 
 impl Default for EnvironmentPool {
     fn default() -> Self {
         Self {
             stacks: Vec::new(),
+            bridges: Vec::new(),
             last_tick: u32::MAX,
+            last_round: u64::MAX,
+            last_adopted: u64::MAX,
+            last_stack_count: usize::MAX,
         }
     }
 }
@@ -91,6 +105,7 @@ fn setup_assets(
 
 fn setup_scene(
     mut commands: Commands,
+    mut pool: ResMut<EnvironmentPool>,
     meshes: Res<GaleboneMeshes>,
     palette: Res<TowerMaterialPalette>,
     mut sky_assets: ResMut<Assets<SkyDomeMaterial>>,
@@ -165,19 +180,26 @@ fn setup_scene(
             )),
         ));
     }
-    spawn_bridge(&mut commands, &meshes, &palette, sea_stack_pose(0), sea_stack_pose(1));
-    spawn_bridge(&mut commands, &meshes, &palette, sea_stack_pose(0), sea_stack_pose(2));
-    spawn_bridge(&mut commands, &meshes, &palette, sea_stack_pose(1), sea_stack_pose(4));
-    spawn_bridge(&mut commands, &meshes, &palette, sea_stack_pose(2), sea_stack_pose(5));
+    for (from_slot, to_slot) in [(0, 1), (0, 2), (1, 4), (2, 5)] {
+        pool.bridges.push(spawn_bridge(
+            &mut commands,
+            &meshes,
+            &palette,
+            from_slot,
+            to_slot,
+        ));
+    }
 }
 
 fn spawn_bridge(
     commands: &mut Commands,
     meshes: &GaleboneMeshes,
     palette: &TowerMaterialPalette,
-    from: SeaStackPose,
-    to: SeaStackPose,
-) {
+    from_slot: usize,
+    to_slot: usize,
+) -> BridgeEntry {
+    let from = sea_stack_pose(from_slot);
+    let to = sea_stack_pose(to_slot);
     let horiz = Vec3::new(to.pos.x - from.pos.x, 0.0, to.pos.y - from.pos.y)
         .normalize_or(Vec3::Z);
     let rim_a = Vec3::new(from.pos.x, from.plinth_y - 0.4, from.pos.y)
@@ -188,28 +210,44 @@ fn spawn_bridge(
     let span_len = span_vec.length().max(4.0);
     let span_dir = span_vec / span_len;
     let arch_rise = 0.18 * 3.4;
-    commands.spawn((
-        Mesh3d(meshes.bridge_span.clone()),
-        MeshMaterial3d(palette.bridge_stone.clone()),
-        Transform {
-            translation: (rim_a + rim_b) * 0.5,
-            rotation: Transform::IDENTITY.looking_to(-span_dir, Vec3::Y).rotation,
-            scale: Vec3::new(3.4, 3.4, span_len),
-        },
-    ));
+    let mut entities = Vec::with_capacity(1 + BRIDGE_LANTERNS);
+    entities.push(
+        commands
+            .spawn((
+                Mesh3d(meshes.bridge_span.clone()),
+                MeshMaterial3d(palette.bridge_stone.clone()),
+                Transform {
+                    translation: (rim_a + rim_b) * 0.5,
+                    rotation: Transform::IDENTITY.looking_to(-span_dir, Vec3::Y).rotation,
+                    scale: Vec3::new(3.4, 3.4, span_len),
+                },
+                Visibility::Visible,
+            ))
+            .id(),
+    );
     for k in 0..BRIDGE_LANTERNS {
         let t = (k as f32 + 1.0) / (BRIDGE_LANTERNS as f32 + 1.0);
-        commands.spawn((
-            Mesh3d(meshes.lantern.clone()),
-            MeshMaterial3d(palette.bridge_lantern.clone()),
-            Transform {
-                translation: rim_a.lerp(rim_b, t)
-                    + Vec3::Y * (arch_rise * (PI * t).sin() + 0.55),
-                scale: Vec3::splat(0.9),
-                ..default()
-            },
-            NotShadowCaster,
-        ));
+        entities.push(
+            commands
+                .spawn((
+                    Mesh3d(meshes.lantern.clone()),
+                    MeshMaterial3d(palette.bridge_lantern.clone()),
+                    Transform {
+                        translation: rim_a.lerp(rim_b, t)
+                            + Vec3::Y * (arch_rise * (PI * t).sin() + 0.55),
+                        scale: Vec3::splat(0.9),
+                        ..default()
+                    },
+                    Visibility::Visible,
+                    NotShadowCaster,
+                ))
+                .id(),
+        );
+    }
+    BridgeEntry {
+        from_slot,
+        to_slot,
+        entities,
     }
 }
 
@@ -313,6 +351,20 @@ fn reconcile_stacks(
             }
         }
     }
+    for bridge in &pool.bridges {
+        let target = if bridge.from_slot < want && bridge.to_slot < want {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        for &entity in &bridge.entities {
+            if let Ok(mut vis) = parts.get_mut(entity)
+                && *vis != target
+            {
+                *vis = target;
+            }
+        }
+    }
 }
 
 #[derive(SystemParam)]
@@ -331,10 +383,20 @@ fn sync_environment(
     mut transforms: Query<&mut Transform>,
 ) {
     let tick = game.world.tick;
-    if tick == pool.last_tick {
+    let round = game.world.round_index;
+    let adopted = game.adopted;
+    let want = game.world.stacks.len();
+    if tick == pool.last_tick
+        && round == pool.last_round
+        && adopted == pool.last_adopted
+        && want == pool.last_stack_count
+    {
         return;
     }
     pool.last_tick = tick;
+    pool.last_round = round;
+    pool.last_adopted = adopted;
+    pool.last_stack_count = want;
     let storm = &game.world.storm;
     let sim_time = tick as f32 * DT;
     let storm_params =
@@ -361,7 +423,6 @@ fn sync_environment(
     let wave_h = (0.30 + 0.85 * storm.wind_speed) * (1.0 + 0.45 * storm.gust_factor) * 2.23;
     let foam_y = 0.14 + wave_h * 0.18;
     let foam_sy = (1.05 + wave_h * 0.28).clamp(1.05, 2.2);
-    let want = game.world.stacks.len();
     for (i, entry) in pool.stacks.iter().enumerate().take(want) {
         let Some(stack) = game.world.stacks.get(i) else {
             continue;

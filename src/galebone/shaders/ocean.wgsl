@@ -148,7 +148,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let n = normalize(vec3<f32>(-gc.x, 1.0, -gc.y));
 
     let v = normalize(view.world_position - in.world_position.xyz);
-    let facing = max(dot(n, v), 0.0);
+    let facing = clamp(dot(n, v), 0.0, 1.0);
     let fresnel = min(0.02 + 0.98 * pow(1.0 - facing, 5.0), 0.62);
 
     var r = reflect(-v, n);

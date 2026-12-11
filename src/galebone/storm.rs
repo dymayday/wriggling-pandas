@@ -522,6 +522,8 @@ pub struct StormArena {
     pub events: VecDeque<FractureEvent>,
     pub next_event_id: u64,
     new_bout_pending: bool,
+    epoch_round: usize,
+    force_new_storm: bool,
     epoch_storm_seed: u64,
     storm_profile: RoundStormProfile,
     rng: StdRng,
@@ -848,10 +850,17 @@ impl World for StormArena {
             events: VecDeque::with_capacity(MAX_EVENTS),
             next_event_id: 1,
             new_bout_pending: true,
+            epoch_round: 0,
+            force_new_storm: false,
             epoch_storm_seed,
             storm_profile,
             rng,
         }
+    }
+
+    fn on_adopt(&mut self, generation: usize) {
+        self.epoch_round = generation.wrapping_sub(1);
+        self.force_new_storm = true;
     }
 
     fn reset(&mut self, counts: &[usize]) {
@@ -871,9 +880,11 @@ impl World for StormArena {
         }
         self.tick = 0;
         self.round_index = self.round_index.wrapping_add(1);
+        self.epoch_round = self.epoch_round.wrapping_add(1);
         self.events.clear();
         self.new_bout_pending = true;
-        if self.round_index.is_multiple_of(EVOLVE_INTERVAL as u64) {
+        if self.force_new_storm || self.epoch_round.is_multiple_of(EVOLVE_INTERVAL) {
+            self.force_new_storm = false;
             self.epoch_storm_seed = self.rng.random::<u64>();
             self.storm_profile = RoundStormProfile::from_seed(self.epoch_storm_seed);
         }
@@ -976,5 +987,29 @@ impl World for StormArena {
 
     fn tally_of(&self, actor: usize) -> u32 {
         (self.towers[actor].banked_energy.max(0.0) / 100.0).round() as u32
+    }
+}
+
+#[cfg(test)]
+mod storm_epoch_tests {
+    use super::*;
+
+    #[test]
+    fn on_adopt_realigns_storm_epoch_to_loaded_generation() {
+        let mut arena = StormArena::new(&[4], WORLD_SIZE, 17);
+        for _ in 0..13 {
+            arena.reset(&[4]);
+        }
+        let before_adopt = arena.epoch_storm_seed;
+        arena.on_adopt(70);
+        arena.reset(&[4]);
+        let gen70_seed = arena.epoch_storm_seed;
+        assert_ne!(gen70_seed, before_adopt);
+        for _ in 71..80 {
+            arena.reset(&[4]);
+            assert_eq!(arena.epoch_storm_seed, gen70_seed);
+        }
+        arena.reset(&[4]);
+        assert_ne!(arena.epoch_storm_seed, gen70_seed);
     }
 }

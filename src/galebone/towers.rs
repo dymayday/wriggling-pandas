@@ -321,7 +321,7 @@ fn update_tower(
         if let Some(pose) = poses[k] {
             let next_twist =
                 pose.twist_rad + bp.twist_per_tier * (bp.tiers[k].visual_height / TIER_HEIGHT);
-            let rotation = pose.tilt_quat * Quat::from_rotation_y(next_twist);
+            let rotation = pose.tilt_quat * Quat::from_rotation_y(-next_twist);
             let xz = pose.radius_top * (if bp.tiers[k].height <= 0.0 { 0.78 } else { 0.96 });
             let transform = Transform {
                 translation: pose.top_pos,

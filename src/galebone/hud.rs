@@ -107,7 +107,7 @@ fn storm_telemetry(storm: &StormState) -> String {
         format!("BOUT {}/4 · EYE CALM", storm.bout + 1)
     } else {
         let km_h = (storm.wind_speed * 200.0).round() as u32;
-        let deg = storm.wind_azimuth.to_degrees().rem_euclid(360.0).round() as u32;
+        let deg = (storm.wind_azimuth.to_degrees().rem_euclid(360.0).round() as u32) % 360;
         format!(
             "BOUT {}/4 · CAT-{} · {} km/h · {}°",
             storm.bout + 1,
@@ -482,6 +482,7 @@ fn update_hud_status(
         observer
             .as_ref()
             .and_then(|obs| obs.follow)
+            .filter(|&id| id < game.world.towers.len())
             .map(|id| format!("Following Spire #{}", id + 1))
     };
 
@@ -497,9 +498,12 @@ fn update_hud_status(
 
 fn sync_controls_hint(
     mut hint: Single<&mut Node, With<ControlsHintChip>>,
-    panels: Query<&Visibility, With<Panel>>,
+    panels: Query<(&Panel, &Visibility)>,
 ) {
-    let display = if panels.iter().any(|vis| *vis != Visibility::Hidden) {
+    let display = if panels
+        .iter()
+        .any(|(&panel, &vis)| panel == Panel::Controls && vis != Visibility::Hidden)
+    {
         Display::None
     } else {
         Display::Flex
@@ -576,7 +580,7 @@ mod tests {
     fn hud_systems_spawn_and_update_in_minimal_app() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
-        app.insert_resource(Game::<StormArena>::start(&[2], Vec2::splat(100.0), 0));
+        app.insert_resource(Game::<StormArena>::start(&[4], Vec2::splat(100.0), 0));
         let observer = Observer {
             follow: Some(2),
             ..Observer::default()
@@ -650,5 +654,18 @@ mod tests {
         );
 
         assert_eq!(node_of::<ControlsHintChip>(&mut app).display, Display::Flex);
+
+        app.world_mut().spawn((Panel::Scores, Visibility::Visible));
+        app.update();
+        assert_eq!(node_of::<ControlsHintChip>(&mut app).display, Display::Flex);
+
+        app.world_mut().spawn((Panel::Controls, Visibility::Visible));
+        app.update();
+        assert_eq!(node_of::<ControlsHintChip>(&mut app).display, Display::None);
+
+        assert_eq!(
+            storm_telemetry(&storm(false, 0.5, 359.8_f32.to_radians())),
+            "BOUT 2/4 · CAT-3 · 100 km/h · 0°"
+        );
     }
 }

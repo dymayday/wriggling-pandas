@@ -1,9 +1,10 @@
 use bevy::ecs::system::SystemParam;
+use bevy::input::InputSystems;
 use bevy::input::keyboard::KeyCode;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
-use crate::app::{KeyCapture, Simulation};
+use crate::app::{AppKeys, KeyCapture, Simulation};
 use crate::game::Game;
 use crate::galebone::scene::{
     default_observer_config, FIELD_OF_VIEW, OCEAN_FLOOR_Y, Observer, SkyDome,
@@ -39,10 +40,20 @@ pub fn observer_config() -> ObserverConfig {
 #[derive(Resource, Default)]
 struct PendingPick(Option<usize>);
 
+#[derive(Resource, Default)]
+struct LastAdopted(u64);
+
 pub fn plugin(app: &mut App) {
     input_plugin(app);
     app.init_resource::<Observer>();
     app.init_resource::<PendingPick>();
+    app.init_resource::<LastAdopted>();
+    app.add_systems(
+        PreUpdate,
+        capture_escape_unfollow
+            .after(InputSystems)
+            .before(AppKeys),
+    );
     app.add_systems(
         Update,
         (
@@ -55,6 +66,29 @@ pub fn plugin(app: &mut App) {
             sync_follow_hud.after(place_camera),
         ),
     );
+}
+
+fn capture_escape_unfollow(
+    game: Res<Game<StormArena>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    buttons: Option<Res<ButtonInput<MouseButton>>>,
+    pointer: Res<PointerState>,
+    mut observer: ResMut<Observer>,
+    mut key_capture: ResMut<KeyCapture>,
+) {
+    let right_held =
+        pointer.right_armed || buttons.is_some_and(|b| b.pressed(MouseButton::Right));
+    if keys.just_pressed(KeyCode::Escape)
+        && game.gen_input.is_none()
+        && game.fast_forward.is_none()
+        && observer.follow.is_some()
+        && !right_held
+    {
+        observer.follow = None;
+        key_capture.consume_escape = true;
+    } else {
+        key_capture.consume_escape = false;
+    }
 }
 
 fn pick_tower(
@@ -128,6 +162,7 @@ struct ObserverInputs<'w, 's> {
     pointer: Res<'w, PointerState>,
     keys: Res<'w, ButtonInput<KeyCode>>,
     key_capture: ResMut<'w, KeyCapture>,
+    last_adopted: ResMut<'w, LastAdopted>,
     windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
     time: Res<'w, Time>,
 }
@@ -140,14 +175,22 @@ fn steer_observer(
 ) {
     let cfg = observer_config();
     let count = game.world.towers.len();
+    if inputs.last_adopted.0 != game.adopted {
+        inputs.last_adopted.0 = game.adopted;
+        pending.0 = None;
+        observer.follow = None;
+    }
     observer.follow = clamp_follow(observer.follow, count);
-    if game.gen_input.is_none() && !inputs.key_capture.gen_input_handled {
+    if game.gen_input.is_none()
+        && !inputs.key_capture.gen_input_handled
+        && !inputs.key_capture.suppress_fly_keys
+        && !inputs.pointer.right_armed
+    {
         for key in [
             KeyCode::KeyZ,
             KeyCode::KeyF,
             KeyCode::BracketRight,
             KeyCode::BracketLeft,
-            KeyCode::Escape,
         ] {
             if inputs.keys.just_pressed(key) {
                 let order = if key == KeyCode::KeyF {
@@ -160,14 +203,7 @@ fn steer_observer(
                 } else {
                     Vec::new()
                 };
-                follow_key_transition(
-                    &mut observer,
-                    key,
-                    &order,
-                    count,
-                    inputs.pointer.right_armed,
-                    &mut inputs.key_capture,
-                );
+                follow_key_transition(&mut observer, key, &order, count);
             }
         }
     }
@@ -175,6 +211,8 @@ fn steer_observer(
         && idx < count
     {
         observer.follow = Some(idx);
+        observer.pose.overview = false;
+        observer.pose.distance = observer.pose.distance.min(120.0);
     }
     let outcome = observer.pose.steer_pointer(
         &cfg,
@@ -210,38 +248,26 @@ fn follow_key_transition(
     key: KeyCode,
     order: &[usize],
     count: usize,
-    right_armed: bool,
-    capture: &mut KeyCapture,
 ) {
     match key {
         KeyCode::KeyZ => {
             observer.pose = ObserverPose::from_config(&observer_config());
             observer.follow = None;
         }
-        KeyCode::KeyF => {
-            if count > 0 {
-                observer.follow = Some(follow_cycle(order, observer.follow));
-                observer.pose.overview = false;
-                observer.pose.distance = observer.pose.distance.min(120.0);
-            }
+        KeyCode::KeyF if count > 0 => {
+            observer.follow = Some(follow_cycle(order, observer.follow));
+            observer.pose.overview = false;
+            observer.pose.distance = observer.pose.distance.min(120.0);
         }
-        KeyCode::BracketRight => {
-            if count > 0 {
-                observer.follow = Some(follow_step(observer.follow, count, 1));
-                observer.pose.overview = false;
-                observer.pose.distance = observer.pose.distance.min(120.0);
-            }
+        KeyCode::BracketRight if count > 0 => {
+            observer.follow = Some(follow_step(observer.follow, count, 1));
+            observer.pose.overview = false;
+            observer.pose.distance = observer.pose.distance.min(120.0);
         }
-        KeyCode::BracketLeft => {
-            if count > 0 {
-                observer.follow = Some(follow_step(observer.follow, count, -1));
-                observer.pose.overview = false;
-                observer.pose.distance = observer.pose.distance.min(120.0);
-            }
-        }
-        KeyCode::Escape if observer.follow.is_some() && !right_armed => {
-            observer.follow = None;
-            capture.consume_escape = true;
+        KeyCode::BracketLeft if count > 0 => {
+            observer.follow = Some(follow_step(observer.follow, count, -1));
+            observer.pose.overview = false;
+            observer.pose.distance = observer.pose.distance.min(120.0);
         }
         _ => {}
     }
@@ -320,8 +346,8 @@ fn sync_follow_hud(
 mod tests {
     use super::*;
 
-    fn press(observer: &mut Observer, capture: &mut KeyCapture, key: KeyCode) {
-        follow_key_transition(observer, key, &[2, 0, 1], 5, false, capture);
+    fn press(observer: &mut Observer, key: KeyCode) {
+        follow_key_transition(observer, key, &[2, 0, 1], 5);
     }
 
     #[test]
@@ -341,44 +367,24 @@ mod tests {
     #[test]
     fn follow_key_transitions() {
         let mut observer = Observer::default();
-        let mut capture = KeyCapture {
-            suppress_fly_keys: false,
-            consume_escape: false,
-            gen_input_handled: false,
-        };
         observer.pose.distance = 400.0;
         observer.pose.overview = true;
-        press(&mut observer, &mut capture, KeyCode::KeyF);
+        press(&mut observer, KeyCode::KeyF);
         assert_eq!(observer.follow, Some(2));
         assert!(!observer.pose.overview);
         assert!((observer.pose.distance - 120.0).abs() < 1e-4);
-        press(&mut observer, &mut capture, KeyCode::BracketRight);
+        press(&mut observer, KeyCode::BracketRight);
         assert_eq!(observer.follow, Some(3));
-        press(&mut observer, &mut capture, KeyCode::BracketLeft);
+        press(&mut observer, KeyCode::BracketLeft);
         assert_eq!(observer.follow, Some(2));
-        press(&mut observer, &mut capture, KeyCode::KeyF);
+        press(&mut observer, KeyCode::KeyF);
         assert_eq!(observer.follow, Some(0));
-        press(&mut observer, &mut capture, KeyCode::KeyF);
+        press(&mut observer, KeyCode::KeyF);
         assert_eq!(observer.follow, Some(1));
-        press(&mut observer, &mut capture, KeyCode::KeyF);
+        press(&mut observer, KeyCode::KeyF);
         assert_eq!(observer.follow, Some(2));
-        observer.follow = Some(3);
-        follow_key_transition(
-            &mut observer,
-            KeyCode::Escape,
-            &[2, 0, 1],
-            5,
-            true,
-            &mut capture,
-        );
-        assert_eq!(observer.follow, Some(3));
-        assert!(!capture.consume_escape);
-        observer.follow = Some(4);
-        press(&mut observer, &mut capture, KeyCode::Escape);
-        assert_eq!(observer.follow, None);
-        assert!(capture.consume_escape);
         observer.follow = Some(1);
-        press(&mut observer, &mut capture, KeyCode::KeyZ);
+        press(&mut observer, KeyCode::KeyZ);
         assert_eq!(observer.follow, None);
         let reset = ObserverPose::from_config(&observer_config());
         assert!((observer.pose.distance - reset.distance).abs() < 1e-4);
@@ -386,6 +392,72 @@ mod tests {
         assert!((observer.pose.yaw - reset.yaw).abs() < 1e-4);
         assert!((observer.pose.pitch - reset.pitch).abs() < 1e-4);
         assert_eq!(observer.pose.overview, reset.overview);
+    }
+
+    #[test]
+    fn escape_in_pre_update_unfollows_and_resets_consume_flag() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(Game::<StormArena>::start(&[4], Vec2::splat(100.0), 0));
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.init_resource::<PointerState>();
+        app.init_resource::<KeyCapture>();
+        app.insert_resource(Observer {
+            follow: Some(2),
+            ..Observer::default()
+        });
+        app.add_systems(PreUpdate, capture_escape_unfollow);
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        app.world_mut()
+            .resource_mut::<Game<StormArena>>()
+            .fast_forward = Some(10);
+        app.update();
+        assert_eq!(app.world().resource::<Observer>().follow, Some(2));
+        assert!(!app.world().resource::<KeyCapture>().consume_escape);
+
+        app.world_mut()
+            .resource_mut::<Game<StormArena>>()
+            .fast_forward = None;
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset_all();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        app.update();
+        assert_eq!(app.world().resource::<Observer>().follow, None);
+        assert!(app.world().resource::<KeyCapture>().consume_escape);
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset_all();
+        app.update();
+        assert!(!app.world().resource::<KeyCapture>().consume_escape);
+    }
+
+    #[test]
+    fn clicking_pending_pick_exits_overview_and_clamps_distance() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(Game::<StormArena>::start(&[4], Vec2::splat(100.0), 0));
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.init_resource::<PointerState>();
+        app.init_resource::<KeyCapture>();
+        app.init_resource::<LastAdopted>();
+        let mut observer = Observer::default();
+        observer.pose.overview = true;
+        observer.pose.distance = 300.0;
+        app.insert_resource(observer);
+        app.insert_resource(PendingPick(Some(1)));
+        app.add_systems(Update, steer_observer);
+        app.update();
+        let obs = app.world().resource::<Observer>();
+        assert_eq!(obs.follow, Some(1));
+        assert!(!obs.pose.overview);
+        assert!(obs.pose.distance <= 120.0);
     }
 
     #[test]

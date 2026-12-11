@@ -598,11 +598,12 @@ fn piston_buttress_mesh() -> Mesh {
     param_surface(24, 20, &|u, v| {
         let a = TAU * u;
         let t = v;
-        let cx = 0.60 * (1.0 - t).powf(1.8);
-        let tx = -1.08 * (1.0 - t).powf(0.8);
+        let rem = (1.0 - t).max(0.0);
+        let cx = 0.60 * rem.powf(1.8);
+        let tx = -1.08 * rem.powf(0.8);
         let tl = (tx * tx + 1.0).sqrt();
         let other = Vec3::new(-1.0 / tl, tx / tl, 0.0);
-        let w = 0.24 * (1.0 + 1.8 * (1.0 - t).powf(2.4));
+        let w = 0.24 * (1.0 + 1.8 * rem.powf(2.4));
         let d = 0.62 * w;
         Vec3::new(
             cx + other.x * a.cos() * w,

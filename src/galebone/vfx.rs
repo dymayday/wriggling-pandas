@@ -9,7 +9,7 @@ use crate::app::Simulation;
 use crate::game::Game;
 use crate::galebone::materials::TowerMaterialPalette;
 use crate::galebone::meshes::GaleboneMeshes;
-use crate::galebone::storm::{DT, StormArena, sea_stack_pose};
+use crate::galebone::storm::{DT, StormArena};
 
 const WIND_RIBBONS: usize = 24;
 const LIGHTNING_BOLTS: usize = 6;
@@ -71,6 +71,8 @@ struct VfxPool {
     splash_cursor: usize,
     last_event_id: u64,
     last_tick: u32,
+    last_round: u64,
+    last_adopted: u64,
 }
 
 pub fn plugin(app: &mut App) {
@@ -215,21 +217,25 @@ fn sync_vfx(
     }
     let storm = &game.world.storm;
     let tick = game.world.tick;
+    let round = game.world.round_index;
+    let adopted = game.adopted;
     let sim_time = tick as f32 * DT;
     let wind_dir = storm.wind_vec.normalize_or(Vec2::X);
     let wind3 = Vec3::new(wind_dir.x, 0.0, wind_dir.y);
     let wind_push = wind3 * (storm.wind_speed * WIND_ACCEL);
+    let stack_count = game.world.stacks.len();
 
     for (mut transform, mut visibility, ribbon, bolt, ..) in &mut pools {
         if let Some(ribbon) = ribbon {
-            let stack = game
-                .world
-                .stacks
-                .get(ribbon.slot)
-                .copied()
-                .unwrap_or_else(|| sea_stack_pose(ribbon.slot));
+            if ribbon.slot >= stack_count {
+                if *visibility != Visibility::Hidden {
+                    *visibility = Visibility::Hidden;
+                }
+                continue;
+            }
+            let stack = game.world.stacks[ribbon.slot];
             let tower = game.world.towers.get(ribbon.slot);
-            let tower_h = tower.map_or(28.0, |t| (t.intact_tiers as f32 * 7.2).max(16.0));
+            let tower_h = tower.map_or(28.0, |t| t.intact_height().max(16.0));
             let tower_r = tower.map_or(5.0, |t| t.blueprint.base_radius.max(4.5));
             let span_h = (tower_h - 10.0).max(10.0);
             let y = stack.plinth_y + 10.0
@@ -267,11 +273,12 @@ fn sync_vfx(
         }
     }
 
-    if tick == pool.last_tick {
+    let epoch_changed = round != pool.last_round || adopted != pool.last_adopted;
+    if !epoch_changed && tick == pool.last_tick {
         return;
     }
 
-    if tick < pool.last_tick || tick.saturating_sub(pool.last_tick) > 60 {
+    if epoch_changed || tick < pool.last_tick || tick.saturating_sub(pool.last_tick) > 60 {
         pool.last_event_id = game.world.events.back().map_or(pool.last_event_id, |ev| ev.id);
         for (_, mut visibility, _, _, spark, chunk, splash) in &mut pools {
             if (spark.is_some() || chunk.is_some() || splash.is_some())
@@ -281,6 +288,8 @@ fn sync_vfx(
             }
         }
         pool.last_tick = tick;
+        pool.last_round = round;
+        pool.last_adopted = adopted;
         return;
     }
 
@@ -408,6 +417,8 @@ fn sync_vfx(
     }
 
     pool.last_tick = tick;
+    pool.last_round = round;
+    pool.last_adopted = adopted;
 }
 
 #[cfg(test)]
