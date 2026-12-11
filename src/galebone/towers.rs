@@ -180,7 +180,9 @@ fn place(
             }
             return;
         }
-        *t = transform;
+        if *t != transform {
+            *t = transform;
+        }
         if *v != Visibility::Visible {
             *v = Visibility::Visible;
         }
@@ -275,9 +277,9 @@ fn update_tower(
                     + pose.tilt_quat * Vec3::new(a0.cos(), 0.0, a0.sin()) * pose.radius_bottom;
                 let p1 =
                     pose.top_pos + pose.tilt_quat * Vec3::new(a1.cos(), 0.0, a1.sin()) * pose.radius_top;
-                let rib_radius = ((1.05 + 0.28 * bp.wall_thickness)
-                    * (pose.radius_bottom / 4.8).clamp(0.78, 1.45))
-                    .min(1.85);
+                let rib_radius = ((0.74 + 0.20 * bp.wall_thickness)
+                    * (pose.radius_bottom / 4.8).clamp(0.78, 1.30))
+                    .min(1.28);
                 place(
                     parts,
                     entity,
@@ -534,7 +536,7 @@ fn update_halos(
                         .unwrap_or_else(|| sea_stack_pose(tower_idx));
                     let pose = tier_world_pose(stack, tower, tower.intact_tiers - 1);
                     transform = Transform {
-                        translation: pose.top_pos + pose.tilt_quat * Vec3::Y * 1.05,
+                        translation: pose.top_pos + pose.tilt_quat * Vec3::Y * 0.72,
                         rotation: pose.tilt_quat
                             * Quat::from_rotation_y(tick * 0.018 + rank as f32),
                         scale: Vec3::new(pose.radius_top * 1.55, 1.95, pose.radius_top * 1.55),
@@ -826,7 +828,7 @@ mod tests {
             assert!((t.rotation * Vec3::Y - pose.tilt_quat * Vec3::Y).length() < 1e-5);
             assert!((t.rotation - expected_rotation).length() < 1e-5);
             assert!(
-                (t.translation - (pose.top_pos + pose.tilt_quat * Vec3::Y * 1.05)).length() < 1e-5
+                (t.translation - (pose.top_pos + pose.tilt_quat * Vec3::Y * 0.72)).length() < 1e-5
             );
             assert!(
                 (t.scale - Vec3::new(pose.radius_top * 1.55, 1.95, pose.radius_top * 1.55)).length()
