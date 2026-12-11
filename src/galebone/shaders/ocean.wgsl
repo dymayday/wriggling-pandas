@@ -173,6 +173,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let streak = fbm2(fq * 1.4);
     let foam = smoothstep(0.46, 0.78, streak) * smoothstep(0.14, 0.62, hn) * (0.55 + 0.55 * gust + 0.35 * wind);
     let spray = pow(smoothstep(0.52, 0.86, fbm2(fq * 3.1 + vec2<f32>(t * 0.7, 2.7))), 2.4) * crest;
+    let wind_foam = smoothstep(0.56, 0.86, streak) * 0.24 * (0.35 + 0.65 * wind) * (1.0 - smoothstep(140.0, 520.0, dist));
     let foam_col = vec3<f32>(0.95, 1.02, 1.10);
 
     let spec = pow(eye_amt, 360.0) * (0.65 + 0.75 * wind);
@@ -183,13 +184,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let sharp_flash = flash * pow(eye_amt, 240.0) * 4.5;
 
     var col = base * (1.0 - fresnel) + sky_ref * fresnel + sss;
-    let far_fade = 1.0 / (1.0 + dist * 0.006);
-    col = col + foam_col * (foam * 1.10 + spray * 0.85) * far_fade;
+    let far_fade = 1.0 / (1.0 + dist * 0.0028);
+    col = col + foam_col * (foam * 1.05 + spray * 0.80 + wind_foam) * far_fade;
     col = col + vec3<f32>(1.5, 0.95, 0.40) * spec + vec3<f32>(0.26, 0.34, 0.48) * glow;
     col = col + vec3<f32>(0.45, 0.42, 0.62) * broad_flash + vec3<f32>(0.75, 0.70, 1.0) * sharp_flash;
 
-    let haze = clamp(smoothstep(220.0, max(fog_params.w, 600.0), dist), 0.0, 1.0);
-    col = mix(col, fog_params.xyz * (1.0 + 0.35 * flash), haze);
+    let dir = normalize(in.world_position.xyz - view.world_position);
+    let dist_haze = smoothstep(125.0, max(fog_params.w, 600.0), dist);
+    let horiz_mist = (1.0 - smoothstep(0.0, 0.095, abs(dir.y))) * smoothstep(110.0, 340.0, dist);
+    let haze = clamp(max(dist_haze, horiz_mist * 0.92), 0.0, 1.0);
+    col = mix(col, fog_params.xyz * (1.0 + 0.30 * flash), haze);
 
     col = min(col, vec3<f32>(3.2, 3.4, 3.8));
     return vec4<f32>(col, 1.0);

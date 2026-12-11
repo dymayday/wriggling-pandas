@@ -169,11 +169,11 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
     ];
     let stress_floors = std::array::from_fn(|i| {
         materials.add(StandardMaterial {
-            base_color: Color::srgba(0.18, 0.08, 0.45, 0.48),
+            base_color: Color::srgba(0.18, 0.10, 0.48, 0.36),
             emissive: floor_glow[i],
             alpha_mode: AlphaMode::Blend,
             metallic: 0.0,
-            perceptual_roughness: 0.48,
+            perceptual_roughness: 0.24,
             ..default()
         })
     });
@@ -272,7 +272,8 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
     let basalt_rock = materials.add(StandardMaterial {
         base_color: Color::srgb(0.68, 0.69, 0.72),
         metallic: 0.06,
-        perceptual_roughness: 0.32,
+        reflectance: 0.30,
+        perceptual_roughness: 0.54,
         ..default()
     });
     let bridge_stone = materials.add(StandardMaterial {
@@ -287,7 +288,7 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
         ..default()
     });
     let foam = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.92, 0.97, 1.0, 0.72),
+        base_color: Color::srgba(0.92, 0.97, 1.0, 0.45),
         unlit: true,
         alpha_mode: AlphaMode::Blend,
         cull_mode: None,
