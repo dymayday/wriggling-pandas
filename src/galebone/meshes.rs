@@ -246,14 +246,14 @@ fn sky_dome_mesh() -> Mesh {
 }
 
 fn ocean_disc_mesh() -> Mesh {
-    let rings = 64u32;
-    let segs = 96u32;
+    let rings = 96u32;
+    let segs = 112u32;
     let mut b = Builder::default();
     let center = b.vertex([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.5, 0.5], WHITE);
     let mut prev: Vec<u32> = Vec::new();
     for ring in 1..=rings {
         let rt = ring as f32 / rings as f32;
-        let r = OCEAN_RADIUS * rt.powf(1.55);
+        let r = OCEAN_RADIUS * rt.powf(1.80);
         let mut cur = Vec::with_capacity(segs as usize);
         for s in 0..segs {
             let a = TAU * s as f32 / segs as f32;
@@ -289,21 +289,18 @@ fn ocean_disc_mesh() -> Mesh {
 
 fn sea_stack_mesh(seed: u32) -> Mesh {
     let mut b = Builder::default();
-    let sides = 14usize;
+    let sides = 16usize;
     let levels = [
         (0.0f32, 1.0f32),
-        (-0.44, 1.06),
-        (-0.60, 1.00),
-        (-1.06, 1.13),
-        (-1.24, 1.07),
-        (-1.72, 1.21),
-        (-1.90, 1.15),
-        (-2.16, 1.27),
-        (-2.40, 1.32),
+        (-0.42, 1.08),
+        (-0.92, 1.18),
+        (-1.45, 1.30),
+        (-1.95, 1.44),
+        (-2.40, 1.56),
     ];
-    let slate = [0.24, 0.27, 0.33, 1.0];
-    let wall = [0.12, 0.14, 0.18, 1.0];
-    let hi = [0.32, 0.36, 0.42, 1.0];
+    let slate = [0.13, 0.132, 0.138, 1.0];
+    let wall = [0.048, 0.050, 0.056, 1.0];
+    let hi = [0.21, 0.212, 0.220, 1.0];
     let col_at = |s: usize, t: f32| -> [f32; 4] {
         let (base, tgt) = if s % 2 == 0 { (hi, wall) } else { (slate, wall) };
         [
@@ -313,6 +310,26 @@ fn sea_stack_mesh(seed: u32) -> Mesh {
             1.0,
         ]
     };
+    let col_scale: Vec<f32> = (0..sides)
+        .map(|s| {
+            let a = TAU * s as f32 / sides as f32 + 0.26;
+            let flute = if s % 2 == 0 { 1.0 } else { 0.78 };
+            let col_jag = 0.76 + 0.28 * hash01(seed * 193 + s as u32 * 29);
+            let col_asym = 1.0 + 0.12 * (2.0 * a + seed as f32 * 1.3).sin()
+                + 0.07 * (3.0 * a - seed as f32 * 0.8).cos();
+            (flute * col_jag * col_asym).clamp(0.68, 1.12)
+        })
+        .collect();
+    let y_rim: Vec<f32> = (0..sides)
+        .map(|s| (hash01(seed * 503 + s as u32 * 41) - 0.55) * 0.24)
+        .collect();
+    let plinth: Vec<Vec3> = (0..sides)
+        .map(|s| {
+            let a = TAU * s as f32 / sides as f32 + 0.26;
+            let pr = 0.78 * col_scale[s];
+            Vec3::new(pr * a.cos(), 0.0, pr * a.sin())
+        })
+        .collect();
     let last = levels.len() - 1;
     let mut rings: Vec<Vec<Vec3>> = Vec::new();
     for (li, &(y, r)) in levels.iter().enumerate() {
@@ -320,19 +337,14 @@ fn sea_stack_mesh(seed: u32) -> Mesh {
         let mut pts = Vec::with_capacity(sides);
         for s in 0..sides {
             let a = TAU * s as f32 / sides as f32 + 0.26;
-            let flute = if s % 2 == 0 { 1.0 } else { 0.86 };
-            let jag = if interior {
-                0.90 + 0.10 * hash01(seed * 131 + li as u32 * 17 + s as u32 * 7)
+            let chip = if interior {
+                0.95 + 0.08 * hash01(seed * 337 + li as u32 * 23 + s as u32 * 11)
             } else {
                 1.0
             };
-            let yj = if interior {
-                (hash01(seed * 977 + li as u32 * 31 + s as u32 * 5) - 0.5) * 0.10
-            } else {
-                0.0
-            };
-            let rr = r * flute * jag;
-            pts.push(Vec3::new(rr * a.cos(), y + yj, rr * a.sin()));
+            let rr = r * col_scale[s] * chip;
+            let yy = if li == 0 { y_rim[s] } else { y };
+            pts.push(Vec3::new(rr * a.cos(), yy, rr * a.sin()));
         }
         rings.push(pts);
     }
@@ -351,51 +363,59 @@ fn sea_stack_mesh(seed: u32) -> Mesh {
             b.tri_flat(upper[s], lower[s2], lower[s], cu, cd2, cd);
         }
     }
-    b.fan(Vec3::ZERO, &rings[0], true, slate);
+    for s in 0..sides {
+        let s2 = (s + 1) % sides;
+        b.tri_flat(plinth[s], plinth[s2], rings[0][s2], slate, slate, slate);
+        b.tri_flat(plinth[s], rings[0][s2], rings[0][s], slate, slate, slate);
+    }
+    b.fan(Vec3::ZERO, &plinth, true, slate);
     b.fan(Vec3::new(0.0, -2.4, 0.0), &rings[last], false, wall);
     b.finish()
 }
 
 fn foam_collar_mesh() -> Mesh {
-    let band = |r_in: f32, r_out: f32, phase: f32| {
-        let mut b = param_surface(64, 8, &move |u, v| {
+    let band = |r_in: f32, r_out: f32, phase: f32, surge: bool| {
+        let mut b = param_surface(96, 10, &move |u, v| {
             let th = TAU * u;
-            let scallop_o = 1.0
-                + 0.13 * (7.0 * th + phase).sin()
-                + 0.07 * (13.0 * th + phase * 1.7).sin()
-                + 0.035 * (23.0 * th + phase * 2.3).sin();
-            let scallop_i = 1.0 + 0.05 * (6.0 * th + phase * 0.6).sin();
-            let r = r_in * scallop_i + (r_out * scallop_o - r_in * scallop_i) * v;
-            let und = (0.05 * (7.0 * th + phase * 2.1).sin() + 0.028 * (13.0 * th + 1.3).sin())
-                * (0.35 + 0.65 * (PI * v).sin());
-            Vec3::new(r * th.cos(), und, r * th.sin())
+            let r = r_in + (r_out - r_in) * v;
+            let y = if surge {
+                let crest = 1.35 + 0.35 * (5.0 * th).sin() * (9.0 * th).sin();
+                crest * (1.0 - v) + 0.12 * v
+            } else {
+                0.14 + 0.18 * (1.0 - v) + 0.06 * (7.0 * th).sin()
+            };
+            Vec3::new(r * th.cos(), y, r * th.sin())
         });
         for i in 0..b.uvs.len() {
             let [u, v] = b.uvs[i];
-            let lobe = 0.55 + 0.45 * (5.0 * TAU * u + phase).sin();
-            b.colors[i][3] = (PI * v).sin() * lobe;
+            let lobe = 0.5 + 0.5 * (5.0 * TAU * u + phase).sin();
+            b.colors[i][3] = (PI * v).sin().max(0.0).powf(1.25) * (0.45 + 0.55 * lobe);
         }
         b
     };
     let mut b = Builder::default();
-    b.merge(band(1.15, 1.62, 0.0), Vec3::ZERO, Vec3::ONE);
-    b.merge(band(1.78, 2.15, 2.1), Vec3::ZERO, Vec3::ONE);
+    b.merge(band(1.06, 1.74, 0.0, true), Vec3::ZERO, Vec3::ONE);
+    b.merge(band(1.48, 2.08, 2.1, false), Vec3::ZERO, Vec3::ONE);
     b.finish()
 }
 
 fn waterfall_mesh() -> Mesh {
     let mut b = param_surface(24, 32, &|u, v| {
-        let x = (u - 0.5) * (1.0 + 0.28 * v);
+        let x = (u - 0.5) * (0.72 + 0.65 * v);
         let y = -v;
         let z = 0.32 * (1.0 - (PI * v).cos()) + 0.12 * v;
         Vec3::new(x, y, z)
     });
     for i in 0..b.uvs.len() {
         let [u, v] = b.uvs[i];
-        let edge = (PI * u).sin();
-        let spray = 1.0 - v * v;
-        let streak = (0.45 + 0.55 * (TAU * 3.0 * u + 5.0 * v).sin()).clamp(0.0, 1.0);
-        b.colors[i][3] = edge * spray * streak;
+        let edge = (PI * u).sin().max(0.0).powf(1.3);
+        let top_fade = (v / 0.12).clamp(0.0, 1.0);
+        let bot_fade = (1.0 - v * v * 0.92).clamp(0.0, 1.0);
+        let s1 = 0.5 + 0.5 * (u * 19.3 + v * 6.2 + (u * 7.1).sin() * 1.4).sin();
+        let s2 = 0.5 + 0.5 * (u * 31.7 - v * 9.4 + 1.8).sin();
+        let mist = v * v * 0.45;
+        let strand = (0.28 + 0.55 * s1 * (0.45 + 0.55 * s2) + mist).clamp(0.0, 1.0);
+        b.colors[i][3] = (edge * top_fade * bot_fade * strand).clamp(0.0, 1.0);
     }
     flip(&mut b);
     b.finish()
@@ -436,8 +456,8 @@ fn bridge_span_mesh() -> Mesh {
     let mut b = Builder::default();
     let n = 10usize;
     let hw = 0.23f32;
-    let thick = 0.055f32;
-    let arch = |z: f32| 0.11 * (PI * (z + 0.5)).sin();
+    let thick = 0.075f32;
+    let arch = |z: f32| 0.18 * (PI * (z + 0.5)).sin();
     let deck = [0.32, 0.33, 0.38, 1.0];
     let post = [0.40, 0.40, 0.46, 1.0];
     let pt = |z: f32, x: f32, dy: f32| Vec3::new(x, arch(z) + dy, z);
@@ -536,9 +556,9 @@ fn bone_rib_mesh() -> Mesh {
     param_surface(48, 32, &|u, v| {
         let th = TAU * u;
         let t = v;
-        let hour = 0.58 * (0.42 + 0.58 * (2.0 * t - 1.0) * (2.0 * t - 1.0));
-        let knuckle = 0.30 * (-(t / 0.11) * (t / 0.11)).exp()
-            + 0.30 * (-((1.0 - t) / 0.11) * ((1.0 - t) / 0.11)).exp();
+        let hour = 0.58 * (0.76 + 0.24 * (2.0 * t - 1.0) * (2.0 * t - 1.0));
+        let knuckle = 0.11 * (-((t / 0.08) * (t / 0.08))).exp()
+            + 0.11 * (-(((1.0 - t) / 0.08) * ((1.0 - t) / 0.08))).exp();
         let flute = 1.0 - 0.06 * (0.5 + 0.5 * (8.0 * th).cos());
         let r = (hour + knuckle) * flute;
         Vec3::new(r * th.cos(), t, -r * th.sin())
@@ -756,11 +776,10 @@ fn crown_halo_mesh() -> Mesh {
     let mut ring = param_surface(48, 12, &|u, v| {
         let th = TAU * u;
         let ph = TAU * v;
-        let rr = 1.0 + 0.105 * ph.cos();
-        Vec3::new(rr * th.cos(), 0.105 * ph.sin(), rr * th.sin())
+        let rr = 1.0 + 0.14 * ph.cos();
+        Vec3::new(rr * th.cos(), 0.14 * ph.sin(), rr * th.sin())
     });
     flip(&mut ring);
-    let gold = [1.0, 0.92, 0.72, 1.0];
     b.merge(ring, Vec3::ZERO, Vec3::ONE);
     for k in 0..12u32 {
         let th = TAU * k as f32 / 12.0;
@@ -768,8 +787,8 @@ fn crown_halo_mesh() -> Mesh {
             Vec3::new(th.cos(), 0.0, th.sin()),
             Vec3::new(-th.sin(), 0.0, th.cos()),
         );
-        let br = 0.12;
-        let h = if k % 2 == 0 { 0.65 } else { 0.42 };
+        let br = 0.095;
+        let h = if k % 2 == 0 { 1.28 } else { 0.78 };
         let c0 = Vec3::new(th.cos(), 0.06, th.sin());
         let c1 = c0 + Vec3::Y * (0.45 * h);
         let p0 = c0 + (rad + tan) * br;
@@ -781,19 +800,19 @@ fn crown_halo_mesh() -> Mesh {
         let q2 = c1 + (-rad - tan) * br * 0.8;
         let q3 = c1 + (-rad + tan) * br * 0.8;
         let apex = c1 + Vec3::Y * (0.55 * h);
-        b.tri_flat(p0, p1, q1, gold, gold, gold);
-        b.tri_flat(p0, q1, q0, gold, gold, gold);
-        b.tri_flat(p1, p2, q2, gold, gold, gold);
-        b.tri_flat(p1, q2, q1, gold, gold, gold);
-        b.tri_flat(p2, p3, q3, gold, gold, gold);
-        b.tri_flat(p2, q3, q2, gold, gold, gold);
-        b.tri_flat(p3, p0, q0, gold, gold, gold);
-        b.tri_flat(p3, q0, q3, gold, gold, gold);
-        b.tri_flat(q0, q1, apex, gold, gold, gold);
-        b.tri_flat(q1, q2, apex, gold, gold, gold);
-        b.tri_flat(q2, q3, apex, gold, gold, gold);
-        b.tri_flat(q3, q0, apex, gold, gold, gold);
-        b.tri_flat(c0, p1, p0, gold, gold, gold);
+        b.tri_flat(p0, p1, q1, WHITE, WHITE, WHITE);
+        b.tri_flat(p0, q1, q0, WHITE, WHITE, WHITE);
+        b.tri_flat(p1, p2, q2, WHITE, WHITE, WHITE);
+        b.tri_flat(p1, q2, q1, WHITE, WHITE, WHITE);
+        b.tri_flat(p2, p3, q3, WHITE, WHITE, WHITE);
+        b.tri_flat(p2, q3, q2, WHITE, WHITE, WHITE);
+        b.tri_flat(p3, p0, q0, WHITE, WHITE, WHITE);
+        b.tri_flat(p3, q0, q3, WHITE, WHITE, WHITE);
+        b.tri_flat(q0, q1, apex, WHITE, WHITE, WHITE);
+        b.tri_flat(q1, q2, apex, WHITE, WHITE, WHITE);
+        b.tri_flat(q2, q3, apex, WHITE, WHITE, WHITE);
+        b.tri_flat(q3, q0, apex, WHITE, WHITE, WHITE);
+        b.tri_flat(c0, p1, p0, WHITE, WHITE, WHITE);
     }
     b.finish()
 }
@@ -807,7 +826,8 @@ fn wind_ribbon_mesh() -> Mesh {
             1.5 * (t - 0.5),
         );
         let w = 0.42 * (0.12 + 0.88 * (PI * t).sin());
-        c + Vec3::Y * ((v - 0.5) * 2.0 * w)
+        let tw = 0.9 * PI * (t - 0.5);
+        c + (tw.sin() * Vec3::X + tw.cos() * Vec3::Y) * ((v - 0.5) * 2.0 * w)
     });
     for i in 0..b.uvs.len() {
         let [u, v] = b.uvs[i];
@@ -1136,7 +1156,7 @@ mod tests {
         else {
             panic!("missing positions");
         };
-        assert_eq!(pos.len(), 1 + 64 * 96);
+        assert_eq!(pos.len(), 1 + 96 * 112);
         for p in pos {
             assert_eq!(p[1], 0.0);
             let r = (p[0] * p[0] + p[2] * p[2]).sqrt();
@@ -1157,15 +1177,15 @@ mod tests {
         let mut bottom_r = 0.0f32;
         for p in pos {
             let r = (p[0] * p[0] + p[2] * p[2]).sqrt();
-            if p[1] > -1e-4 {
+            if p[1] > -0.20 {
                 top_r = top_r.max(r);
             }
-            if p[1] < -2.39 {
+            if p[1] < -2.35 {
                 bottom_r = bottom_r.max(r);
             }
         }
-        assert!((top_r - 1.0).abs() < 1e-3);
-        assert!(bottom_r <= 1.48);
+        assert!(top_r > 0.85 && top_r < 1.25);
+        assert!(bottom_r > 1.20 && bottom_r < 1.85);
         assert!(pos.iter().any(|p| (p[1] + 2.4).abs() < 1e-4));
         assert!(pos.iter().any(|p| p[1].abs() < 1e-4));
     }
