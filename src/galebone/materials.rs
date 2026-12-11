@@ -141,7 +141,7 @@ pub fn truss_bucket(strength: f32, stress: f32) -> usize {
 }
 
 pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialPalette {
-    let bone = Color::srgb(0.96, 0.93, 0.87);
+    let bone = Color::srgb(0.96, 0.95, 0.92);
     let dark = Color::srgb(0.09, 0.11, 0.15);
 
     let rib_glow = [
@@ -155,7 +155,7 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
         materials.add(StandardMaterial {
             base_color: bone,
             emissive: rib_glow[i],
-            perceptual_roughness: 0.42,
+            perceptual_roughness: 0.40,
             ..default()
         })
     });
@@ -213,7 +213,7 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
     let piston_bone = materials.add(StandardMaterial {
         base_color: bone,
         emissive: rib_glow[0],
-        perceptual_roughness: 0.42,
+        perceptual_roughness: 0.40,
         ..default()
     });
     let piston_core = materials.add(StandardMaterial {
@@ -272,7 +272,7 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
     let basalt_rock = materials.add(StandardMaterial {
         base_color: Color::srgb(0.68, 0.69, 0.72),
         metallic: 0.06,
-        perceptual_roughness: 0.38,
+        perceptual_roughness: 0.32,
         ..default()
     });
     let bridge_stone = materials.add(StandardMaterial {

@@ -98,7 +98,7 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
     let vfade = 1.0 - smoothstep(260.0, 920.0, dist);
     var disp_y = 0.0;
     var disp_xz = vec2<f32>(0.0);
-    for (var i: i32 = 0; i < 3; i = i + 1) {
+    for (var i: i32 = 0; i < 2; i = i + 1) {
         let d = SWELL_DIRS[i];
         let k = SWELL_K[i];
         let a = SWELL_A[i] * gain * WAVE_AMP;
