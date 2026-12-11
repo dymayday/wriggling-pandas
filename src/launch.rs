@@ -10,6 +10,7 @@ use bevy::math::{UVec2, Vec2};
 use crate::bees::garden::Garden;
 use crate::brains::arena::Nebula;
 use crate::fighter::arena::Arena;
+use crate::galebone::storm::StormArena;
 use crate::game::default_counts;
 use crate::gods::archipelago::Archipelago;
 use crate::minds::abyss::Abyss;
@@ -54,10 +55,11 @@ pub enum Mode {
     Brains,
     Gods,
     Minds,
+    Galebone,
 }
 
 impl Mode {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Fighter,
         Self::Bees,
         Self::Reef,
@@ -65,6 +67,7 @@ impl Mode {
         Self::Brains,
         Self::Gods,
         Self::Minds,
+        Self::Galebone,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -76,6 +79,7 @@ impl Mode {
             Self::Brains => Nebula::NAME,
             Self::Gods => Archipelago::NAME,
             Self::Minds => Abyss::NAME,
+            Self::Galebone => StormArena::NAME,
         }
     }
 
@@ -88,6 +92,7 @@ impl Mode {
             Nebula::NAME => Some(Self::Brains),
             Archipelago::NAME => Some(Self::Gods),
             Abyss::NAME => Some(Self::Minds),
+            StormArena::NAME => Some(Self::Galebone),
             _ => None,
         }
     }
@@ -296,6 +301,7 @@ pub enum LaunchSpec {
     Brains,
     Gods,
     Minds,
+    Galebone,
 }
 
 impl LaunchSpec {
@@ -308,6 +314,7 @@ impl LaunchSpec {
             Self::Brains => Mode::Brains,
             Self::Gods => Mode::Gods,
             Self::Minds => Mode::Minds,
+            Self::Galebone => Mode::Galebone,
         }
     }
 
@@ -336,6 +343,7 @@ impl LaunchSpec {
             Self::Brains => vec![Mode::Brains.name().to_string()],
             Self::Gods => vec![Mode::Gods.name().to_string()],
             Self::Minds => vec![Mode::Minds.name().to_string()],
+            Self::Galebone => vec![Mode::Galebone.name().to_string()],
         }
     }
 
@@ -392,6 +400,10 @@ pub fn parse_cli(args: &[String]) -> Result<CliCommand, String> {
         }),
         Mode::Minds => no_options(options).map(|()| CliCommand::Run {
             spec: LaunchSpec::Minds,
+            show_reef_suggestions: false,
+        }),
+        Mode::Galebone => no_options(options).map(|()| CliCommand::Run {
+            spec: LaunchSpec::Galebone,
             show_reef_suggestions: false,
         }),
     }
@@ -813,6 +825,13 @@ mod tests {
                 show_reef_suggestions: false,
             })
         );
+        assert_eq!(
+            parse_cli(&words("galebone")),
+            Ok(CliCommand::Run {
+                spec: LaunchSpec::Galebone,
+                show_reef_suggestions: false,
+            })
+        );
         for word in ["Bees", "bee", "--help", "", "lagoon"] {
             let err = parse_cli(&[word.to_string()]).unwrap_err();
             assert!(
@@ -822,13 +841,14 @@ mod tests {
                     && err.contains("sumo")
                     && err.contains("brains")
                     && err.contains("gods")
-                    && err.contains("minds"),
+                    && err.contains("minds")
+                    && err.contains("galebone"),
                 "{err}"
             );
         }
         assert_eq!(
             parse_cli(&words("lagoon")).unwrap_err(),
-            "Unknown mode 'lagoon'. Modes: fighter, bees, reef, sumo, brains, gods, minds."
+            "Unknown mode 'lagoon'. Modes: fighter, bees, reef, sumo, brains, gods, minds, galebone."
         );
     }
 
@@ -1155,6 +1175,7 @@ mod tests {
             LaunchSpec::Brains,
             LaunchSpec::Gods,
             LaunchSpec::Minds,
+            LaunchSpec::Galebone,
         ];
         for spec in specs {
             let args = spec.to_args();

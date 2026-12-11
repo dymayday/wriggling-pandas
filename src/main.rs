@@ -2,6 +2,7 @@ mod app;
 mod bees;
 mod brains;
 mod fighter;
+mod galebone;
 mod game;
 mod gods;
 #[cfg(test)]
@@ -33,6 +34,7 @@ use crate::app::ReturnToMenu;
 use crate::bees::garden::Garden;
 use crate::brains::arena::Nebula;
 use crate::fighter::arena::Arena;
+use crate::galebone::storm::StormArena;
 use crate::game::{Game, default_counts};
 use crate::gods::archipelago::Archipelago;
 #[cfg(unix)]
@@ -200,6 +202,13 @@ fn launch_spec(spec: &LaunchSpec) -> (AppExit, bool) {
             minds::draw::plugin,
             View::Own(minds::draw::camera),
             default_counts::<Abyss>(),
+            WORLD_SIZE,
+            |_| {},
+        ),
+        LaunchSpec::Galebone => run::<StormArena>(
+            galebone::draw::plugin,
+            View::Own(galebone::draw::camera),
+            default_counts::<StormArena>(),
             WORLD_SIZE,
             |_| {},
         ),
@@ -675,6 +684,16 @@ mod tests {
 
             let (app, camera) =
                 spawned_camera(Game::<Abyss>::new(1), View::Own(minds::draw::camera), shot);
+            let entity = app.world().entity(camera);
+            assert!(entity.contains::<Camera3d>());
+            assert!(!entity.contains::<Camera2d>());
+            assert_shot_lands_on(&app, camera, shot);
+
+            let (app, camera) = spawned_camera(
+                Game::<StormArena>::new(1),
+                View::Own(galebone::draw::camera),
+                shot,
+            );
             let entity = app.world().entity(camera);
             assert!(entity.contains::<Camera3d>());
             assert!(!entity.contains::<Camera2d>());

@@ -21,6 +21,7 @@ use crate::app::typed_digit;
 use crate::bees::garden::Garden;
 use crate::brains::arena::Nebula;
 use crate::fighter::arena::Arena;
+use crate::galebone::storm::StormArena;
 use crate::gods::archipelago::Archipelago;
 use crate::launch::{LaunchSpec, MENU_SIZE_ENV, Mode, ReefConfig, SumoConfig};
 use crate::minds::abyss::Abyss;
@@ -74,7 +75,7 @@ struct GameMeta {
     accent: (u8, u8, u8),
 }
 
-const GAMES: [GameMeta; 7] = [
+const GAMES: [GameMeta; 8] = [
     GameMeta {
         mode: Mode::Fighter,
         title: "Fighter",
@@ -166,6 +167,19 @@ const GAMES: [GameMeta; 7] = [
         configurable: false,
         accent: (82, 232, 202),
     },
+    GameMeta {
+        mode: Mode::Galebone,
+        title: "Galebone",
+        tagline: "CGE-genome biomineral towers weathering a Cat-6 hypercane",
+        description: "Translucent crystal-and-bone spires rise from volcanic sea-stacks as their live genomes grow floor tiers, cyan cross-bracing trusses, and golden core dampers against shifting hypercane gusts.",
+        dimension: "3D",
+        sides: "1 side",
+        camera: "3D observer & follow",
+        metric: "MWh harvested",
+        controls_note: "Drag orbit · Shift/Middle pan · Wheel zoom · Right-drag fly · Click or F/[ ] follow · Z reset.",
+        configurable: false,
+        accent: (78, 224, 246),
+    },
 ];
 
 fn population_label(state: &MenuState) -> String {
@@ -183,6 +197,7 @@ fn population_label(state: &MenuState) -> String {
             Archipelago::SIDES[1].name
         ),
         Mode::Minds => format!("{} creatures", Abyss::SIDES[0].actors),
+        Mode::Galebone => format!("{} spires", StormArena::SIDES[0].actors),
     }
 }
 
@@ -285,6 +300,7 @@ impl MenuState {
             Mode::Brains => LaunchSpec::Brains,
             Mode::Gods => LaunchSpec::Gods,
             Mode::Minds => LaunchSpec::Minds,
+            Mode::Galebone => LaunchSpec::Galebone,
         }
     }
 
@@ -677,7 +693,7 @@ fn spawn_menu(
                         Pickable::IGNORE,
                     ));
                     brand.spawn((
-                        Text::new("Neuroevolution arcade · 7 worlds powered by fluffy-penguin"),
+                        Text::new("Neuroevolution arcade · 8 worlds powered by fluffy-penguin"),
                         font_style(&sans, 12.5),
                         TextColor(TEXT_MUTED),
                         Pickable::IGNORE,
@@ -699,7 +715,7 @@ fn spawn_menu(
                 ))
                 .with_children(|hint| {
                     hint.spawn((
-                        Text::new("↑↓ / 1-7 Select  ·  Enter Launch  ·  Esc Quit"),
+                        Text::new("↑↓ / 1-8 Select  ·  Enter Launch  ·  Esc Quit"),
                         font_style(&sans, 11.5),
                         TextColor(TEXT_SECONDARY),
                         Pickable::IGNORE,
@@ -726,7 +742,7 @@ fn spawn_menu(
                     min_width: px(0),
                     min_height: px(0),
                     flex_direction: FlexDirection::Column,
-                    row_gap: px(7),
+                    row_gap: px(6),
                     ..default()
                 },
                 Pickable::IGNORE,
@@ -967,10 +983,10 @@ fn spawn_mode_card(
             Node {
                 width: Val::Percent(100.0),
                 flex_grow: 1.0,
-                min_height: px(54),
+                min_height: px(50),
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
-                padding: UiRect::axes(px(12), px(8)),
+                padding: UiRect::axes(px(12), px(6)),
                 column_gap: px(11),
                 border: UiRect::all(px(1)),
                 border_radius: BorderRadius::all(px(8)),
@@ -1718,7 +1734,7 @@ fn handle_menu_keys(
             continue;
         }
         if let Some(digit) = typed_digit(event)
-            && ('1'..='7').contains(&digit)
+            && ('1'..='8').contains(&digit)
         {
             let idx = (digit as u8 - b'1') as usize;
             state.selected = Mode::ALL[idx];
@@ -2207,11 +2223,30 @@ mod tests {
 
         press_key(&mut app, Key::ArrowUp, KeyCode::ArrowUp, false);
         app.update();
-        assert_eq!(app.world().resource::<MenuState>().selected, Mode::Minds);
+        assert_eq!(app.world().resource::<MenuState>().selected, Mode::Galebone);
 
         press_key(&mut app, Key::ArrowDown, KeyCode::ArrowDown, false);
         app.update();
         assert_eq!(app.world().resource::<MenuState>().selected, Mode::Fighter);
+
+        for expected in Mode::ALL.iter().skip(1) {
+            press_key(&mut app, Key::ArrowDown, KeyCode::ArrowDown, false);
+            app.update();
+            assert_eq!(app.world().resource::<MenuState>().selected, *expected);
+        }
+        press_key(&mut app, Key::ArrowDown, KeyCode::ArrowDown, false);
+        app.update();
+        assert_eq!(app.world().resource::<MenuState>().selected, Mode::Fighter);
+
+        press_key(&mut app, Key::Character("8".into()), KeyCode::Digit8, false);
+        app.update();
+        assert_eq!(app.world().resource::<MenuState>().selected, Mode::Galebone);
+        assert_eq!(display_of(&mut app, ContextPanel::Controls), Display::Flex);
+        assert_eq!(text_of(&mut app, MenuTextField::DetailTitle), "Galebone");
+        assert_eq!(
+            text_of(&mut app, MenuTextField::SpecValue(0)),
+            format!("{} spires", StormArena::SIDES[0].actors)
+        );
 
         press_key(&mut app, Key::Character("4".into()), KeyCode::Digit4, false);
         app.update();

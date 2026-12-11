@@ -224,6 +224,7 @@ impl<W: World> Game<W> {
         self.generation = generations[0];
         self.settled = populations.clone();
         self.populations = populations;
+        self.world.on_adopt(self.generation);
         self.world.reset(&self.counts());
         self.sync_world_brains();
         self.countdown = ROUND_TICKS;
