@@ -384,7 +384,7 @@ fn update_tower(
                 let face = (t % RIBS_PER_TIER) as f32;
                 let next_face = ((t + 1) % RIBS_PER_TIER) as f32;
                 let extra_twist = bp.twist_per_tier * (bp.tiers[up].visual_height / TIER_HEIGHT);
-                let radius = 0.13 + 0.11 * truss.strength;
+                let radius = 0.24 + 0.20 * truss.strength;
                 let hi = up.min(MAX_TIERS - 1);
                 let bay_stress = tower.tier_stress[lo.min(hi)..=hi]
                     .iter()
@@ -534,10 +534,10 @@ fn update_halos(
                         .unwrap_or_else(|| sea_stack_pose(tower_idx));
                     let pose = tier_world_pose(stack, tower, tower.intact_tiers - 1);
                     transform = Transform {
-                        translation: pose.top_pos + pose.tilt_quat * Vec3::Y * 0.85,
+                        translation: pose.top_pos + pose.tilt_quat * Vec3::Y * 1.05,
                         rotation: pose.tilt_quat
                             * Quat::from_rotation_y(tick * 0.018 + rank as f32),
-                        scale: Vec3::new(pose.radius_top * 1.38, 2.1, pose.radius_top * 1.38),
+                        scale: Vec3::new(pose.radius_top * 1.75, 2.9, pose.radius_top * 1.75),
                     };
                     visible = true;
                 }
@@ -826,10 +826,10 @@ mod tests {
             assert!((t.rotation * Vec3::Y - pose.tilt_quat * Vec3::Y).length() < 1e-5);
             assert!((t.rotation - expected_rotation).length() < 1e-5);
             assert!(
-                (t.translation - (pose.top_pos + pose.tilt_quat * Vec3::Y * 0.85)).length() < 1e-5
+                (t.translation - (pose.top_pos + pose.tilt_quat * Vec3::Y * 1.05)).length() < 1e-5
             );
             assert!(
-                (t.scale - Vec3::new(pose.radius_top * 1.38, 2.1, pose.radius_top * 1.38)).length()
+                (t.scale - Vec3::new(pose.radius_top * 1.75, 2.9, pose.radius_top * 1.75)).length()
                     < 1e-5
             );
         }

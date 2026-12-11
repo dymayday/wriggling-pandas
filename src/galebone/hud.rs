@@ -136,6 +136,12 @@ fn countdown_fill_color(remaining_ratio: f32) -> Color {
     )
 }
 
+fn set_text(mut text: Mut<Text>, value: String) {
+    if text.0 != value {
+        text.0 = value;
+    }
+}
+
 fn spawn_galebone_hud(mut commands: Commands, asset_server: Option<Res<AssetServer>>) {
     let font: FontSource = asset_server
         .map(|assets| assets.load("FiraSans-Regular.ttf").into())
@@ -147,7 +153,7 @@ fn spawn_galebone_hud(mut commands: Commands, asset_server: Option<Res<AssetServ
                 position_type: PositionType::Absolute,
                 top: px(10),
                 left: px(12),
-                width: px(348),
+                width: px(316),
                 flex_direction: FlexDirection::Column,
                 row_gap: px(6),
                 border: UiRect::all(px(1)),
@@ -391,42 +397,54 @@ fn spawn_galebone_hud(mut commands: Commands, asset_server: Option<Res<AssetServ
 }
 
 fn update_hud_header(
-    mut badge: Single<&mut Text, (With<GenBadgeText>, Without<MwhCounterText>)>,
-    mut counter: Single<&mut Text, (With<MwhCounterText>, Without<GenBadgeText>)>,
+    badge: Single<&mut Text, (With<GenBadgeText>, Without<MwhCounterText>)>,
+    counter: Single<&mut Text, (With<MwhCounterText>, Without<GenBadgeText>)>,
     game: Res<Game<StormArena>>,
 ) {
-    badge.0 = format!("GEN {}", game.generation);
-    counter.0 = format!("{} MWh", game.tally(0));
+    set_text(badge.into_inner(), format!("GEN {}", game.generation));
+    set_text(counter.into_inner(), format!("{} MWh", game.tally(0)));
 }
 
 fn update_hud_storm(
-    mut telemetry: Single<&mut Text, With<StormTelemetryText>>,
+    telemetry: Single<&mut Text, With<StormTelemetryText>>,
     mut gust: Single<&mut Node, With<GustBadge>>,
     game: Res<Game<StormArena>>,
 ) {
-    telemetry.0 = storm_telemetry(&game.world.storm);
-    gust.display = if gust_active(&game.world.storm) {
+    set_text(telemetry.into_inner(), storm_telemetry(&game.world.storm));
+    let display = if gust_active(&game.world.storm) {
         Display::Flex
     } else {
         Display::None
     };
+    if gust.display != display {
+        gust.display = display;
+    }
 }
 
 fn update_hud_countdown(
-    mut best: Single<&mut Text, (With<BestRoundText>, Without<CountdownText>)>,
-    mut countdown: Single<&mut Text, (With<CountdownText>, Without<BestRoundText>)>,
+    best: Single<&mut Text, (With<BestRoundText>, Without<CountdownText>)>,
+    countdown: Single<&mut Text, (With<CountdownText>, Without<BestRoundText>)>,
     mut fill: Single<&mut Node, With<CountdownBarFill>>,
     mut fill_color: Single<&mut BackgroundColor, With<CountdownBarFill>>,
     game: Res<Game<StormArena>>,
 ) {
-    best.0 = match game.best_round.first() {
-        Some(Some((mwh, best_gen))) => format!("Best {mwh} MWh (Gen {best_gen})"),
-        _ => String::new(),
-    };
-    countdown.0 = format_countdown(game.countdown);
+    set_text(
+        best.into_inner(),
+        match game.best_round.first() {
+            Some(Some((mwh, best_gen))) => format!("Best {mwh} MWh (Gen {best_gen})"),
+            _ => String::new(),
+        },
+    );
+    set_text(countdown.into_inner(), format_countdown(game.countdown));
     let ratio = (game.countdown as f32 / ROUND_TICKS as f32).clamp(0.0, 1.0);
-    fill.width = Val::Percent(ratio * 100.0);
-    fill_color.0 = countdown_fill_color(ratio);
+    let width = Val::Percent(ratio * 100.0);
+    if fill.width != width {
+        fill.width = width;
+    }
+    let color = countdown_fill_color(ratio);
+    if fill_color.0 != color {
+        fill_color.0 = color;
+    }
 }
 
 fn update_hud_leaders(
@@ -434,22 +452,25 @@ fn update_hud_leaders(
     game: Res<Game<StormArena>>,
 ) {
     let top = game.top(0, 3);
-    for (rank, mut text) in &mut chips {
-        text.0 = match top.get(rank.0) {
-            Some(&id) => format!(
-                "#{} · {}T · {}",
-                id + 1,
-                game.world.towers.get(id).map_or(0, |tower| tower.intact_tiers),
-                game.world.score(id)
-            ),
-            None => "—".to_string(),
-        };
+    for (rank, text) in &mut chips {
+        set_text(
+            text,
+            match top.get(rank.0) {
+                Some(&id) => format!(
+                    "#{} · {}T · {}",
+                    id + 1,
+                    game.world.towers.get(id).map_or(0, |tower| tower.intact_tiers),
+                    game.world.score(id)
+                ),
+                None => "—".to_string(),
+            },
+        );
     }
 }
 
 fn update_hud_status(
     mut row: Single<&mut Node, With<StatusRow>>,
-    mut text: Single<&mut Text, With<StatusRowText>>,
+    text: Single<&mut Text, With<StatusRowText>>,
     game: Res<Game<StormArena>>,
     observer: Option<Res<Observer>>,
 ) {
@@ -464,9 +485,11 @@ fn update_hud_status(
     };
 
     if let Some(message) = status {
-        row.display = Display::Flex;
-        text.0 = message;
-    } else {
+        if row.display != Display::Flex {
+            row.display = Display::Flex;
+        }
+        set_text(text.into_inner(), message);
+    } else if row.display != Display::None {
         row.display = Display::None;
     }
 }
@@ -475,11 +498,14 @@ fn sync_controls_hint(
     mut hint: Single<&mut Node, With<ControlsHintChip>>,
     panels: Query<&Visibility, With<Panel>>,
 ) {
-    hint.display = if panels.iter().any(|vis| *vis != Visibility::Hidden) {
+    let display = if panels.iter().any(|vis| *vis != Visibility::Hidden) {
         Display::None
     } else {
         Display::Flex
     };
+    if hint.display != display {
+        hint.display = display;
+    }
 }
 
 #[cfg(test)]

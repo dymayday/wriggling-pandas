@@ -136,14 +136,6 @@ fn steer_observer(
     let count = game.world.towers.len();
     observer.follow = clamp_follow(observer.follow, count);
     if game.gen_input.is_none() && !key_capture.gen_input_handled {
-        let order = {
-            let top = game.top(0, 3);
-            if top.is_empty() {
-                (0..count).collect::<Vec<_>>()
-            } else {
-                top
-            }
-        };
         for key in [
             KeyCode::KeyZ,
             KeyCode::KeyF,
@@ -152,6 +144,16 @@ fn steer_observer(
             KeyCode::Escape,
         ] {
             if keys.just_pressed(key) {
+                let order = if key == KeyCode::KeyF {
+                    let top = game.top(0, 3);
+                    if top.is_empty() {
+                        (0..count).collect::<Vec<_>>()
+                    } else {
+                        top
+                    }
+                } else {
+                    Vec::new()
+                };
                 follow_key_transition(
                     &mut observer,
                     key,
