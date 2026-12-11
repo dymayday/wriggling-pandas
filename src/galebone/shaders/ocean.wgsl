@@ -46,7 +46,7 @@ fn fbm2(p: vec2<f32>) -> f32 {
     return acc;
 }
 
-fn sea_field(p: vec2<f32>, t: f32, wind: f32, gust: f32, wdir: vec2<f32>) -> vec4<f32> {
+fn sea_field(p: vec2<f32>, t: f32, wind: f32, gust: f32, wdir: vec2<f32>, dist: f32) -> vec4<f32> {
     let q = p - wdir * t * (0.9 + 2.2 * wind);
     var h = 0.0;
     var gx = 0.0;
@@ -56,10 +56,11 @@ fn sea_field(p: vec2<f32>, t: f32, wind: f32, gust: f32, wdir: vec2<f32>) -> vec
         let d = SWELL_DIRS[i];
         let k = SWELL_K[i];
         let a = SWELL_A[i] * gain;
+        let atten = 1.0 / (1.0 + dist * k * 0.028);
         let omega = sqrt(9.81 * k) * (0.55 + 0.75 * wind);
         let ph = dot(d, q) * k - t * omega + f32(i) * 1.7;
         h = h + a * sin(ph);
-        let dc = a * k * cos(ph);
+        let dc = a * k * cos(ph) * atten;
         gx = gx + dc * d.x;
         gz = gz + dc * d.y;
     }
@@ -75,40 +76,41 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let flash = ocean_params.w;
     let wdir = normalize(wave_params.xy + vec2<f32>(1e-5, 0.0));
     let p = in.world_position.xz;
+    let dist = length(in.world_position.xyz - view.world_position);
 
-    let field = sea_field(p, t, wind, gust, wdir);
+    let field = sea_field(p, t, wind, gust, wdir, dist);
     let h = field.x;
     let n = normalize(vec3<f32>(-field.y, 1.0, -field.z));
     let crest = field.w;
 
     let v = normalize(view.world_position - in.world_position.xyz);
     let facing = max(dot(n, v), 0.0);
-    let fresnel = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
+    let fresnel = min(0.02 + 0.98 * pow(1.0 - facing, 5.0), 0.62);
 
     let r = reflect(-v, n);
-    let eye_dir = normalize(vec3<f32>(0.58, 0.34, -0.74));
+    let eye_dir = normalize(vec3<f32>(0.45, 0.21, -0.87));
     let eye_amt = max(dot(r, eye_dir), 0.0);
 
     let cloud = fbm2(r.xz * 2.6 + vec2<f32>(t * 0.03, 0.0));
-    var sky_ref = mix(vec3<f32>(0.075, 0.105, 0.185), vec3<f32>(0.045, 0.055, 0.10), cloud * 0.6);
-    sky_ref = mix(sky_ref, vec3<f32>(1.05, 0.72, 0.34), pow(eye_amt, 7.0) * 0.9);
+    var sky_ref = mix(vec3<f32>(0.055, 0.080, 0.140), vec3<f32>(0.030, 0.040, 0.078), cloud * 0.6);
+    sky_ref = mix(sky_ref, vec3<f32>(1.05, 0.72, 0.34), pow(eye_amt, 36.0) * 0.32);
 
-    let trough = vec3<f32>(0.016, 0.042, 0.070);
-    let teal = vec3<f32>(0.030, 0.135, 0.145);
+    let trough = vec3<f32>(0.012, 0.032, 0.068);
+    let teal = vec3<f32>(0.024, 0.155, 0.185);
     let base = mix(trough, teal, clamp(crest * 0.85 + smoothstep(-0.5, 0.7, h) * 0.2, 0.0, 1.0));
 
-    let sss = vec3<f32>(0.05, 0.30, 0.27) * crest * (1.0 - fresnel) * (0.35 + 0.5 * wind);
+    let sss = vec3<f32>(0.04, 0.34, 0.32) * crest * (1.0 - fresnel);
 
     let along = dot(p, wdir);
     let across = dot(p, vec2<f32>(-wdir.y, wdir.x));
     let fq = vec2<f32>(along * 0.16, across * 0.85) + vec2<f32>(t * (0.4 + 0.8 * wind), 0.0);
     let streak = fbm2(fq * 1.4);
-    let foam = smoothstep(0.50, 0.78, streak) * crest * (0.40 + 0.55 * gust + 0.30 * wind);
+    let foam = smoothstep(0.56, 0.80, streak) * crest * (0.40 + 0.55 * gust + 0.30 * wind);
     let spray = pow(smoothstep(0.60, 0.90, fbm2(fq * 3.3 + vec2<f32>(t * 0.7, 2.7))), 3.0) * crest;
     let foam_col = vec3<f32>(0.95, 1.02, 1.10);
 
-    let spec = pow(eye_amt, 170.0) * (0.5 + 0.9 * wind);
-    let glow = pow(eye_amt, 11.0) * 0.30;
+    let spec = pow(eye_amt, 180.0) * (0.45 + 0.75 * wind);
+    let glow = pow(eye_amt, 42.0) * 0.12;
 
     let glint_shape = 0.35 + 0.65 * fbm2(p * 0.02 + vec2<f32>(t * 0.3, 0.0));
     let broad_flash = flash * 0.20 * glint_shape;
@@ -119,10 +121,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     col = col + vec3<f32>(1.5, 0.95, 0.40) * spec + vec3<f32>(0.50, 0.32, 0.12) * glow;
     col = col + vec3<f32>(0.45, 0.42, 0.62) * broad_flash + vec3<f32>(0.75, 0.70, 1.0) * sharp_flash;
 
-    let dist = length(in.world_position.xyz - view.world_position);
     let dir = normalize(in.world_position.xyz - view.world_position);
     let haze = clamp(smoothstep(220.0, 1350.0, dist) * 0.85 + (1.0 - smoothstep(0.02, 0.16, abs(dir.y))) * 0.35, 0.0, 1.0);
-    col = mix(col, vec3<f32>(0.13, 0.17, 0.235) * (0.8 + 0.5 * flash), haze * 0.8);
+    col = mix(col, vec3<f32>(0.085, 0.110, 0.175) * (0.8 + 0.5 * flash), haze * 0.75);
 
     col = min(col, vec3<f32>(3.2, 3.4, 3.8));
     return vec4<f32>(col, 1.0);

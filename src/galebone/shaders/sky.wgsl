@@ -48,23 +48,23 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let dir = normalize(in.world_position.xyz - view.world_position);
     let h = dir.y;
 
-    let below_storm = vec3<f32>(0.026, 0.046, 0.066);
-    let horizon_storm = vec3<f32>(0.128, 0.208, 0.238);
-    let mid_storm = vec3<f32>(0.052, 0.068, 0.126);
-    let zenith_storm = vec3<f32>(0.010, 0.014, 0.042);
+    let below_storm = vec3<f32>(0.018, 0.032, 0.046);
+    let horizon_storm = vec3<f32>(0.075, 0.125, 0.175);
+    let mid_storm = vec3<f32>(0.028, 0.042, 0.088);
+    let zenith_storm = vec3<f32>(0.006, 0.010, 0.030);
 
     var sky = mix(below_storm, horizon_storm, smoothstep(-0.24, -0.03, h));
     sky = mix(sky, mid_storm, smoothstep(-0.05, 0.38, h));
     sky = mix(sky, zenith_storm, smoothstep(0.30, 0.88, h));
 
-    let az = atan2(dir.x, -dir.z);
-    let cl = vec2<f32>(az * 2.3, (h + 0.34) * 3.6);
+    let dome_uv = dir.xz / (abs(h) + 0.42);
+    let cl = vec2<f32>(dome_uv.x * 2.3, (h + 0.34) * 3.6);
     let drift = vec2<f32>(wind * 0.045 + gust * 0.02, wind * 0.011) * tick;
     let n1 = fbm_storm(cl * 2.6 + drift);
     let n2 = fbm_storm(cl * 6.4 - drift * 1.6 + vec2<f32>(3.7, 8.2));
     let cloud = smoothstep(0.40, 0.76, 0.60 * n1 + 0.40 * n2);
-    let cloud_shadow = vec3<f32>(0.028, 0.038, 0.072);
-    let cloud_lit = vec3<f32>(0.150, 0.180, 0.255);
+    let cloud_shadow = vec3<f32>(0.014, 0.022, 0.048);
+    let cloud_lit = vec3<f32>(0.115, 0.148, 0.225);
     let edge_lit = clamp((n2 - n1) * 2.4 + 0.46, 0.0, 1.0);
     sky = mix(sky, mix(cloud_shadow, cloud_lit, edge_lit), cloud * 0.86);
 
@@ -76,21 +76,26 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let ang = atan2(dot(d, up), dot(d, right));
     let spin = tick * (0.055 + 0.11 * wind);
     let spiral = ang + log(max(radius, 0.02)) * 4.8 + spin;
-    let band = fbm_storm(vec2<f32>(spiral * 1.7, radius * 7.5 - tick * 0.04));
-    let vortex_mask = smoothstep(0.82, 0.96, dot(dir, eye)) * intensity;
+    let spiral_uv = vec2<f32>(cos(spiral), sin(spiral)) * (0.4 + radius * 3.8);
+    let band = fbm_storm(spiral_uv * 2.4);
+    let cone = smoothstep(0.82, 0.96, dot(dir, eye));
+    let vortex_mask = cone * intensity;
 
-    let eye_core = smoothstep(0.155, 0.035, radius) * vortex_mask;
+    let eye_core = smoothstep(0.155, 0.035, radius) * cone * (0.30 + 0.70 * intensity);
     let eyewall = smoothstep(0.42, 0.17, radius) * smoothstep(0.06, 0.16, radius);
     let wall_dark = eyewall * (0.45 + 0.55 * band) * vortex_mask;
-    sky = mix(sky, cloud_shadow * 0.62, wall_dark * 0.85);
+    sky = mix(sky, cloud_shadow * 0.30, wall_dark * 0.85);
 
-    let eye_white = vec3<f32>(0.88, 1.06, 1.32);
-    sky = mix(sky, eye_white, eye_core * (0.62 + 0.30 * band));
+    let eye_white = vec3<f32>(0.95, 1.15, 1.45);
+    sky = mix(sky, eye_white, clamp(eye_core * (0.90 + 0.30 * band), 0.0, 1.0));
 
-    let arms = smoothstep(0.58, 0.92, band) * smoothstep(0.52, 0.16, radius) * vortex_mask;
+    let arms = smoothstep(0.58, 0.92, band) * smoothstep(0.68, 0.14, radius) * vortex_mask;
     sky = sky + vec3<f32>(0.09, 0.12, 0.17) * arms;
 
-    let break_dir = normalize(eye - up * 0.62);
+    let break_dir = normalize(vec3<f32>(eye.x - 0.11, max(eye.y - 0.12, 0.09), eye.z));
+    let break_glow = pow(max(dot(dir, break_dir), 0.0), 26.0);
+    sky = sky + vec3<f32>(0.62, 0.38, 0.13) * break_glow * (0.45 + 0.55 * intensity);
+
     let bd = dir - break_dir * dot(dir, break_dir);
     let ray_radius = length(bd);
     let ray_ang = atan2(dot(bd, up), dot(bd, right));
@@ -98,10 +103,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let fan_b = 0.5 + 0.5 * cos(ray_ang * 17.0 - 0.95);
     let fan_c = 0.5 + 0.5 * cos(ray_ang * 27.0 + 2.1);
     let rays = pow(fan_a, 2.3) * (0.42 + 0.58 * fan_b) + 0.30 * pow(fan_c, 3.4);
-    let ray_fall = exp(-ray_radius * 3.4) * smoothstep(0.04, 0.20, ray_radius);
-    let below_break = smoothstep(0.16, -0.10, dot(dir, up));
-    let god_ray = vec3<f32>(1.15, 0.78, 0.32);
-    sky = sky + god_ray * rays * ray_fall * below_break * (0.5 + 0.5 * wind);
+    let ray_fall = exp(-ray_radius * 3.0) * smoothstep(0.03, 0.18, ray_radius);
+    let down_mask = smoothstep(0.04, -0.14, dot(bd, up)) * smoothstep(-0.02, 0.04, h);
+    let ray_noise = 0.35 + 0.65 * fbm_storm(dome_uv * 3.2 + vec2<f32>(tick * 0.03, 1.7));
+    let god_ray = vec3<f32>(1.15, 0.72, 0.28);
+    sky = sky + god_ray * rays * ray_fall * down_mask * ray_noise * (0.45 + 0.55 * wind);
 
     let flash_shape = 0.30 + 0.70 * smoothstep(0.32, 0.88, fbm_storm(cl * 4.6 + vec2<f32>(tick * 0.22, 1.3)));
     sky = sky + vec3<f32>(0.33, 0.29, 0.52) * flash * flash_shape * (0.30 + 0.70 * cloud);
