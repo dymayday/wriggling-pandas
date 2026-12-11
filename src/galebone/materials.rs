@@ -145,7 +145,7 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
     let dark = Color::srgb(0.09, 0.11, 0.15);
 
     let rib_glow = [
-        LinearRgba::rgb(0.08, 0.074, 0.064),
+        LinearRgba::rgb(0.145, 0.138, 0.124),
         LinearRgba::rgb(0.14, 0.11, 0.07),
         LinearRgba::rgb(0.45, 0.28, 0.09),
         LinearRgba::rgb(1.45, 0.52, 0.08),

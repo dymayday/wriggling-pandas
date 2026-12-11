@@ -50,8 +50,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let below_storm = vec3<f32>(0.048, 0.058, 0.076);
     let horizon_storm = vec3<f32>(0.068, 0.080, 0.102);
-    let mid_storm = vec3<f32>(0.064, 0.075, 0.096);
-    let zenith_storm = vec3<f32>(0.046, 0.055, 0.074);
+    let mid_storm = vec3<f32>(0.032, 0.040, 0.058);
+    let zenith_storm = vec3<f32>(0.022, 0.028, 0.044);
 
     var sky = mix(below_storm, horizon_storm, smoothstep(-0.24, -0.03, h));
     sky = mix(sky, mid_storm, smoothstep(-0.05, 0.38, h));
@@ -61,16 +61,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let drift = vec2<f32>(wind * 0.045 + gust * 0.02, wind * 0.011) * tick;
     let cl0 = dome_uv * 2.1 + vec2<f32>(0.0, h * 0.85);
     let cl_warp = vec2<f32>(fbm_storm(cl0 * 1.2 + drift * 0.5) - 0.5, fbm_storm(cl0 * 1.2 - drift * 0.4 + vec2<f32>(4.3, 1.9)) - 0.5);
-    let cl = cl0 + cl_warp * 0.78;
+    let cl = cl0 + cl_warp * 0.45;
     let n1 = fbm_storm(cl * 2.6 + drift);
     let n2 = fbm_storm(cl * 6.4 - drift * 1.6 + vec2<f32>(3.7, 8.2));
     let n_up = fbm_storm(cl * 2.6 + drift + vec2<f32>(0.0, 0.14));
-    let cloud = 0.38 + 0.62 * smoothstep(-0.10, 0.72, 0.58 * n1 + 0.42 * n2);
+    let cloud = 0.22 + 0.78 * smoothstep(0.22, 0.72, 0.60 * n1 + 0.40 * n2);
     let body = smoothstep(0.24, 0.76, n1);
-    let cloud_shadow = vec3<f32>(0.048, 0.056, 0.076);
-    let cloud_lit = vec3<f32>(0.135, 0.160, 0.220);
-    let edge_lit = clamp((n2 - n1) * 2.2 + smoothstep(-0.12, 0.28, n1 - n_up) * 0.65, 0.0, 1.0);
-    let rim = pow(edge_lit, 2.4) * vec3<f32>(0.11, 0.14, 0.20);
+    let cloud_shadow = vec3<f32>(0.028, 0.034, 0.050);
+    let cloud_lit = vec3<f32>(0.080, 0.094, 0.126);
+    let top_lit = smoothstep(-0.04, 0.24, n1 - n_up);
+    let rim = pow(top_lit, 1.8) * vec3<f32>(0.21, 0.25, 0.34);
     let horiz_fade = smoothstep(0.0, 0.15, h);
     sky = mix(sky, mix(cloud_shadow, cloud_lit, body) + rim, cloud * 0.94 * horiz_fade);
 
@@ -105,12 +105,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     sky = mix(sky, vec3<f32>(0.050, 0.062, 0.084), eyewall * (1.0 - arm_val * 0.65) * vortex_mask * 0.36);
 
     let arm_reach = smoothstep(0.56, 0.02, radius) * smoothstep(0.015, 0.06, radius) * vortex_mask * horiz_fade;
-    let spiral_col = mix(vec3<f32>(0.055, 0.068, 0.092), vec3<f32>(0.38, 0.46, 0.60), smoothstep(0.32, 0.82, arm_val));
-    sky = mix(sky, spiral_col, arm_reach * 0.72);
+    let spiral_col = mix(vec3<f32>(0.030, 0.038, 0.054), vec3<f32>(0.46, 0.54, 0.70), smoothstep(0.40, 0.72, arm_val));
+    sky = mix(sky, spiral_col, arm_reach * 0.86);
 
     let break_dir = normalize(eye - right * 0.12 - up * 0.14);
     let break_align = max(dot(dir, break_dir), 0.0);
-    let break_glow = pow(break_align, 520.0) * (1.0 - cloud * 0.55);
+    let break_mask = max(1.0 - cloud * 0.50, 0.62);
+    let break_glow = pow(break_align, 520.0) * break_mask;
     sky = sky + vec3<f32>(2.40, 1.72, 0.72) * break_glow * (0.60 + 0.40 * intensity);
 
     let bd = dir - break_dir * dot(dir, break_dir);
