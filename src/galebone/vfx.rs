@@ -113,7 +113,7 @@ fn spawn_pool(
                 WindRibbon {
                     slot: i % 6,
                     height_frac: rng.random::<f32>(),
-                    orbit_mul: 1.40 + 0.65 * rng.random::<f32>(),
+                    orbit_mul: 1.22 + 0.43 * rng.random::<f32>(),
                     bank_angle: rng.random::<f32>() * 0.8 - 0.4,
                     phase,
                     speed_mul,
@@ -246,29 +246,25 @@ fn sync_vfx(
             let tower = game.world.towers.get(ribbon.slot);
             let tower_h = tower.map_or(28.0, |t| (t.intact_tiers as f32 * 7.2).max(16.0));
             let tower_r = tower.map_or(5.0, |t| t.blueprint.base_radius.max(4.5));
-            let angle = sim_time * (0.85 + 1.35 * storm.wind_speed) * ribbon.speed_mul
-                + ribbon.phase * TAU;
-            let orbit_r = tower_r * ribbon.orbit_mul;
-            let span_h = (tower_h - 6.0).max(10.0);
-            let y = stack.plinth_y + 9.0
-                + (ribbon.height_frac * span_h + sim_time * 3.2 * ribbon.speed_mul)
+            let span_h = (tower_h - 10.0).max(10.0);
+            let y = stack.plinth_y + 10.0
+                + (ribbon.height_frac * span_h + sim_time * 3.8 * ribbon.speed_mul)
                     .rem_euclid(span_h);
-            let tangent = (Vec3::new(-angle.sin(), 0.24, angle.cos()) + wind3 * 0.40)
-                .normalize_or(Vec3::Z);
-            *transform = Transform {
-                translation: Vec3::new(
-                    stack.pos.x + angle.cos() * orbit_r,
-                    y,
-                    stack.pos.y + angle.sin() * orbit_r,
-                ) + wind3 * (tower_r * 0.55),
-                rotation: Quat::from_rotation_arc(Vec3::Z, tangent)
-                    * Quat::from_rotation_z(ribbon.bank_angle),
-                scale: Vec3::new(
-                    2.2 + 0.9 * storm.gust_factor,
-                    2.0 + 0.8 * storm.gust_factor,
-                    11.5 + 8.0 * storm.wind_speed + 5.0 * storm.gust_factor,
-                ),
+            let spin_angle = sim_time * (0.95 + 1.45 * storm.wind_speed) * ribbon.speed_mul
+                + ribbon.phase * TAU;
+            let tilt = Quat::from_rotation_x(ribbon.bank_angle * 0.35);
+            let rotation = Quat::from_rotation_y(spin_angle) * tilt;
+            let offset = wind3 * (tower_r * 0.28);
+            let orbit_r = tower_r * ribbon.orbit_mul * (1.0 + 0.08 * storm.gust_factor);
+            let arc_h = (tower_h * 0.34).clamp(10.0, 26.0);
+            let new_t = Transform {
+                translation: Vec3::new(stack.pos.x, y, stack.pos.y) + offset,
+                rotation,
+                scale: Vec3::new(orbit_r, arc_h, orbit_r),
             };
+            if *transform != new_t {
+                *transform = new_t;
+            }
             if *visibility != Visibility::Visible {
                 *visibility = Visibility::Visible;
             }

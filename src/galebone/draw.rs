@@ -177,21 +177,22 @@ fn spawn_bridge(
     from: SeaStackPose,
     to: SeaStackPose,
 ) {
-    let a = Vec3::new(from.pos.x, 0.0, from.pos.y);
-    let b = Vec3::new(to.pos.x, 0.0, to.pos.y);
-    let delta = b - a;
-    let span_len = (delta.length() - from.rock_radius - to.rock_radius).max(4.0);
-    let dir = delta.normalize_or(Vec3::Z);
-    let rim_a = a + dir * from.rock_radius;
-    let rim_b = b - dir * to.rock_radius;
-    let deck_y = (from.plinth_y + to.plinth_y) * 0.5;
+    let horiz = Vec3::new(to.pos.x - from.pos.x, 0.0, to.pos.y - from.pos.y)
+        .normalize_or(Vec3::Z);
+    let rim_a = Vec3::new(from.pos.x, from.plinth_y - 0.4, from.pos.y)
+        + horiz * (from.rock_radius * 0.92);
+    let rim_b = Vec3::new(to.pos.x, to.plinth_y - 0.4, to.pos.y)
+        - horiz * (to.rock_radius * 0.92);
+    let span_vec = rim_b - rim_a;
+    let span_len = span_vec.length().max(4.0);
+    let span_dir = span_vec / span_len;
     let arch_rise = 0.18 * 3.4;
     commands.spawn((
         Mesh3d(meshes.bridge_span.clone()),
         MeshMaterial3d(palette.bridge_stone.clone()),
         Transform {
-            translation: (rim_a + rim_b) * 0.5 + Vec3::Y * deck_y,
-            rotation: Quat::from_rotation_arc(Vec3::Z, dir),
+            translation: (rim_a + rim_b) * 0.5,
+            rotation: Transform::IDENTITY.looking_to(-span_dir, Vec3::Y).rotation,
             scale: Vec3::new(3.4, 3.4, span_len),
         },
     ));
@@ -202,7 +203,7 @@ fn spawn_bridge(
             MeshMaterial3d(palette.bridge_lantern.clone()),
             Transform {
                 translation: rim_a.lerp(rim_b, t)
-                    + Vec3::Y * (deck_y + arch_rise * (PI * t).sin() + 0.55),
+                    + Vec3::Y * (arch_rise * (PI * t).sin() + 0.55),
                 scale: Vec3::splat(0.9),
                 ..default()
             },
@@ -323,8 +324,13 @@ fn sync_environment(
     mut lightning: Query<&mut DirectionalLight, With<LightningLight>>,
     mut transforms: Query<&mut Transform>,
 ) {
+    let tick = game.world.tick;
+    if tick == pool.last_tick {
+        return;
+    }
+    pool.last_tick = tick;
     let storm = &game.world.storm;
-    let sim_time = game.world.tick as f32 * DT;
+    let sim_time = tick as f32 * DT;
     let storm_params =
         Vec4::new(sim_time, storm.wind_speed, storm.gust_factor, storm.lightning_flash);
     let wind_dir = storm.wind_vec.normalize_or(Vec2::X);
@@ -346,12 +352,8 @@ fn sync_environment(
         }
     }
     for mut light in &mut lightning {
-        light.illuminance = storm.lightning_flash * 18_000.0;
+        light.illuminance = storm.lightning_flash * 8_500.0;
     }
-    if game.world.tick == pool.last_tick {
-        return;
-    }
-    pool.last_tick = game.world.tick;
     let want = game.world.stacks.len();
     for (i, entry) in pool.stacks.iter().enumerate().take(want) {
         let Some(stack) = game.world.stacks.get(i) else {
@@ -421,7 +423,7 @@ pub fn camera(camera: &mut EntityCommands) {
             ..Bloom::NATURAL
         },
         DistanceFog {
-            color: Color::srgba(FOG_COLOR_RGB[0], FOG_COLOR_RGB[1], FOG_COLOR_RGB[2], 1.0),
+            color: Color::linear_rgb(FOG_COLOR_RGB[0], FOG_COLOR_RGB[1], FOG_COLOR_RGB[2]),
             falloff: FogFalloff::Linear {
                 start: FOG_START,
                 end: FOG_END,
