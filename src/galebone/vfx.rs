@@ -22,14 +22,13 @@ const SPARK_TTL: f32 = 0.48;
 const SPLASH_TTL: f32 = 0.55;
 const GRAVITY: f32 = -26.0;
 const WIND_ACCEL: f32 = 14.0;
-const RIBBON_SPAN: f32 = 140.0;
 const EVENT_SEED_MUL: u64 = 0x9E37_79B9_7F4A_7C15;
 
 #[derive(Component)]
 struct WindRibbon {
     slot: usize,
-    height_offset: f32,
-    lateral_offset: f32,
+    height_frac: f32,
+    orbit_mul: f32,
     bank_angle: f32,
     phase: f32,
     speed_mul: f32,
@@ -113,8 +112,8 @@ fn spawn_pool(
                 MeshMaterial3d(palette.wind_ribbon.clone()),
                 WindRibbon {
                     slot: i % 6,
-                    height_offset: 10.0 + (i * 53).rem_euclid(48) as f32,
-                    lateral_offset: rng.random::<f32>() * 16.0 - 8.0,
+                    height_frac: rng.random::<f32>(),
+                    orbit_mul: 1.40 + 0.65 * rng.random::<f32>(),
                     bank_angle: rng.random::<f32>() * 0.8 - 0.4,
                     phase,
                     speed_mul,
@@ -196,8 +195,8 @@ fn spawn_pool(
 fn bolt_placement(slot: usize) -> (f32, f32) {
     if slot < 3 {
         (
-            -210.0 + ((slot * 21) % 65) as f32,
-            -210.0 + ((slot * 57) % 155) as f32,
+            -115.0 + ((slot * 23) % 60) as f32,
+            -350.0 + ((slot * 47) % 100) as f32,
         )
     } else {
         let k = slot - 3;
@@ -234,7 +233,6 @@ fn sync_vfx(
     let sim_time = tick as f32 * DT;
     let wind_dir = storm.wind_vec.normalize_or(Vec2::X);
     let wind3 = Vec3::new(wind_dir.x, 0.0, wind_dir.y);
-    let cross_wind = Vec3::new(-wind3.z, 0.0, wind3.x);
     let wind_push = wind3 * (storm.wind_speed * WIND_ACCEL);
 
     for (mut transform, mut visibility, ribbon, bolt, ..) in &mut pools {
@@ -245,27 +243,30 @@ fn sync_vfx(
                 .get(ribbon.slot)
                 .copied()
                 .unwrap_or_else(|| sea_stack_pose(ribbon.slot));
-            let travel = (sim_time * (9.0 + 30.0 * storm.wind_speed)
-                * (1.0 + 0.85 * storm.gust_factor)
-                * ribbon.speed_mul
-                + ribbon.phase * RIBBON_SPAN)
-                .rem_euclid(RIBBON_SPAN)
-                - RIBBON_SPAN * 0.5;
-            let sway = ribbon.lateral_offset + 5.5 * (sim_time * 1.1 + ribbon.phase * TAU).cos();
+            let tower = game.world.towers.get(ribbon.slot);
+            let tower_h = tower.map_or(28.0, |t| (t.intact_tiers as f32 * 7.2).max(16.0));
+            let tower_r = tower.map_or(5.0, |t| t.blueprint.base_radius.max(4.5));
+            let angle = sim_time * (0.85 + 1.35 * storm.wind_speed) * ribbon.speed_mul
+                + ribbon.phase * TAU;
+            let orbit_r = tower_r * ribbon.orbit_mul;
+            let span_h = (tower_h - 6.0).max(10.0);
+            let y = stack.plinth_y + 9.0
+                + (ribbon.height_frac * span_h + sim_time * 3.2 * ribbon.speed_mul)
+                    .rem_euclid(span_h);
+            let tangent = (Vec3::new(-angle.sin(), 0.24, angle.cos()) + wind3 * 0.40)
+                .normalize_or(Vec3::Z);
             *transform = Transform {
                 translation: Vec3::new(
-                    stack.pos.x,
-                    stack.plinth_y + ribbon.height_offset,
-                    stack.pos.y,
-                ) + wind3 * travel
-                    + cross_wind * sway
-                    + Vec3::Y * (3.2 * (sim_time * 1.35 + ribbon.phase * TAU).sin()),
-                rotation: Quat::from_rotation_arc(Vec3::Z, wind3)
+                    stack.pos.x + angle.cos() * orbit_r,
+                    y,
+                    stack.pos.y + angle.sin() * orbit_r,
+                ) + wind3 * (tower_r * 0.55),
+                rotation: Quat::from_rotation_arc(Vec3::Z, tangent)
                     * Quat::from_rotation_z(ribbon.bank_angle),
                 scale: Vec3::new(
-                    3.6 + 1.6 * storm.gust_factor,
-                    2.6 + 1.2 * storm.gust_factor,
-                    24.0 + 18.0 * storm.wind_speed + 10.0 * storm.gust_factor,
+                    2.2 + 0.9 * storm.gust_factor,
+                    2.0 + 0.8 * storm.gust_factor,
+                    11.5 + 8.0 * storm.wind_speed + 5.0 * storm.gust_factor,
                 ),
             };
             if *visibility != Visibility::Visible {

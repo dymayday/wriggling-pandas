@@ -7,6 +7,7 @@ use bevy::light::{CascadeShadowConfigBuilder, NotShadowCaster};
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
+use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 
 use crate::app::Simulation;
 use crate::game::Game;
@@ -14,20 +15,33 @@ use crate::galebone::materials::{
     OceanMaterial, SkyDomeMaterial, TowerMaterialPalette, build_palette, register_materials,
 };
 use crate::galebone::meshes::{GaleboneMeshes, build_meshes};
-use crate::galebone::scene::{AIM, EYE, FAR, FIELD_OF_VIEW, VORTEX_DIR, OceanSurface, SkyDome};
+use crate::galebone::scene::{
+    AIM, EYE, FAR, FIELD_OF_VIEW, FOG_COLOR_RGB, FOG_END, FOG_START, VORTEX_DIR, OceanSurface,
+    SkyDome,
+};
 use crate::galebone::storm::{DT, SeaStackPose, StormArena, sea_stack_pose};
 
 const CLEAR_SKY: Color = Color::srgb_u8(10, 16, 30);
-const WATERFALL_SLOTS: usize = 10;
+const WATERFALL_SLOTS: usize = 6;
 const BRIDGE_LANTERNS: usize = 5;
 const LAMP_SLOTS: usize = 3;
 
 #[derive(Component)]
 struct LightningLight;
 
-#[derive(Resource, Default)]
+#[derive(Resource)]
 struct EnvironmentPool {
     stacks: Vec<StackEntry>,
+    last_tick: u32,
+}
+
+impl Default for EnvironmentPool {
+    fn default() -> Self {
+        Self {
+            stacks: Vec::new(),
+            last_tick: u32::MAX,
+        }
+    }
 }
 
 struct StackEntry {
@@ -48,8 +62,8 @@ pub fn plugin(app: &mut App) {
     register_materials(app);
     app.insert_resource(ClearColor(CLEAR_SKY))
         .insert_resource(GlobalAmbientLight {
-            color: Color::srgb_u8(88, 118, 168),
-            brightness: 125.0,
+            color: Color::srgb_u8(68, 84, 114),
+            brightness: 60.0,
             ..default()
         })
         .init_resource::<GaleboneMeshes>()
@@ -100,8 +114,8 @@ fn setup_scene(
     let sun_dir = Vec3::new(VORTEX_DIR.x, 0.34, VORTEX_DIR.z).normalize();
     commands.spawn((
         DirectionalLight {
-            color: Color::srgb(1.0, 0.86, 0.64),
-            illuminance: 6_800.0,
+            color: Color::srgb(1.0, 0.85, 0.60),
+            illuminance: 7_200.0,
             shadow_maps_enabled: true,
             ..default()
         },
@@ -113,11 +127,11 @@ fn setup_scene(
         .build(),
         Transform::from_rotation(Quat::from_rotation_arc(Vec3::Z, sun_dir)),
     ));
-    let rim_dir = Vec3::new(-0.62, 0.34, 0.71).normalize();
+    let rim_dir = Vec3::new(-0.75, 0.30, -0.45).normalize();
     commands.spawn((
         DirectionalLight {
-            color: Color::srgb(0.42, 0.64, 1.0),
-            illuminance: 2_900.0,
+            color: Color::srgb(0.55, 0.68, 0.95),
+            illuminance: 1_400.0,
             shadow_maps_enabled: false,
             ..default()
         },
@@ -171,14 +185,14 @@ fn spawn_bridge(
     let rim_a = a + dir * from.rock_radius;
     let rim_b = b - dir * to.rock_radius;
     let deck_y = (from.plinth_y + to.plinth_y) * 0.5;
-    let arch_rise = 0.11 * span_len * 0.22;
+    let arch_rise = 0.18 * 3.4;
     commands.spawn((
         Mesh3d(meshes.bridge_span.clone()),
         MeshMaterial3d(palette.bridge_stone.clone()),
         Transform {
             translation: (rim_a + rim_b) * 0.5 + Vec3::Y * deck_y,
             rotation: Quat::from_rotation_arc(Vec3::Z, dir),
-            scale: Vec3::new(span_len * 0.22, span_len * 0.22, span_len),
+            scale: Vec3::new(3.4, 3.4, span_len),
         },
     ));
     for k in 0..BRIDGE_LANTERNS {
@@ -212,7 +226,7 @@ fn spawn_stack_entry(
             MeshMaterial3d(palette.basalt_rock.clone()),
             Transform {
                 translation: Vec3::new(stack.pos.x, stack.plinth_y, stack.pos.y),
-                rotation: Quat::default(),
+                rotation: Quat::from_rotation_y(slot as f32 * 1.618_034),
                 scale: Vec3::new(
                     stack.rock_radius,
                     stack.plinth_y * 0.65,
@@ -227,14 +241,16 @@ fn spawn_stack_entry(
             Mesh3d(meshes.foam_collar.clone()),
             MeshMaterial3d(palette.foam.clone()),
             Transform {
-                translation: Vec3::new(stack.pos.x, 0.25, stack.pos.y),
+                translation: Vec3::new(stack.pos.x, 0.15, stack.pos.y),
                 rotation: Quat::default(),
-                scale: Vec3::splat(stack.rock_radius * 1.08),
+                scale: Vec3::new(stack.rock_radius * 1.08, 1.0, stack.rock_radius * 1.08),
             },
             Visibility::Visible,
             NotShadowCaster,
         ))
         .id();
+    let yaw_off = ((slot as f32 * 2.17).sin()) * 0.58;
+    let wf_dir = Quat::from_rotation_y(yaw_off) * outward;
     let waterfall = (slot < WATERFALL_SLOTS).then(|| {
         commands
             .spawn((
@@ -242,8 +258,8 @@ fn spawn_stack_entry(
                 MeshMaterial3d(palette.waterfall.clone()),
                 Transform {
                     translation: Vec3::new(stack.pos.x, stack.plinth_y - 0.35, stack.pos.y)
-                        + outward * (stack.rock_radius * 1.14),
-                    rotation: Quat::from_rotation_arc(Vec3::Z, outward),
+                        + wf_dir * (stack.rock_radius * 1.12),
+                    rotation: Quat::from_rotation_arc(Vec3::Z, wf_dir),
                     scale: Vec3::new(
                         stack.rock_radius * 0.56,
                         stack.plinth_y + 1.4,
@@ -299,7 +315,7 @@ fn reconcile_stacks(
 
 fn sync_environment(
     game: Res<Game<StormArena>>,
-    pool: Res<EnvironmentPool>,
+    mut pool: ResMut<EnvironmentPool>,
     mut sky_assets: ResMut<Assets<SkyDomeMaterial>>,
     mut ocean_assets: ResMut<Assets<OceanMaterial>>,
     skies: Query<(&SkyDome, &MeshMaterial3d<SkyDomeMaterial>)>,
@@ -323,11 +339,19 @@ fn sync_environment(
         if let Some(mut mat) = ocean_assets.get_mut(&mat.0) {
             mat.ocean_params = storm_params;
             mat.wave_params = Vec4::new(wind_dir.x, wind_dir.y, storm.vortex_intensity, 0.0);
+            mat.vortex_params =
+                Vec4::new(VORTEX_DIR.x, VORTEX_DIR.y, VORTEX_DIR.z, storm.vortex_intensity);
+            mat.fog_params =
+                Vec4::new(FOG_COLOR_RGB[0], FOG_COLOR_RGB[1], FOG_COLOR_RGB[2], FOG_END);
         }
     }
     for mut light in &mut lightning {
         light.illuminance = storm.lightning_flash * 18_000.0;
     }
+    if game.world.tick == pool.last_tick {
+        return;
+    }
+    pool.last_tick = game.world.tick;
     let want = game.world.stacks.len();
     for (i, entry) in pool.stacks.iter().enumerate().take(want) {
         let Some(stack) = game.world.stacks.get(i) else {
@@ -339,11 +363,15 @@ fn sync_environment(
         let pulse = 1.0 + 0.055
             * (sim_time * (1.1 + 1.7 * storm.wind_speed) + i as f32 * 1.9).sin();
         *transform = Transform {
-            translation: Vec3::new(stack.pos.x, 0.25, stack.pos.y),
+            translation: Vec3::new(stack.pos.x, 0.15, stack.pos.y),
             rotation: Quat::from_rotation_y(
                 sim_time * (0.04 + 0.11 * storm.wind_speed) + i as f32 * 0.7,
             ),
-            scale: Vec3::splat(stack.rock_radius * 1.08 * pulse),
+            scale: Vec3::new(
+                stack.rock_radius * 1.08 * pulse,
+                1.0,
+                stack.rock_radius * 1.08 * pulse,
+            ),
         };
     }
 }
@@ -360,24 +388,43 @@ pub fn camera(camera: &mut EntityCommands) {
         Transform::from_translation(EYE).looking_at(AIM, Vec3::Y),
         Hdr,
         Tonemapping::AgX,
+        ColorGrading {
+            global: ColorGradingGlobal {
+                post_saturation: 1.28,
+                ..default()
+            },
+            shadows: ColorGradingSection {
+                contrast: 1.22,
+                lift: -0.025,
+                ..default()
+            },
+            midtones: ColorGradingSection {
+                contrast: 1.14,
+                ..default()
+            },
+            highlights: ColorGradingSection {
+                saturation: 1.18,
+                ..default()
+            },
+        },
         DebandDither::Enabled,
         Bloom {
-            intensity: 0.18,
+            intensity: 0.20,
             low_frequency_boost: 0.65,
             low_frequency_boost_curvature: 0.88,
             high_pass_frequency: 1.0,
             prefilter: BloomPrefilter {
-                threshold: 1.25,
-                threshold_softness: 0.35,
+                threshold: 1.10,
+                threshold_softness: 0.32,
             },
             composite_mode: BloomCompositeMode::EnergyConserving,
             ..Bloom::NATURAL
         },
         DistanceFog {
-            color: Color::srgba(0.055, 0.095, 0.165, 1.0),
+            color: Color::srgba(FOG_COLOR_RGB[0], FOG_COLOR_RGB[1], FOG_COLOR_RGB[2], 1.0),
             falloff: FogFalloff::Linear {
-                start: 260.0,
-                end: 1450.0,
+                start: FOG_START,
+                end: FOG_END,
             },
             ..default()
         },
