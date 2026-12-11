@@ -197,10 +197,10 @@ fn hide_slot(
     slot: &TowerSlot,
 ) {
     for entity in slot.entities() {
-        if let Ok((_, mut v, _)) = parts.get_mut(*entity) {
-            if *v != Visibility::Hidden {
-                *v = Visibility::Hidden;
-            }
+        if let Ok((_, mut v, _)) = parts.get_mut(*entity)
+            && *v != Visibility::Hidden
+        {
+            *v = Visibility::Hidden;
         }
     }
 }
@@ -233,12 +233,12 @@ fn update_tower(
     let tier_count = bp.tiers.len().min(MAX_TIERS);
     let intact = tower.intact_tiers.min(tier_count);
     let mut poses: [Option<TierWorldPose>; MAX_TIERS] = [None; MAX_TIERS];
-    for k in 0..intact {
+    for (k, slot_pose) in poses.iter_mut().enumerate().take(intact) {
         let mut pose = tier_world_pose(stack, tower, k);
         let (bot_m, top_m) = crown_flare_factors(k, intact, tier_count);
         pose.radius_bottom *= bot_m;
         pose.radius_top *= top_m;
-        poses[k] = Some(pose);
+        *slot_pose = Some(pose);
     }
 
     let base_len = bp
@@ -566,28 +566,28 @@ fn update_halos(
     for (rank, halo) in pool.halos.iter().enumerate() {
         let mut transform = Transform::default();
         let mut visible = false;
-        if let Some(&tower_idx) = tops.get(rank) {
-            if let Some(tower) = game.world.towers.get(tower_idx) {
-                let tier_count = tower.blueprint.tiers.len().min(MAX_TIERS);
-                let intact = tower.intact_tiers.min(tier_count);
-                if intact > 0 {
-                    let stack = game
-                        .world
-                        .stacks
-                        .get(tower_idx)
-                        .copied()
-                        .unwrap_or_else(|| sea_stack_pose(tower_idx));
-                    let mut pose = tier_world_pose(stack, tower, intact - 1);
-                    let (_, top_m) = crown_flare_factors(intact - 1, intact, tier_count);
-                    pose.radius_top *= top_m;
-                    transform = Transform {
-                        translation: pose.top_pos + pose.tilt_quat * Vec3::Y * 0.72,
-                        rotation: pose.tilt_quat
-                            * Quat::from_rotation_y(tick * 0.018 + rank as f32),
-                        scale: Vec3::new(pose.radius_top * 1.40, 1.95, pose.radius_top * 1.40),
-                    };
-                    visible = true;
-                }
+        if let Some(&tower_idx) = tops.get(rank)
+            && let Some(tower) = game.world.towers.get(tower_idx)
+        {
+            let tier_count = tower.blueprint.tiers.len().min(MAX_TIERS);
+            let intact = tower.intact_tiers.min(tier_count);
+            if intact > 0 {
+                let stack = game
+                    .world
+                    .stacks
+                    .get(tower_idx)
+                    .copied()
+                    .unwrap_or_else(|| sea_stack_pose(tower_idx));
+                let mut pose = tier_world_pose(stack, tower, intact - 1);
+                let (_, top_m) = crown_flare_factors(intact - 1, intact, tier_count);
+                pose.radius_top *= top_m;
+                transform = Transform {
+                    translation: pose.top_pos + pose.tilt_quat * Vec3::Y * 0.72,
+                    rotation: pose.tilt_quat
+                        * Quat::from_rotation_y(tick * 0.018 + rank as f32),
+                    scale: Vec3::new(pose.radius_top * 1.40, 1.95, pose.radius_top * 1.40),
+                };
+                visible = true;
             }
         }
         place(parts, *halo, visible, &palette.crowns[rank], transform);
@@ -603,11 +603,11 @@ fn sync_towers(
     mut parts: Query<(&mut Transform, &mut Visibility, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
     if pool.halos.is_empty() {
-        for rank in 0..HALO_RANKS {
+        for crown_mat in palette.crowns.iter().take(HALO_RANKS) {
             pool.halos.push(spawn_part(
                 &mut commands,
                 meshes.crown_halo.clone(),
-                palette.crowns[rank].clone(),
+                crown_mat.clone(),
                 true,
             ));
         }
@@ -856,7 +856,7 @@ mod tests {
             let stack = game
                 .world
                 .stacks
-                .get(0)
+                .first()
                 .copied()
                 .unwrap_or_else(|| sea_stack_pose(0));
             let tier_count = tower.blueprint.tiers.len().min(MAX_TIERS);

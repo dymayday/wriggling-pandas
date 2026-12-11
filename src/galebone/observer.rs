@@ -1,3 +1,4 @@
+use bevy::ecs::system::SystemParam;
 use bevy::input::keyboard::KeyCode;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -85,10 +86,10 @@ fn pick_tower(
         let a = Vec3::new(stack.pos.x, stack.plinth_y, stack.pos.y);
         let b = crown_world_pos(stack, tower);
         let radius = tower.blueprint.base_radius.max(6.0) * 1.45;
-        if let Some(t) = ray_capsule_hit(&ray, a, b, radius) {
-            if best.is_none_or(|(best_t, _)| t < best_t) {
-                best = Some((t, idx));
-            }
+        if let Some(t) = ray_capsule_hit(&ray, a, b, radius)
+            && best.is_none_or(|(best_t, _)| t < best_t)
+        {
+            best = Some((t, idx));
         }
     }
     if let Some((_, idx)) = best {
@@ -122,20 +123,25 @@ fn ray_capsule_hit(ray: &Ray3d, a: Vec3, b: Vec3, radius: f32) -> Option<f32> {
     (offset.length_squared() <= radius * radius).then_some(t)
 }
 
+#[derive(SystemParam)]
+struct ObserverInputs<'w, 's> {
+    pointer: Res<'w, PointerState>,
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    key_capture: ResMut<'w, KeyCapture>,
+    windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    time: Res<'w, Time>,
+}
+
 fn steer_observer(
     mut observer: ResMut<Observer>,
     mut pending: ResMut<PendingPick>,
-    pointer: Res<PointerState>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mut key_capture: ResMut<KeyCapture>,
+    mut inputs: ObserverInputs,
     game: Res<Game<StormArena>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    time: Res<Time>,
 ) {
     let cfg = observer_config();
     let count = game.world.towers.len();
     observer.follow = clamp_follow(observer.follow, count);
-    if game.gen_input.is_none() && !key_capture.gen_input_handled {
+    if game.gen_input.is_none() && !inputs.key_capture.gen_input_handled {
         for key in [
             KeyCode::KeyZ,
             KeyCode::KeyF,
@@ -143,7 +149,7 @@ fn steer_observer(
             KeyCode::BracketLeft,
             KeyCode::Escape,
         ] {
-            if keys.just_pressed(key) {
+            if inputs.keys.just_pressed(key) {
                 let order = if key == KeyCode::KeyF {
                     let top = game.top(0, 3);
                     if top.is_empty() {
@@ -159,43 +165,43 @@ fn steer_observer(
                     key,
                     &order,
                     count,
-                    pointer.right_armed,
-                    &mut key_capture,
+                    inputs.pointer.right_armed,
+                    &mut inputs.key_capture,
                 );
             }
         }
     }
-    if let Some(idx) = pending.0.take() {
-        if idx < count {
-            observer.follow = Some(idx);
-        }
+    if let Some(idx) = pending.0.take()
+        && idx < count
+    {
+        observer.follow = Some(idx);
     }
     let outcome = observer.pose.steer_pointer(
         &cfg,
-        &pointer,
-        &keys,
+        &inputs.pointer,
+        &inputs.keys,
         PointerSteerContext {
             gen_input_active: game.gen_input.is_some(),
-            window_height: windows.single().ok().map(|w| w.height()),
+            window_height: inputs.windows.single().ok().map(|w| w.height()),
             fov: FIELD_OF_VIEW,
-            dt: time.delta_secs(),
+            dt: inputs.time.delta_secs(),
         },
     );
     if outcome.release_follow {
         observer.follow = None;
     }
-    if let Some(actor) = observer.follow {
-        if actor < count {
-            let stack = game
-                .world
-                .stacks
-                .get(actor)
-                .copied()
-                .unwrap_or_else(|| sea_stack_pose(actor));
-            let base = Vec3::new(stack.pos.x, stack.plinth_y, stack.pos.y);
-            let crown = crown_world_pos(stack, &game.world.towers[actor]);
-            observer.pose.focus = base.lerp(crown, 0.55);
-        }
+    if let Some(actor) = observer.follow
+        && actor < count
+    {
+        let stack = game
+            .world
+            .stacks
+            .get(actor)
+            .copied()
+            .unwrap_or_else(|| sea_stack_pose(actor));
+        let base = Vec3::new(stack.pos.x, stack.plinth_y, stack.pos.y);
+        let crown = crown_world_pos(stack, &game.world.towers[actor]);
+        observer.pose.focus = base.lerp(crown, 0.55);
     }
 }
 
@@ -233,11 +239,9 @@ fn follow_key_transition(
                 observer.pose.distance = observer.pose.distance.min(120.0);
             }
         }
-        KeyCode::Escape => {
-            if observer.follow.is_some() && !right_armed {
-                observer.follow = None;
-                capture.consume_escape = true;
-            }
+        KeyCode::Escape if observer.follow.is_some() && !right_armed => {
+            observer.follow = None;
+            capture.consume_escape = true;
         }
         _ => {}
     }

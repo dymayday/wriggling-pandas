@@ -528,6 +528,7 @@ pub struct StormArena {
 }
 
 impl StormArena {
+    #[cfg(test)]
     pub fn count(&self) -> usize {
         self.towers.len()
     }

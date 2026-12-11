@@ -1,8 +1,9 @@
-use std::f32::consts::PI;
+use std::f32::consts::{GOLDEN_RATIO, PI};
 
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::camera::{Hdr, ShadowLodOrigin};
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
+use bevy::ecs::system::SystemParam;
 use bevy::light::{CascadeShadowConfigBuilder, NotShadowCaster};
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
@@ -227,7 +228,7 @@ fn spawn_stack_entry(
             MeshMaterial3d(palette.basalt_rock.clone()),
             Transform {
                 translation: Vec3::new(stack.pos.x, stack.plinth_y, stack.pos.y),
-                rotation: Quat::from_rotation_y(slot as f32 * 1.618_034),
+                rotation: Quat::from_rotation_y(slot as f32 * GOLDEN_RATIO),
                 scale: Vec3::new(
                     stack.rock_radius,
                     stack.plinth_y * 0.65,
@@ -314,13 +315,18 @@ fn reconcile_stacks(
     }
 }
 
+#[derive(SystemParam)]
+struct StormMaterials<'w, 's> {
+    sky_assets: ResMut<'w, Assets<SkyDomeMaterial>>,
+    ocean_assets: ResMut<'w, Assets<OceanMaterial>>,
+    skies: Query<'w, 's, &'static MeshMaterial3d<SkyDomeMaterial>, With<SkyDome>>,
+    oceans: Query<'w, 's, &'static MeshMaterial3d<OceanMaterial>, With<OceanSurface>>,
+}
+
 fn sync_environment(
     game: Res<Game<StormArena>>,
     mut pool: ResMut<EnvironmentPool>,
-    mut sky_assets: ResMut<Assets<SkyDomeMaterial>>,
-    mut ocean_assets: ResMut<Assets<OceanMaterial>>,
-    skies: Query<&MeshMaterial3d<SkyDomeMaterial>, With<SkyDome>>,
-    oceans: Query<&MeshMaterial3d<OceanMaterial>, With<OceanSurface>>,
+    mut mats: StormMaterials,
     mut lightning: Query<&mut DirectionalLight, With<LightningLight>>,
     mut transforms: Query<&mut Transform>,
 ) {
@@ -334,15 +340,15 @@ fn sync_environment(
     let storm_params =
         Vec4::new(sim_time, storm.wind_speed, storm.gust_factor, storm.lightning_flash);
     let wind_dir = storm.wind_vec.normalize_or(Vec2::X);
-    for mat in &skies {
-        if let Some(mut mat) = sky_assets.get_mut(&mat.0) {
+    for mat in &mats.skies {
+        if let Some(mut mat) = mats.sky_assets.get_mut(&mat.0) {
             mat.storm_params = storm_params;
             mat.vortex_params =
                 Vec4::new(VORTEX_DIR.x, VORTEX_DIR.y, VORTEX_DIR.z, storm.vortex_intensity);
         }
     }
-    for mat in &oceans {
-        if let Some(mut mat) = ocean_assets.get_mut(&mat.0) {
+    for mat in &mats.oceans {
+        if let Some(mut mat) = mats.ocean_assets.get_mut(&mat.0) {
             mat.ocean_params = storm_params;
             mat.wave_params = Vec4::new(wind_dir.x, wind_dir.y, storm.vortex_intensity, 0.0);
             mat.vortex_params =

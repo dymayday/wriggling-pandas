@@ -58,6 +58,7 @@ pub struct DamperSpec {
     pub weight: f32,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StructuralKey {
     pub gene_count: usize,
@@ -457,6 +458,7 @@ impl TowerBlueprint {
         }
     }
 
+    #[cfg(test)]
     pub fn structural_key(&self) -> StructuralKey {
         StructuralKey {
             gene_count: self.gene_count,
@@ -478,6 +480,7 @@ impl TowerBlueprint {
             .sum()
     }
 
+    #[cfg(test)]
     pub fn visual_height_up_to(&self, intact_tiers: usize) -> f32 {
         self.tiers
             .iter()

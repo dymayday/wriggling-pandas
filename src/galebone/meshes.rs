@@ -129,23 +129,12 @@ impl Builder {
     }
 }
 
-fn quad_normal(
-    b: &mut Builder,
-    a: Vec3,
-    bb: Vec3,
-    c: Vec3,
-    d: Vec3,
-    n: Vec3,
-    ca: [f32; 4],
-    cb: [f32; 4],
-    cc: [f32; 4],
-    cd: [f32; 4],
-) {
+fn quad_normal(b: &mut Builder, verts: [Vec3; 4], n: Vec3, cols: [[f32; 4]; 4]) {
     let na = n.to_array();
-    let i0 = b.vertex(a.to_array(), na, [a.x * 0.25 + 0.5, a.z * 0.25 + 0.5], ca);
-    let i1 = b.vertex(bb.to_array(), na, [bb.x * 0.25 + 0.5, bb.z * 0.25 + 0.5], cb);
-    let i2 = b.vertex(c.to_array(), na, [c.x * 0.25 + 0.5, c.z * 0.25 + 0.5], cc);
-    let i3 = b.vertex(d.to_array(), na, [d.x * 0.25 + 0.5, d.z * 0.25 + 0.5], cd);
+    let i0 = b.vertex(verts[0].to_array(), na, [verts[0].x * 0.25 + 0.5, verts[0].z * 0.25 + 0.5], cols[0]);
+    let i1 = b.vertex(verts[1].to_array(), na, [verts[1].x * 0.25 + 0.5, verts[1].z * 0.25 + 0.5], cols[1]);
+    let i2 = b.vertex(verts[2].to_array(), na, [verts[2].x * 0.25 + 0.5, verts[2].z * 0.25 + 0.5], cols[2]);
+    let i3 = b.vertex(verts[3].to_array(), na, [verts[3].x * 0.25 + 0.5, verts[3].z * 0.25 + 0.5], cols[3]);
     b.indices.extend_from_slice(&[i0, i1, i2, i0, i2, i3]);
 }
 
@@ -180,7 +169,7 @@ fn param_surface(us: u32, vs: u32, f: &dyn Fn(f32, f32) -> Vec3) -> Builder {
 }
 
 fn flip(b: &mut Builder) {
-    for tri in b.indices.chunks_exact_mut(3) {
+    for tri in b.indices.as_chunks_mut::<3>().0 {
         tri.swap(1, 2);
     }
     for n in b.normals.iter_mut() {
@@ -192,7 +181,7 @@ fn flip(b: &mut Builder) {
 
 fn facet(b: &Builder) -> Builder {
     let mut out = Builder::default();
-    for tri in b.indices.chunks_exact(3) {
+    for tri in b.indices.as_chunks::<3>().0 {
         let a = Vec3::from_array(b.positions[tri[0] as usize]);
         let bb = Vec3::from_array(b.positions[tri[1] as usize]);
         let c = Vec3::from_array(b.positions[tri[2] as usize]);
@@ -389,15 +378,9 @@ fn sea_stack_mesh(seed: u32) -> Mesh {
             let cd = col_face(td);
             quad_normal(
                 &mut b,
-                upper[s],
-                upper[s2],
-                lower[s2],
-                lower[s],
+                [upper[s], upper[s2], lower[s2], lower[s]],
                 n_face,
-                cu,
-                cu,
-                cd,
-                cd,
+                [cu, cu, cd, cd],
             );
         }
     }
@@ -408,15 +391,9 @@ fn sea_stack_mesh(seed: u32) -> Mesh {
             .normalize_or_zero();
         quad_normal(
             &mut b,
-            plinth[s],
-            plinth[s2],
-            rings[0][s2],
-            rings[0][s],
+            [plinth[s], plinth[s2], rings[0][s2], rings[0][s]],
             n_shoulder,
-            slate,
-            slate,
-            slate,
-            slate,
+            [slate, slate, slate, slate],
         );
     }
     b.fan(Vec3::ZERO, &plinth, true, slate);
@@ -453,15 +430,9 @@ fn sea_stack_mesh(seed: u32) -> Mesh {
                 .normalize_or_zero();
             quad_normal(
                 &mut b,
-                top_ring[k],
-                top_ring[k2],
-                bot_ring[k2],
-                bot_ring[k],
+                [top_ring[k], top_ring[k2], bot_ring[k2], bot_ring[k]],
                 n_face,
-                cap_col,
-                cap_col,
-                wall,
-                wall,
+                [cap_col, cap_col, wall, wall],
             );
         }
         b.fan(Vec3::new(cx, y_top, cz), &top_ring, true, cap_col);

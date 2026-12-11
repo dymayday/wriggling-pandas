@@ -308,7 +308,7 @@ fn spawn_galebone_hud(mut commands: Commands, asset_server: Option<Res<AssetServ
                 ..default()
             })
             .with_children(|chips| {
-                for rank in 0..3 {
+                for (rank, &medal) in MEDAL_COLORS.iter().enumerate() {
                     chips.spawn((
                         Node {
                             flex_grow: 1.0,
@@ -332,7 +332,7 @@ fn spawn_galebone_hud(mut commands: Commands, asset_server: Option<Res<AssetServ
                                 border_radius: BorderRadius::all(px(2)),
                                 ..default()
                             },
-                            BackgroundColor(MEDAL_COLORS[rank]),
+                            BackgroundColor(medal),
                         ));
                         chip.spawn((
                             Text(String::new()),
@@ -478,10 +478,11 @@ fn update_hud_status(
         Some(format!("Fast-forwarding -> Gen {target}"))
     } else if let Some(digits) = &game.gen_input {
         Some(format!("Jump to Gen: {digits}_"))
-    } else if let Some(id) = observer.as_ref().and_then(|obs| obs.follow) {
-        Some(format!("Following Spire #{}", id + 1))
     } else {
-        None
+        observer
+            .as_ref()
+            .and_then(|obs| obs.follow)
+            .map(|id| format!("Following Spire #{}", id + 1))
     };
 
     if let Some(message) = status {
@@ -576,8 +577,10 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
         app.insert_resource(Game::<StormArena>::start(&[2], Vec2::splat(100.0), 0));
-        let mut observer = Observer::default();
-        observer.follow = Some(2);
+        let observer = Observer {
+            follow: Some(2),
+            ..Observer::default()
+        };
         app.insert_resource(observer);
         app.add_systems(Startup, spawn_galebone_hud);
         app.add_systems(
@@ -595,7 +598,7 @@ mod tests {
         {
             let mut game = app.world_mut().resource_mut::<Game<StormArena>>();
             game.generation = 3;
-            game.countdown = (ROUND_TICKS / 2) as u32;
+            game.countdown = ROUND_TICKS / 2;
             game.best_round.resize(1, None);
             game.best_round[0] = Some((123, 2));
             game.world.storm.baro_precursor = 0.6;

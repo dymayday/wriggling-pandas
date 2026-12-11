@@ -58,7 +58,7 @@ struct Splash {
     ttl: f32,
 }
 
-#[derive(Resource)]
+#[derive(Resource, Default)]
 struct VfxPool {
     ready: bool,
     ribbons: Vec<Entity>,
@@ -71,24 +71,6 @@ struct VfxPool {
     splash_cursor: usize,
     last_event_id: u64,
     last_tick: u32,
-}
-
-impl Default for VfxPool {
-    fn default() -> Self {
-        Self {
-            ready: false,
-            ribbons: Vec::new(),
-            bolts: Vec::new(),
-            sparks: Vec::new(),
-            debris: Vec::new(),
-            splashes: Vec::new(),
-            spark_cursor: 0,
-            debris_cursor: 0,
-            splash_cursor: 0,
-            last_event_id: 0,
-            last_tick: 0,
-        }
-    }
 }
 
 pub fn plugin(app: &mut App) {
@@ -204,21 +186,27 @@ fn bolt_placement(slot: usize) -> (f32, f32) {
     SLOTS[slot % LIGHTNING_BOLTS]
 }
 
+type VfxQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut Transform,
+        &'static mut Visibility,
+        Option<&'static WindRibbon>,
+        Option<&'static LightningBolt>,
+        Option<&'static mut Spark>,
+        Option<&'static mut Debris>,
+        Option<&'static mut Splash>,
+    ),
+>;
+
 fn sync_vfx(
     mut commands: Commands,
     mut pool: ResMut<VfxPool>,
     meshes: Res<GaleboneMeshes>,
     palette: Res<TowerMaterialPalette>,
     game: Res<Game<StormArena>>,
-    mut pools: Query<(
-        &mut Transform,
-        &mut Visibility,
-        Option<&WindRibbon>,
-        Option<&LightningBolt>,
-        Option<&mut Spark>,
-        Option<&mut Debris>,
-        Option<&mut Splash>,
-    )>,
+    mut pools: VfxQuery,
 ) {
     if !pool.ready {
         spawn_pool(&mut commands, &meshes, &palette, &mut pool);
@@ -266,7 +254,8 @@ fn sync_vfx(
                 *visibility = Visibility::Visible;
             }
         } else if let Some(bolt) = bolt {
-            let show = storm.lightning_flash > 0.08 && (tick / 5 + bolt.slot as u32) % 6 == 0;
+            let show =
+                storm.lightning_flash > 0.08 && (tick / 5 + bolt.slot as u32).is_multiple_of(6);
             let target = if show {
                 Visibility::Visible
             } else {
@@ -285,10 +274,10 @@ fn sync_vfx(
     if tick < pool.last_tick || tick.saturating_sub(pool.last_tick) > 60 {
         pool.last_event_id = game.world.events.back().map_or(pool.last_event_id, |ev| ev.id);
         for (_, mut visibility, _, _, spark, chunk, splash) in &mut pools {
-            if spark.is_some() || chunk.is_some() || splash.is_some() {
-                if *visibility != Visibility::Hidden {
-                    *visibility = Visibility::Hidden;
-                }
+            if (spark.is_some() || chunk.is_some() || splash.is_some())
+                && *visibility != Visibility::Hidden
+            {
+                *visibility = Visibility::Hidden;
             }
         }
         pool.last_tick = tick;
@@ -402,7 +391,7 @@ fn sync_vfx(
             transform.scale = Vec3::new(grow, grow * 0.62, grow);
         }
     }
-    for k in 0..splash_count {
+    for &(hit_x, hit_z) in splash_hits.iter().take(splash_count) {
         let idx = pool.splash_cursor;
         pool.splash_cursor = (idx + 1) % SPLASH_POOL;
         if let Ok((mut transform, mut visibility, _, _, _, _, Some(mut splash))) =
@@ -411,7 +400,7 @@ fn sync_vfx(
             *splash = Splash { ttl: SPLASH_TTL };
             *visibility = Visibility::Visible;
             *transform = Transform {
-                translation: Vec3::new(splash_hits[k].0, 0.5, splash_hits[k].1),
+                translation: Vec3::new(hit_x, 0.5, hit_z),
                 scale: Vec3::new(0.7, 0.7 * 0.62, 0.7),
                 ..default()
             };
