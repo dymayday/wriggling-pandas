@@ -131,7 +131,7 @@ pub fn truss_bucket(strength: f32, stress: f32) -> usize {
 }
 
 pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialPalette {
-    let bone = Color::srgb(0.92, 0.89, 0.82);
+    let bone = Color::srgb(0.95, 0.91, 0.83);
     let dark = Color::srgb(0.09, 0.11, 0.15);
 
     let rib_glow = [
@@ -151,11 +151,11 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
     });
 
     let floor_glow = [
-        LinearRgba::rgb(0.24, 0.16, 0.66),
-        LinearRgba::rgb(0.36, 0.25, 1.00),
-        LinearRgba::rgb(0.46, 0.40, 1.35),
-        LinearRgba::rgb(0.50, 0.90, 1.65),
-        LinearRgba::rgb(0.85, 1.50, 2.35),
+        LinearRgba::rgb(0.24, 0.16, 0.68),
+        LinearRgba::rgb(0.38, 0.24, 1.05),
+        LinearRgba::rgb(0.58, 0.34, 1.32),
+        LinearRgba::rgb(1.45, 0.56, 0.26),
+        LinearRgba::rgb(2.75, 0.78, 0.18),
     ];
     let stress_floors = std::array::from_fn(|i| {
         materials.add(StandardMaterial {
@@ -202,7 +202,8 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
 
     let piston_bone = materials.add(StandardMaterial {
         base_color: bone,
-        perceptual_roughness: 0.38,
+        emissive: LinearRgba::rgb(0.14, 0.125, 0.105),
+        perceptual_roughness: 0.48,
         ..default()
     });
     let piston_core = materials.add(StandardMaterial {
@@ -259,9 +260,9 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
     });
 
     let basalt_rock = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.08, 0.10, 0.14),
-        metallic: 0.05,
-        perceptual_roughness: 0.82,
+        base_color: Color::srgb(0.48, 0.52, 0.60),
+        metallic: 0.06,
+        perceptual_roughness: 0.78,
         ..default()
     });
     let bridge_stone = materials.add(StandardMaterial {

@@ -8,7 +8,7 @@ use crate::world::{ROUND_TICKS, World};
 
 const TICKS_PER_SECOND: u32 = APP_TICKS_PER_SECOND as u32;
 
-const CARD_BG: Color = Color::srgba(0.025, 0.048, 0.095, 0.82);
+const CARD_BG: Color = Color::srgba(0.025, 0.048, 0.095, 0.74);
 const CARD_BORDER: Color = Color::srgba(0.28, 0.86, 1.0, 0.65);
 const BADGE_BG: Color = Color::srgba(0.04, 0.11, 0.20, 0.90);
 const BADGE_BORDER: Color = Color::srgba(0.28, 0.86, 1.0, 0.90);
@@ -438,7 +438,7 @@ fn update_hud_leaders(
         text.0 = match top.get(rank.0) {
             Some(&id) => format!(
                 "#{} · {}T · {}",
-                id,
+                id + 1,
                 game.world.towers.get(id).map_or(0, |tower| tower.intact_tiers),
                 game.world.score(id)
             ),
@@ -458,7 +458,7 @@ fn update_hud_status(
     } else if let Some(digits) = &game.gen_input {
         Some(format!("Jump to Gen: {digits}_"))
     } else if let Some(id) = observer.as_ref().and_then(|obs| obs.follow) {
-        Some(format!("Following Spire #{id}"))
+        Some(format!("Following Spire #{}", id + 1))
     } else {
         None
     };
@@ -611,7 +611,7 @@ mod tests {
         assert_eq!(chip_count, 3);
 
         assert_eq!(node_of::<StatusRow>(&mut app).display, Display::Flex);
-        assert_eq!(text_of::<StatusRowText>(&mut app), "Following Spire #2");
+        assert_eq!(text_of::<StatusRowText>(&mut app), "Following Spire #3");
 
         app.world_mut().resource_mut::<Game<StormArena>>().fast_forward = Some(5);
         app.update();

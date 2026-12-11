@@ -76,7 +76,12 @@ fn pick_tower(
     };
     let mut best: Option<(f32, usize)> = None;
     for (idx, tower) in game.world.towers.iter().enumerate() {
-        let stack = sea_stack_pose(idx);
+        let stack = game
+            .world
+            .stacks
+            .get(idx)
+            .copied()
+            .unwrap_or_else(|| sea_stack_pose(idx));
         let a = Vec3::new(stack.pos.x, stack.plinth_y, stack.pos.y);
         let b = crown_world_pos(stack, tower);
         let radius = tower.blueprint.base_radius.max(6.0) * 1.45;
@@ -179,7 +184,12 @@ fn steer_observer(
     }
     if let Some(actor) = observer.follow {
         if actor < count {
-            let stack = sea_stack_pose(actor);
+            let stack = game
+                .world
+                .stacks
+                .get(actor)
+                .copied()
+                .unwrap_or_else(|| sea_stack_pose(actor));
             let base = Vec3::new(stack.pos.x, stack.plinth_y, stack.pos.y);
             let crown = crown_world_pos(stack, &game.world.towers[actor]);
             observer.pose.focus = base.lerp(crown, 0.55);
