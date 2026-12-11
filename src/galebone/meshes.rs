@@ -320,8 +320,9 @@ fn sea_stack_mesh(seed: u32) -> Mesh {
         (-1.85, 1.44),
         (-2.40, 1.56),
     ];
-    let slate = [0.23, 0.245, 0.275, 1.0];
-    let wall = [0.155, 0.168, 0.192, 1.0];
+    let slate = [0.25, 0.27, 0.31, 1.0];
+    let wall = [0.16, 0.175, 0.205, 1.0];
+    let wet = [0.095, 0.11, 0.138, 1.0];
     let col_scale: Vec<f32> = (0..sides)
         .map(|s| {
             let a = TAU * s as f32 / sides as f32 + 0.26;
@@ -368,12 +369,19 @@ fn sea_stack_mesh(seed: u32) -> Mesh {
             let n_face = (upper[s2] - upper[s])
                 .cross(lower[s2] - upper[s])
                 .normalize_or_zero();
-            let face_var = 0.92 + 0.16 * hash01(seed * 701 + s as u32 * 53);
+            let face_var = 0.80 + 0.38 * hash01(seed * 701 + s as u32 * 53);
             let col_face = |t: f32| -> [f32; 4] {
+                let dry = [
+                    slate[0] + (wall[0] - slate[0]) * t,
+                    slate[1] + (wall[1] - slate[1]) * t,
+                    slate[2] + (wall[2] - slate[2]) * t,
+                ];
+                let wet_t = ((t - 0.52) / 0.48).clamp(0.0, 1.0);
+                let w = wet_t * wet_t;
                 [
-                    (slate[0] + (wall[0] - slate[0]) * t) * face_var,
-                    (slate[1] + (wall[1] - slate[1]) * t) * face_var,
-                    (slate[2] + (wall[2] - slate[2]) * t) * face_var,
+                    (dry[0] + (wet[0] - dry[0]) * w) * face_var,
+                    (dry[1] + (wet[1] - dry[1]) * w) * face_var,
+                    (dry[2] + (wet[2] - dry[2]) * w) * face_var,
                     1.0,
                 ]
             };
@@ -1001,26 +1009,26 @@ fn lightning_bolt_mesh(seed: u32) -> Mesh {
     }
     path.push(base[10]);
     for i in 0..20usize {
-        let r = 0.0065 - 0.0035 * (i as f32 / 19.0);
+        let r = 0.015 - 0.007 * (i as f32 / 19.0);
         beam(&mut b, path[i], path[i + 1], r, col);
     }
-    for bi in [3usize, 7, 11, 15] {
+    for bi in [3usize, 6, 9, 13, 16] {
         let mut prev = path[bi];
         let mut dir = Vec3::new(
             (hash01(seed * 15485863 + bi as u32) - 0.5) * 2.0,
-            -(0.15 + 0.35 * hash01(seed + bi as u32 * 7)),
+            -(0.22 + 0.35 * hash01(seed + bi as u32 * 7)),
             (hash01(seed * 32452843 + bi as u32 * 13) - 0.5) * 2.0,
         )
         .normalize_or_zero();
         for k in 1..=3 {
             let next = prev
-                + dir * 0.14
+                + dir * 0.20
                 + Vec3::new(
                     (hash01(seed * 49979 + bi as u32 * 101 + k as u32) - 0.5) * 0.10,
                     (hash01(seed * 50021 + bi as u32 * 103 + k as u32) - 0.5) * 0.06,
                     (hash01(seed * 50023 + bi as u32 * 107 + k as u32) - 0.5) * 0.10,
                 );
-            let r = 0.0035 - 0.0010 * (k as f32 - 1.0);
+            let r = 0.0095 - 0.0022 * (k as f32 - 1.0);
             beam(&mut b, prev, next, r, col);
             dir = (next - prev).normalize_or_zero();
             prev = next;

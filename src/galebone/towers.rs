@@ -207,13 +207,14 @@ fn hide_slot(
 
 fn crown_flare_factors(tier: usize, intact: usize, total: usize) -> (f32, f32) {
     if intact == total && intact >= 3 {
-        if tier + 1 == intact {
-            (if intact >= 5 { 1.07 } else { 1.0 }, 1.24)
-        } else if intact >= 5 && tier + 2 == intact {
-            (1.0, 1.07)
-        } else {
-            (1.0, 1.0)
-        }
+        let tall_blend = ((intact as f32 - 3.0) / 4.0).clamp(0.0, 1.0);
+        let profile = |u: f32| -> f32 {
+            let waist = -0.16 * (0.45 + 0.55 * tall_blend) * (PI * u).sin().max(0.0).powf(1.4);
+            let bell_t = ((u - 0.55) / 0.45).clamp(0.0, 1.0);
+            let trumpet = (0.20 + 0.22 * tall_blend) * bell_t * bell_t * (2.0 - bell_t);
+            1.0 + waist + trumpet
+        };
+        (profile(tier as f32 / intact as f32), profile((tier + 1) as f32 / intact as f32))
     } else {
         (1.0, 1.0)
     }
@@ -567,25 +568,23 @@ fn update_halos(
         let mut visible = false;
         if let Some(&tower_idx) = tops.get(rank) {
             if let Some(tower) = game.world.towers.get(tower_idx) {
-                if tower.intact_tiers > 0 {
+                let tier_count = tower.blueprint.tiers.len().min(MAX_TIERS);
+                let intact = tower.intact_tiers.min(tier_count);
+                if intact > 0 {
                     let stack = game
                         .world
                         .stacks
                         .get(tower_idx)
                         .copied()
                         .unwrap_or_else(|| sea_stack_pose(tower_idx));
-                    let mut pose = tier_world_pose(stack, tower, tower.intact_tiers - 1);
-                    let (_, top_m) = crown_flare_factors(
-                        tower.intact_tiers - 1,
-                        tower.intact_tiers,
-                        tower.blueprint.tiers.len().min(MAX_TIERS),
-                    );
+                    let mut pose = tier_world_pose(stack, tower, intact - 1);
+                    let (_, top_m) = crown_flare_factors(intact - 1, intact, tier_count);
                     pose.radius_top *= top_m;
                     transform = Transform {
                         translation: pose.top_pos + pose.tilt_quat * Vec3::Y * 0.72,
                         rotation: pose.tilt_quat
                             * Quat::from_rotation_y(tick * 0.018 + rank as f32),
-                        scale: Vec3::new(pose.radius_top * 1.55, 1.95, pose.radius_top * 1.55),
+                        scale: Vec3::new(pose.radius_top * 1.40, 1.95, pose.radius_top * 1.40),
                     };
                     visible = true;
                 }
@@ -797,6 +796,7 @@ mod tests {
             let tower = &mut game.world.towers[0];
             tower.lean = Vec2::ZERO;
             tower.sway = Vec2::ZERO;
+            tower.intact_tiers = 1;
             tower.blueprint.twist_per_tier = 0.0;
             for tier in &mut tower.blueprint.tiers {
                 tier.radius = 4.8;
@@ -856,12 +856,10 @@ mod tests {
                 .get(0)
                 .copied()
                 .unwrap_or_else(|| sea_stack_pose(0));
-            let pose = tier_world_pose(stack, tower, tower.intact_tiers - 1);
-            let (_, top_m) = crown_flare_factors(
-                tower.intact_tiers - 1,
-                tower.intact_tiers,
-                tower.blueprint.tiers.len().min(MAX_TIERS),
-            );
+            let tier_count = tower.blueprint.tiers.len().min(MAX_TIERS);
+            let intact = tower.intact_tiers.min(tier_count);
+            let pose = tier_world_pose(stack, tower, intact - 1);
+            let (_, top_m) = crown_flare_factors(intact - 1, intact, tier_count);
             let seat_radius = pose.radius_top * top_m;
             let tops = game.top(0, HALO_RANKS);
             let rank = tops
@@ -883,7 +881,7 @@ mod tests {
                 (t.translation - (pose.top_pos + pose.tilt_quat * Vec3::Y * 0.72)).length() < 1e-5
             );
             assert!(
-                (t.scale - Vec3::new(seat_radius * 1.55, 1.95, seat_radius * 1.55)).length()
+                (t.scale - Vec3::new(seat_radius * 1.40, 1.95, seat_radius * 1.40)).length()
                     < 1e-5
             );
         }
@@ -891,12 +889,24 @@ mod tests {
 
     #[test]
     fn crown_flare_only_blooms_on_intact_crowns() {
-        assert_eq!(crown_flare_factors(2, 3, 3), (1.0, 1.24));
-        assert_eq!(crown_flare_factors(1, 3, 3), (1.0, 1.0));
-        assert_eq!(crown_flare_factors(4, 5, 5), (1.07, 1.24));
-        assert_eq!(crown_flare_factors(3, 5, 5), (1.0, 1.07));
-        assert_eq!(crown_flare_factors(2, 5, 5), (1.0, 1.0));
+        assert_eq!(crown_flare_factors(0, 3, 3).0, 1.0);
+        assert_eq!(crown_flare_factors(0, 7, 7).0, 1.0);
         assert_eq!(crown_flare_factors(1, 2, 2), (1.0, 1.0));
         assert_eq!(crown_flare_factors(2, 4, 5), (1.0, 1.0));
+        let (_, three_top) = crown_flare_factors(2, 3, 3);
+        assert!((three_top - 1.20).abs() < 1e-4);
+        let (_, tall_top) = crown_flare_factors(6, 7, 7);
+        assert!((tall_top - 1.42).abs() < 1e-4);
+        let (waist_lo, waist_hi) = crown_flare_factors(3, 7, 7);
+        assert!(waist_lo > 0.83 && waist_lo < 0.86);
+        assert!(waist_hi > 0.83 && waist_hi < 0.86);
+        for total in [3usize, 5, 7] {
+            let (_, mut prev_top) = crown_flare_factors(0, total, total);
+            for tier in 1..total {
+                let (bot_m, top_m) = crown_flare_factors(tier, total, total);
+                assert!((bot_m - prev_top).abs() < 1e-6);
+                prev_top = top_m;
+            }
+        }
     }
 }

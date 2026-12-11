@@ -104,9 +104,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let eyewall = smoothstep(0.42, 0.12, radius) * smoothstep(0.038, 0.11, radius);
     sky = mix(sky, vec3<f32>(0.050, 0.062, 0.084), eyewall * (1.0 - arm_val * 0.65) * vortex_mask * 0.36);
 
-    let arm_reach = smoothstep(0.56, 0.02, radius) * smoothstep(0.015, 0.06, radius) * vortex_mask * horiz_fade;
-    let spiral_col = mix(vec3<f32>(0.030, 0.038, 0.054), vec3<f32>(0.46, 0.54, 0.70), smoothstep(0.40, 0.72, arm_val));
-    sky = mix(sky, spiral_col, arm_reach * 0.86);
+    let arm_reach = smoothstep(0.40, 0.025, radius) * smoothstep(0.016, 0.055, radius) * vortex_mask * horiz_fade;
+    let v_up = fbm_storm(warped * 5.2 + vec2<f32>(0.0, 0.16));
+    let v_relief = smoothstep(-0.08, 0.22, band_lo - v_up);
+    let arm_crest = smoothstep(0.42, 0.78, arm_val);
+    let spiral_col = mix(
+        vec3<f32>(0.024, 0.030, 0.046),
+        vec3<f32>(0.22, 0.27, 0.36) + v_relief * vec3<f32>(0.24, 0.29, 0.40),
+        arm_crest,
+    );
+    sky = mix(sky, spiral_col, arm_reach * (0.34 + 0.52 * arm_crest));
 
     let break_dir = normalize(eye - right * 0.12 - up * 0.14);
     let break_align = max(dot(dir, break_dir), 0.0);
@@ -127,10 +134,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let god_ray = vec3<f32>(2.55, 1.82, 0.74);
     sky = sky + god_ray * rays * ray_fall * down_mask * (0.65 + 0.35 * wind);
 
-    let flash_shape = 0.30 + 0.70 * smoothstep(0.32, 0.88, fbm_storm(cl * 4.6 + vec2<f32>(tick * 0.22, 1.3)));
-    sky = sky + vec3<f32>(0.33, 0.29, 0.52) * flash * flash_shape * (0.30 + 0.70 * cloud);
+    let bolt_dir = normalize(vec3<f32>(-0.24, 0.28, -0.92));
+    let flash_cell = pow(max(dot(dir, bolt_dir), 0.0), 6.0);
+    let flash_shape = 0.25 + 0.75 * smoothstep(0.30, 0.86, fbm_storm(cl * 4.6 + vec2<f32>(tick * 0.22, 1.3)));
+    sky = sky + vec3<f32>(0.34, 0.38, 0.68) * flash * flash_cell * flash_shape * cloud * (0.45 + 0.55 * body);
 
-    sky = mix(horizon_storm * (1.0 + 0.30 * flash), sky, smoothstep(-0.02, 0.12, h));
+    sky = mix(horizon_storm, sky, smoothstep(-0.02, 0.12, h));
 
     sky = min(sky, vec3<f32>(2.4, 2.6, 3.0));
     return vec4<f32>(sky, 1.0);

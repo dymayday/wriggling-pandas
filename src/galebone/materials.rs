@@ -310,7 +310,7 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
     });
     let lightning = materials.add(StandardMaterial {
         base_color: Color::srgb(0.05, 0.04, 0.08),
-        emissive: LinearRgba::rgb(4.2, 3.6, 7.0),
+        emissive: LinearRgba::rgb(5.8, 5.2, 10.5),
         perceptual_roughness: 0.40,
         ..default()
     });
