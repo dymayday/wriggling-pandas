@@ -289,13 +289,15 @@ fn ocean_disc_mesh() -> Mesh {
 
 fn sea_stack_mesh(seed: u32) -> Mesh {
     let mut b = Builder::default();
-    let sides = 16usize;
+    let sides = 24usize;
     let levels = [
         (0.0f32, 1.0f32),
-        (-0.42, 1.08),
-        (-0.92, 1.18),
-        (-1.45, 1.30),
-        (-1.95, 1.44),
+        (-0.30, 1.05),
+        (-0.64, 1.11),
+        (-1.00, 1.18),
+        (-1.36, 1.26),
+        (-1.72, 1.36),
+        (-2.06, 1.47),
         (-2.40, 1.56),
     ];
     let slate = [0.13, 0.132, 0.138, 1.0];
@@ -313,11 +315,15 @@ fn sea_stack_mesh(seed: u32) -> Mesh {
     let col_scale: Vec<f32> = (0..sides)
         .map(|s| {
             let a = TAU * s as f32 / sides as f32 + 0.26;
-            let flute = if s % 2 == 0 { 1.0 } else { 0.78 };
+            let flute = match s % 3 {
+                0 => 1.0,
+                1 => 0.86,
+                _ => 0.74,
+            };
             let col_jag = 0.76 + 0.28 * hash01(seed * 193 + s as u32 * 29);
             let col_asym = 1.0 + 0.12 * (2.0 * a + seed as f32 * 1.3).sin()
                 + 0.07 * (3.0 * a - seed as f32 * 0.8).cos();
-            (flute * col_jag * col_asym).clamp(0.68, 1.12)
+            (flute * col_jag * col_asym).clamp(0.66, 1.12)
         })
         .collect();
     let y_rim: Vec<f32> = (0..sides)
@@ -338,7 +344,7 @@ fn sea_stack_mesh(seed: u32) -> Mesh {
         for s in 0..sides {
             let a = TAU * s as f32 / sides as f32 + 0.26;
             let chip = if interior {
-                0.95 + 0.08 * hash01(seed * 337 + li as u32 * 23 + s as u32 * 11)
+                0.91 + 0.18 * hash01(seed * 337 + li as u32 * 23 + s as u32 * 11)
             } else {
                 1.0
             };
@@ -374,28 +380,23 @@ fn sea_stack_mesh(seed: u32) -> Mesh {
 }
 
 fn foam_collar_mesh() -> Mesh {
-    let band = |r_in: f32, r_out: f32, phase: f32, surge: bool| {
-        let mut b = param_surface(96, 10, &move |u, v| {
-            let th = TAU * u;
-            let r = r_in + (r_out - r_in) * v;
-            let y = if surge {
-                let crest = 1.35 + 0.35 * (5.0 * th).sin() * (9.0 * th).sin();
-                crest * (1.0 - v) + 0.12 * v
-            } else {
-                0.14 + 0.18 * (1.0 - v) + 0.06 * (7.0 * th).sin()
-            };
-            Vec3::new(r * th.cos(), y, r * th.sin())
-        });
-        for i in 0..b.uvs.len() {
-            let [u, v] = b.uvs[i];
-            let lobe = 0.5 + 0.5 * (5.0 * TAU * u + phase).sin();
-            b.colors[i][3] = (PI * v).sin().max(0.0).powf(1.25) * (0.45 + 0.55 * lobe);
-        }
-        b
-    };
-    let mut b = Builder::default();
-    b.merge(band(1.06, 1.74, 0.0, true), Vec3::ZERO, Vec3::ONE);
-    b.merge(band(1.48, 2.08, 2.1, false), Vec3::ZERO, Vec3::ONE);
+    let mut b = param_surface(96, 10, &|u, v| {
+        let th = TAU * u;
+        let scallop_o = 1.0 + 0.15 * (5.0 * th).sin() + 0.09 * (11.0 * th + 1.3).sin()
+            + 0.06 * (19.0 * th - 0.7).sin();
+        let r = (1.04 + 0.58 * v) * scallop_o;
+        let crest = 1.15 + 0.45 * (5.0 * th).sin() * (11.0 * th + 0.9).cos();
+        let y = crest * (1.0 - v) + 0.12 * v;
+        Vec3::new(r * th.cos(), y, r * th.sin())
+    });
+    for i in 0..b.uvs.len() {
+        let [u, v] = b.uvs[i];
+        let lobe = (0.50 + 0.28 * (5.0 * TAU * u).sin()
+            + 0.22 * (11.0 * TAU * u + 1.4).cos()
+            + 0.15 * (19.0 * TAU * u - 0.6).sin())
+            .clamp(0.0, 1.0);
+        b.colors[i][3] = ((PI * v).sin().max(0.0).powf(1.35) * lobe.powf(2.2)).clamp(0.0, 1.0);
+    }
     b.finish()
 }
 
@@ -556,11 +557,10 @@ fn bone_rib_mesh() -> Mesh {
     param_surface(48, 32, &|u, v| {
         let th = TAU * u;
         let t = v;
-        let hour = 0.58 * (0.76 + 0.24 * (2.0 * t - 1.0) * (2.0 * t - 1.0));
-        let knuckle = 0.11 * (-((t / 0.08) * (t / 0.08))).exp()
-            + 0.11 * (-(((1.0 - t) / 0.08) * ((1.0 - t) / 0.08))).exp();
+        let hour = 0.58 * (0.86 + 0.14 * (2.0 * t - 1.0) * (2.0 * t - 1.0));
+        let mid_swell = 0.045 * (-(((t - 0.5) / 0.30) * ((t - 0.5) / 0.30))).exp();
         let flute = 1.0 - 0.06 * (0.5 + 0.5 * (8.0 * th).cos());
-        let r = (hour + knuckle) * flute;
+        let r = (hour + mid_swell) * flute;
         Vec3::new(r * th.cos(), t, -r * th.sin())
     })
     .finish()
@@ -776,8 +776,8 @@ fn crown_halo_mesh() -> Mesh {
     let mut ring = param_surface(48, 12, &|u, v| {
         let th = TAU * u;
         let ph = TAU * v;
-        let rr = 1.0 + 0.14 * ph.cos();
-        Vec3::new(rr * th.cos(), 0.14 * ph.sin(), rr * th.sin())
+        let rr = 1.0 + 0.115 * ph.cos();
+        Vec3::new(rr * th.cos(), 0.115 * ph.sin(), rr * th.sin())
     });
     flip(&mut ring);
     b.merge(ring, Vec3::ZERO, Vec3::ONE);
@@ -787,8 +787,8 @@ fn crown_halo_mesh() -> Mesh {
             Vec3::new(th.cos(), 0.0, th.sin()),
             Vec3::new(-th.sin(), 0.0, th.cos()),
         );
-        let br = 0.095;
-        let h = if k % 2 == 0 { 1.28 } else { 0.78 };
+        let br = 0.082;
+        let h = if k % 2 == 0 { 0.72 } else { 0.46 };
         let c0 = Vec3::new(th.cos(), 0.06, th.sin());
         let c1 = c0 + Vec3::Y * (0.45 * h);
         let p0 = c0 + (rad + tan) * br;
@@ -814,24 +814,35 @@ fn crown_halo_mesh() -> Mesh {
         b.tri_flat(q3, q0, apex, WHITE, WHITE, WHITE);
         b.tri_flat(c0, p1, p0, WHITE, WHITE, WHITE);
     }
+    for s in 0..6u32 {
+        let th_a = TAU * s as f32 / 6.0;
+        let anchor = Vec3::new(0.64 * th_a.cos(), -0.36, 0.64 * th_a.sin());
+        for th in [th_a + 0.22, th_a - 0.22] {
+            let attach = Vec3::new(th.cos(), 0.0, th.sin());
+            beam(&mut b, anchor, attach, 0.042, WHITE);
+        }
+    }
     b.finish()
 }
 
 fn wind_ribbon_mesh() -> Mesh {
-    let mut b = param_surface(48, 10, &|u, v| {
-        let t = u;
-        let c = Vec3::new(
-            0.70 * (PI * t - PI / 2.0).sin(),
-            0.16 * (TAU * t).sin(),
-            1.5 * (t - 0.5),
-        );
-        let w = 0.42 * (0.12 + 0.88 * (PI * t).sin());
-        let tw = 0.9 * PI * (t - 0.5);
-        c + (tw.sin() * Vec3::X + tw.cos() * Vec3::Y) * ((v - 0.5) * 2.0 * w)
+    let mut b = param_surface(56, 12, &|u, v| {
+        let theta = (u - 0.5) * 2.70;
+        let radial = Vec3::new(theta.cos(), 0.0, theta.sin());
+        let r = 1.0 + 0.08 * (TAU * u).sin();
+        let y_center = 0.62 * (u - 0.5) + 0.06 * (TAU * u).sin();
+        let center = radial * r + Vec3::Y * y_center;
+        let w = 0.16 * (0.10 + 0.90 * (PI * u).sin().max(0.0).powf(0.65));
+        let twist = 0.55 * PI * (u - 0.5);
+        let side = Vec3::Y * twist.cos() + radial * twist.sin();
+        center + side * ((v - 0.5) * 2.0 * w)
     });
     for i in 0..b.uvs.len() {
         let [u, v] = b.uvs[i];
-        b.colors[i][3] = (PI * u).sin() * (PI * v).sin();
+        let end_fade = (PI * u).sin().max(0.0).powf(1.25);
+        let edge_fade = (PI * v).sin().max(0.0).powf(1.85);
+        let strands = 0.55 + 0.45 * (v * 3.0 * PI).sin().abs();
+        b.colors[i][3] = (end_fade * edge_fade * strands).clamp(0.0, 1.0);
     }
     b.finish()
 }
