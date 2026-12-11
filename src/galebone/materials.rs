@@ -5,7 +5,7 @@ use bevy::reflect::TypePath;
 use bevy::render::render_resource::AsBindGroup;
 use bevy::shader::{Shader, ShaderRef};
 
-use super::scene::VORTEX_DIR;
+use super::scene::{FOG_COLOR_RGB, FOG_END, VORTEX_DIR};
 
 pub const SKY_SHADER_HANDLE: Handle<Shader> = uuid_handle!("a74c19e2-8b3d-4f6a-912c-5e8d0f4a2b19");
 pub const OCEAN_SHADER_HANDLE: Handle<Shader> =
@@ -52,6 +52,10 @@ pub struct OceanMaterial {
     pub ocean_params: Vec4,
     #[uniform(1)]
     pub wave_params: Vec4,
+    #[uniform(2)]
+    pub vortex_params: Vec4,
+    #[uniform(3)]
+    pub fog_params: Vec4,
 }
 
 impl Default for OceanMaterial {
@@ -59,11 +63,17 @@ impl Default for OceanMaterial {
         Self {
             ocean_params: Vec4::new(0.0, 0.75, 0.0, 0.0),
             wave_params: Vec4::new(1.0, 0.0, 0.4, 0.0),
+            vortex_params: Vec4::new(VORTEX_DIR.x, VORTEX_DIR.y, VORTEX_DIR.z, 1.0),
+            fog_params: Vec4::new(FOG_COLOR_RGB[0], FOG_COLOR_RGB[1], FOG_COLOR_RGB[2], FOG_END),
         }
     }
 }
 
 impl Material for OceanMaterial {
+    fn vertex_shader() -> ShaderRef {
+        ShaderRef::Handle(OCEAN_SHADER_HANDLE)
+    }
+
     fn fragment_shader() -> ShaderRef {
         ShaderRef::Handle(OCEAN_SHADER_HANDLE)
     }
@@ -131,35 +141,35 @@ pub fn truss_bucket(strength: f32, stress: f32) -> usize {
 }
 
 pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialPalette {
-    let bone = Color::srgb(0.95, 0.91, 0.83);
+    let bone = Color::srgb(0.94, 0.87, 0.74);
     let dark = Color::srgb(0.09, 0.11, 0.15);
 
     let rib_glow = [
-        LinearRgba::rgb(0.14, 0.125, 0.105),
-        LinearRgba::rgb(0.22, 0.19, 0.14),
-        LinearRgba::rgb(0.48, 0.34, 0.14),
-        LinearRgba::rgb(1.35, 0.58, 0.12),
-        LinearRgba::rgb(3.2, 0.85, 0.16),
+        LinearRgba::rgb(0.035, 0.028, 0.020),
+        LinearRgba::rgb(0.14, 0.11, 0.07),
+        LinearRgba::rgb(0.45, 0.28, 0.09),
+        LinearRgba::rgb(1.45, 0.52, 0.08),
+        LinearRgba::rgb(3.10, 0.78, 0.12),
     ];
     let stress_ribs = std::array::from_fn(|i| {
         materials.add(StandardMaterial {
-            base_color: Color::srgb(0.95, 0.91, 0.83),
+            base_color: bone,
             emissive: rib_glow[i],
-            perceptual_roughness: 0.48,
+            perceptual_roughness: 0.56,
             ..default()
         })
     });
 
     let floor_glow = [
-        LinearRgba::rgb(0.24, 0.16, 0.68),
-        LinearRgba::rgb(0.38, 0.24, 1.05),
-        LinearRgba::rgb(0.58, 0.34, 1.32),
-        LinearRgba::rgb(1.45, 0.56, 0.26),
-        LinearRgba::rgb(2.75, 0.78, 0.18),
+        LinearRgba::rgb(0.52, 0.12, 1.32),
+        LinearRgba::rgb(0.72, 0.18, 1.70),
+        LinearRgba::rgb(0.95, 0.25, 2.05),
+        LinearRgba::rgb(1.60, 0.52, 0.16),
+        LinearRgba::rgb(2.90, 0.74, 0.12),
     ];
     let stress_floors = std::array::from_fn(|i| {
         materials.add(StandardMaterial {
-            base_color: Color::srgba(0.16, 0.15, 0.30, 0.58),
+            base_color: Color::srgba(0.16, 0.10, 0.34, 0.70),
             emissive: floor_glow[i],
             alpha_mode: AlphaMode::Blend,
             metallic: 0.0,
@@ -186,9 +196,9 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
     });
 
     let truss_glow = [
-        LinearRgba::rgb(0.12, 0.85, 1.20),
-        LinearRgba::rgb(0.22, 1.35, 1.85),
-        LinearRgba::rgb(0.38, 1.95, 2.55),
+        LinearRgba::rgb(0.0, 1.05, 1.45),
+        LinearRgba::rgb(0.02, 1.65, 2.30),
+        LinearRgba::rgb(0.05, 2.30, 3.15),
     ];
     let truss_tiers = std::array::from_fn(|i| {
         materials.add(StandardMaterial {
@@ -202,8 +212,8 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
 
     let piston_bone = materials.add(StandardMaterial {
         base_color: bone,
-        emissive: LinearRgba::rgb(0.14, 0.125, 0.105),
-        perceptual_roughness: 0.48,
+        emissive: rib_glow[0],
+        perceptual_roughness: 0.56,
         ..default()
     });
     let piston_core = materials.add(StandardMaterial {
@@ -221,10 +231,10 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
         ..default()
     });
     let damper_gold = materials.add(StandardMaterial {
-        base_color: Color::srgb(1.0, 0.80, 0.26),
-        emissive: LinearRgba::rgb(1.45, 0.90, 0.20),
-        metallic: 0.72,
-        perceptual_roughness: 0.22,
+        base_color: Color::srgb(0.98, 0.66, 0.12),
+        emissive: LinearRgba::rgb(1.55, 0.72, 0.04),
+        metallic: 0.38,
+        perceptual_roughness: 0.20,
         ..default()
     });
     let damper_tether = materials.add(StandardMaterial {
@@ -236,16 +246,16 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
 
     let crown_specs = [
         (
-            Color::srgb(0.95, 0.76, 0.30),
-            LinearRgba::rgb(3.4, 2.35, 0.42),
+            Color::srgb(0.98, 0.72, 0.18),
+            LinearRgba::rgb(2.4, 1.25, 0.08),
         ),
         (
-            Color::srgb(0.88, 0.90, 0.95),
-            LinearRgba::rgb(2.1, 2.35, 2.9),
+            Color::srgb(0.86, 0.92, 1.0),
+            LinearRgba::rgb(1.3, 1.6, 2.3),
         ),
         (
-            Color::srgb(0.80, 0.52, 0.30),
-            LinearRgba::rgb(2.6, 1.28, 0.45),
+            Color::srgb(0.86, 0.46, 0.22),
+            LinearRgba::rgb(2.0, 0.80, 0.20),
         ),
     ];
     let crowns = std::array::from_fn(|i| {
@@ -253,21 +263,21 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
         materials.add(StandardMaterial {
             base_color: base,
             emissive: glow,
-            metallic: 0.9,
+            metallic: 0.42,
             perceptual_roughness: 0.22,
             ..default()
         })
     });
 
     let basalt_rock = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.48, 0.52, 0.60),
-        metallic: 0.06,
-        perceptual_roughness: 0.78,
+        base_color: Color::srgb(1.0, 1.0, 1.0),
+        metallic: 0.04,
+        perceptual_roughness: 0.88,
         ..default()
     });
     let bridge_stone = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.17, 0.18, 0.21),
-        perceptual_roughness: 0.82,
+        base_color: Color::srgb(0.28, 0.22, 0.16),
+        perceptual_roughness: 0.84,
         ..default()
     });
     let bridge_lantern = materials.add(StandardMaterial {
@@ -277,33 +287,29 @@ pub fn build_palette(materials: &mut Assets<StandardMaterial>) -> TowerMaterialP
         ..default()
     });
     let foam = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.90, 0.96, 1.00, 0.72),
-        emissive: LinearRgba::rgb(0.30, 0.36, 0.40),
-        unlit: true,
-        alpha_mode: AlphaMode::Blend,
-        perceptual_roughness: 0.90,
-        ..default()
-    });
-    let waterfall = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.78, 0.90, 0.98, 0.46),
-        emissive: LinearRgba::rgb(0.24, 0.34, 0.42),
+        base_color: Color::srgba(0.92, 0.97, 1.0, 0.78),
         unlit: true,
         alpha_mode: AlphaMode::Blend,
         cull_mode: None,
-        perceptual_roughness: 0.50,
+        ..default()
+    });
+    let waterfall = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.84, 0.93, 1.0, 0.36),
+        unlit: true,
+        alpha_mode: AlphaMode::Blend,
+        cull_mode: None,
         ..default()
     });
     let wind_ribbon = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.68, 0.94, 1.0, 0.46),
-        emissive: LinearRgba::rgb(0.45, 0.85, 1.15),
+        base_color: Color::LinearRgba(LinearRgba::new(0.42, 1.15, 1.55, 0.36)),
         unlit: true,
-        alpha_mode: AlphaMode::Blend,
+        alpha_mode: AlphaMode::Add,
         cull_mode: None,
         ..default()
     });
     let lightning = materials.add(StandardMaterial {
         base_color: Color::srgb(0.05, 0.04, 0.08),
-        emissive: LinearRgba::rgb(3.2, 2.8, 5.2),
+        emissive: LinearRgba::rgb(4.2, 3.6, 7.0),
         perceptual_roughness: 0.40,
         ..default()
     });

@@ -1,10 +1,14 @@
 import bevy_pbr::render::{
-    forward_io::VertexOutput,
+    forward_io::{Vertex, VertexOutput, decompress_vertex},
+    mesh_functions::{get_world_from_local, mesh_position_local_to_world},
     mesh_view_bindings::view,
+    view_transformations::position_world_to_clip,
 };
 
 @group(3) @binding(0) var<uniform> ocean_params: vec4<f32>;
 @group(3) @binding(1) var<uniform> wave_params: vec4<f32>;
+@group(3) @binding(2) var<uniform> vortex_params: vec4<f32>;
+@group(3) @binding(3) var<uniform> fog_params: vec4<f32>;
 
 const SWELL_DIRS = array<vec2<f32>, 5>(
     vec2<f32>(0.951, 0.309),
@@ -46,7 +50,15 @@ fn fbm2(p: vec2<f32>) -> f32 {
     return acc;
 }
 
-fn sea_field(p: vec2<f32>, t: f32, wind: f32, gust: f32, wdir: vec2<f32>, dist: f32) -> vec4<f32> {
+fn sea_field(
+    p: vec2<f32>,
+    t: f32,
+    wind: f32,
+    gust: f32,
+    wdir: vec2<f32>,
+    dist: f32,
+    fw_p: f32,
+) -> vec4<f32> {
     let q = p - wdir * t * (0.9 + 2.2 * wind);
     var h = 0.0;
     var gx = 0.0;
@@ -57,15 +69,54 @@ fn sea_field(p: vec2<f32>, t: f32, wind: f32, gust: f32, wdir: vec2<f32>, dist: 
         let k = SWELL_K[i];
         let a = SWELL_A[i] * gain;
         let atten = 1.0 / (1.0 + dist * k * 0.028);
+        let lod = 1.0 - smoothstep(0.32, 1.15, fw_p * k);
         let omega = sqrt(9.81 * k) * (0.55 + 0.75 * wind);
         let ph = dot(d, q) * k - t * omega + f32(i) * 1.7;
-        h = h + a * sin(ph);
-        let dc = a * k * cos(ph) * atten;
+        h = h + a * sin(ph) * lod;
+        let dc = a * k * cos(ph) * atten * lod;
         gx = gx + dc * d.x;
         gz = gz + dc * d.y;
     }
     let crest = smoothstep(0.26, 0.92, h);
     return vec4<f32>(h, gx, gz, crest);
+}
+
+@vertex
+fn vertex(vertex_in: Vertex) -> VertexOutput {
+    var out: VertexOutput;
+    let vertex = decompress_vertex(vertex_in, vertex_in.instance_index);
+    let world_from_local = get_world_from_local(vertex_in.instance_index);
+    var wp = mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
+    let t = ocean_params.x;
+    let wind = ocean_params.y;
+    let gust = ocean_params.z;
+    let wdir = normalize(wave_params.xy + vec2<f32>(1e-5, 0.0));
+    let q = wp.xz - wdir * t * (0.9 + 2.2 * wind);
+    let gain = (0.30 + 0.85 * wind) * (1.0 + 0.45 * gust);
+    let dist = length(view.world_position - wp.xyz);
+    let vfade = 1.0 - smoothstep(260.0, 920.0, dist);
+    var disp = 0.0;
+    for (var i: i32 = 0; i < 4; i = i + 1) {
+        let d = SWELL_DIRS[i];
+        let k = SWELL_K[i];
+        let a = SWELL_A[i] * gain * 1.55;
+        let omega = sqrt(9.81 * k) * (0.55 + 0.75 * wind);
+        let ph = dot(d, q) * k - t * omega + f32(i) * 1.7;
+        disp = disp + a * sin(ph);
+    }
+    wp.y += disp * vfade;
+    out.world_position = wp;
+    out.position = position_world_to_clip(wp.xyz);
+    @if(VERTEX_NORMALS) {
+        out.world_normal = vec3<f32>(0.0, 1.0, 0.0);
+    }
+    @if(VERTEX_UVS_A) {
+        out.uv = vertex.uv;
+    }
+    @if(VERTEX_COLORS) {
+        out.color = vertex.color;
+    }
+    return out;
 }
 
 @fragment
@@ -77,53 +128,61 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let wdir = normalize(wave_params.xy + vec2<f32>(1e-5, 0.0));
     let p = in.world_position.xz;
     let dist = length(in.world_position.xyz - view.world_position);
+    let fw_p = length(fwidth(p));
 
-    let field = sea_field(p, t, wind, gust, wdir, dist);
+    let field = sea_field(p, t, wind, gust, wdir, dist, fw_p);
     let h = field.x;
-    let n = normalize(vec3<f32>(-field.y, 1.0, -field.z));
-    let crest = field.w;
+    let gain = (0.30 + 0.85 * wind) * (1.0 + 0.45 * gust);
+    let hn = h / max(gain * 1.27, 0.25);
+    let crest = pow(smoothstep(0.34, 0.94, hn), 1.8) * (1.0 / (1.0 + dist * 0.0055));
+    let g = vec2<f32>(field.y, field.z);
+    let gl = length(g);
+    let gc = g * min(1.0, 0.56 / max(gl, 1e-4));
+    let n = normalize(vec3<f32>(-gc.x, 1.0, -gc.y));
 
     let v = normalize(view.world_position - in.world_position.xyz);
     let facing = max(dot(n, v), 0.0);
     let fresnel = min(0.02 + 0.98 * pow(1.0 - facing, 5.0), 0.62);
 
-    let r = reflect(-v, n);
-    let eye_dir = normalize(vec3<f32>(0.45, 0.21, -0.87));
+    var r = reflect(-v, n);
+    r.y = max(r.y, 0.02);
+    r = normalize(r);
+    let eye_dir = normalize(vortex_params.xyz);
     let eye_amt = max(dot(r, eye_dir), 0.0);
 
     let cloud = fbm2(r.xz * 2.6 + vec2<f32>(t * 0.03, 0.0));
     var sky_ref = mix(vec3<f32>(0.055, 0.080, 0.140), vec3<f32>(0.030, 0.040, 0.078), cloud * 0.6);
     sky_ref = mix(sky_ref, vec3<f32>(1.05, 0.72, 0.34), pow(eye_amt, 36.0) * 0.32);
 
-    let trough = vec3<f32>(0.012, 0.032, 0.068);
-    let teal = vec3<f32>(0.024, 0.155, 0.185);
+    let trough = vec3<f32>(0.006, 0.016, 0.036);
+    let teal = vec3<f32>(0.012, 0.088, 0.115);
     let base = mix(trough, teal, clamp(crest * 0.85 + smoothstep(-0.5, 0.7, h) * 0.2, 0.0, 1.0));
 
-    let sss = vec3<f32>(0.04, 0.34, 0.32) * crest * (1.0 - fresnel);
+    let sss = vec3<f32>(0.024, 0.19, 0.18) * crest * (1.0 - fresnel);
 
     let along = dot(p, wdir);
     let across = dot(p, vec2<f32>(-wdir.y, wdir.x));
     let fq = vec2<f32>(along * 0.16, across * 0.85) + vec2<f32>(t * (0.4 + 0.8 * wind), 0.0);
     let streak = fbm2(fq * 1.4);
-    let foam = smoothstep(0.56, 0.80, streak) * crest * (0.40 + 0.55 * gust + 0.30 * wind);
+    let foam = smoothstep(0.62, 0.85, streak) * crest * (0.40 + 0.55 * gust + 0.30 * wind);
     let spray = pow(smoothstep(0.60, 0.90, fbm2(fq * 3.3 + vec2<f32>(t * 0.7, 2.7))), 3.0) * crest;
     let foam_col = vec3<f32>(0.95, 1.02, 1.10);
 
-    let spec = pow(eye_amt, 180.0) * (0.45 + 0.75 * wind);
-    let glow = pow(eye_amt, 42.0) * 0.12;
+    let spec = pow(eye_amt, 360.0) * (0.65 + 0.75 * wind);
+    let glow = pow(eye_amt, 90.0) * 0.05;
 
     let glint_shape = 0.35 + 0.65 * fbm2(p * 0.02 + vec2<f32>(t * 0.3, 0.0));
     let broad_flash = flash * 0.20 * glint_shape;
     let sharp_flash = flash * pow(eye_amt, 240.0) * 4.5;
 
     var col = base * (1.0 - fresnel) + sky_ref * fresnel + sss;
-    col = col + foam_col * (foam * 1.15 + spray * 0.9);
-    col = col + vec3<f32>(1.5, 0.95, 0.40) * spec + vec3<f32>(0.50, 0.32, 0.12) * glow;
+    let far_fade = 1.0 / (1.0 + dist * 0.006);
+    col = col + foam_col * (foam * 0.92 + spray * 0.65) * far_fade;
+    col = col + vec3<f32>(1.5, 0.95, 0.40) * spec + vec3<f32>(0.26, 0.34, 0.48) * glow;
     col = col + vec3<f32>(0.45, 0.42, 0.62) * broad_flash + vec3<f32>(0.75, 0.70, 1.0) * sharp_flash;
 
-    let dir = normalize(in.world_position.xyz - view.world_position);
-    let haze = clamp(smoothstep(220.0, 1350.0, dist) * 0.85 + (1.0 - smoothstep(0.02, 0.16, abs(dir.y))) * 0.35, 0.0, 1.0);
-    col = mix(col, vec3<f32>(0.085, 0.110, 0.175) * (0.8 + 0.5 * flash), haze * 0.75);
+    let haze = clamp(smoothstep(220.0, max(fog_params.w, 600.0), dist), 0.0, 1.0);
+    col = mix(col, fog_params.xyz * (1.0 + 0.35 * flash), haze);
 
     col = min(col, vec3<f32>(3.2, 3.4, 3.8));
     return vec4<f32>(col, 1.0);

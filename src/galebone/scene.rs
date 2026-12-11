@@ -2,10 +2,14 @@ use bevy::prelude::*;
 
 use crate::observer::{ObserverConfig, ObserverPose};
 
-pub const EYE: Vec3 = Vec3::new(-12.0, 34.0, 178.0);
-pub const AIM: Vec3 = Vec3::new(8.0, 44.0, -14.0);
-pub const FIELD_OF_VIEW: f32 = 48.0_f32.to_radians();
-pub const VORTEX_DIR: Vec3 = Vec3::new(0.45, 0.21, -0.87);
+pub const EYE: Vec3 = Vec3::new(-38.0, 34.0, 148.0);
+pub const AIM: Vec3 = Vec3::new(-12.0, 53.0, -18.0);
+pub const FIELD_OF_VIEW: f32 = 45.0_f32.to_radians();
+pub const VORTEX_DIR: Vec3 = Vec3::new(0.52, 0.30, -0.80);
+pub const FOG_COLOR_RGB: [f32; 3] = [0.028, 0.046, 0.088];
+#[allow(dead_code)]
+pub const FOG_START: f32 = 240.0;
+pub const FOG_END: f32 = 1450.0;
 pub const FAR: f32 = 3200.0;
 pub const OCEAN_FLOOR_Y: f32 = 6.0;
 pub const MAX_ROAM: f32 = 600.0;
