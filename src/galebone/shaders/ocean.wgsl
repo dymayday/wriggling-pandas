@@ -119,7 +119,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     col = col + vec3<f32>(1.5, 0.95, 0.40) * spec + vec3<f32>(0.50, 0.32, 0.12) * glow;
     col = col + vec3<f32>(0.45, 0.42, 0.62) * broad_flash + vec3<f32>(0.75, 0.70, 1.0) * sharp_flash;
 
-    let dist = length(in.world_position - view.world_position);
+    let dist = length(in.world_position.xyz - view.world_position);
     let dir = normalize(in.world_position.xyz - view.world_position);
     let haze = clamp(smoothstep(220.0, 1350.0, dist) * 0.85 + (1.0 - smoothstep(0.02, 0.16, abs(dir.y))) * 0.35, 0.0, 1.0);
     col = mix(col, vec3<f32>(0.13, 0.17, 0.235) * (0.8 + 0.5 * flash), haze * 0.8);

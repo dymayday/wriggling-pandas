@@ -258,7 +258,7 @@ fn clamp_follow(follow: Option<usize>, count: usize) -> Option<usize> {
 fn place_camera(
     observer: Res<Observer>,
     mut cameras: Query<&mut Transform, With<Camera3d>>,
-    mut domes: Query<&mut Transform, With<SkyDome>>,
+    mut domes: Query<&mut Transform, (With<SkyDome>, Without<Camera3d>)>,
     windows: Query<&Window, With<PrimaryWindow>>,
 ) {
     if windows.single().is_err() {

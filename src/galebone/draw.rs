@@ -1,7 +1,7 @@
 use std::f32::consts::PI;
 
 use bevy::camera::visibility::NoFrustumCulling;
-use bevy::camera::Hdr;
+use bevy::camera::{Hdr, ShadowLodOrigin};
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::light::{CascadeShadowConfigBuilder, NotShadowCaster};
 use bevy::pbr::{DistanceFog, FogFalloff};
@@ -345,6 +345,7 @@ fn sync_environment(
 pub fn camera(camera: &mut EntityCommands) {
     camera.insert((
         Camera3d::default(),
+        ShadowLodOrigin,
         Projection::from(PerspectiveProjection {
             fov: FIELD_OF_VIEW,
             far: FAR,
