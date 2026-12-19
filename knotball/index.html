@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Knotball • Evolution league</title>
+<style>
+:root{color-scheme:dark;--ink:#09141f;--panel:#112330;--line:#354c58;--ice:#84e4ff;--red:#ff9981;--gold:#ffda8e;--snow:#fcf2df;--quiet:#b7c9d1;--numbers:ui-monospace,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ink);color:var(--snow);font:15px/1.45 "Avenir Next",system-ui,sans-serif}
+main{max-width:1280px;margin:auto}
+#cabinet{padding:clamp(12px,2.5vw,32px);border:1px solid var(--line);border-radius:22px;background:radial-gradient(ellipse at 24% 0%,#244050 0%,transparent 38%),#0d1b26;overflow:hidden}
+[hidden]{display:none!important}
+h1,h2,p,figure{margin:0}
+h2{font-size:16px;line-height:1.25}
+button,summary{cursor:pointer}
+button{appearance:none;color:inherit;font:inherit;font-size:13px;line-height:1.2;font-weight:750;min-height:42px;border:1px solid #4a636e;border-radius:8px;padding:7px 12px;background:#1a303d;touch-action:manipulation}
+button:hover:not(:disabled){background:#2b4350}
+button:focus-visible,canvas:focus-visible,summary:focus-visible,#generation-number:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+button:disabled{opacity:.5;cursor:default}
+button[aria-pressed=true]{color:var(--gold);border-color:#c89d50;background:#413524}
+button.primary{color:#1e1b17;border-color:#ffedc1;background:var(--gold)}
+button.primary:hover:not(:disabled){background:#ffe6af}
+canvas{display:block;width:100%;height:auto}
+.sky{color:var(--ice)}.fire{color:var(--red)}
+.quiet{color:var(--quiet)}
+.time,.metrics strong,.badge,.slot,.focus-fitness,.champions span,.score output{font-variant-numeric:tabular-nums}
+#mast{display:flex;align-items:center;justify-content:space-between;gap:12px 22px;margin-bottom:clamp(14px,2.4vw,26px);flex-wrap:wrap}
+.brand{font:950 italic clamp(40px,6.5vw,76px)/.9 "Avenir Next","Arial Black",sans-serif;letter-spacing:-.085em;white-space:nowrap}
+.brand span{color:var(--gold)}
+.cup{font:750 11px/1.2 var(--numbers);text-transform:uppercase;letter-spacing:.22em;color:var(--quiet);margin:7px 0 0 3px}
+.tools,.speeds,.pager,.live-label,.detail-head,.challenge-bar,.score,.challenge-actions{display:flex;align-items:center;gap:7px}
+.tools{flex-wrap:wrap}
+#load-state{margin:10px 0}
+.control-deck{display:grid;grid-template-columns:minmax(145px,1fr) minmax(140px,1fr) auto auto;gap:12px 20px;align-items:center;padding:13px 15px;margin-bottom:12px;border:1px solid var(--line);border-radius:12px;background:#101f2b}
+.live-label{font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:var(--quiet);font-weight:800}
+#run-dot{width:7px;height:7px;background:#89dfb4;border-radius:50%;box-shadow:0 0 11px #89dfb499}
+#run-dot.paused{background:var(--gold);box-shadow:none}
+#run-dot.seeking{background:var(--gold);box-shadow:0 0 11px #ffda8e99}
+#gen{font-size:clamp(19px,3vw,27px);font-weight:850;letter-spacing:-.04em;line-height:1.2}
+.heat-label{display:flex;justify-content:space-between;gap:8px;align-items:baseline;margin-bottom:5px;font-size:12px;font-weight:750}
+.time{color:var(--gold);white-space:nowrap}
+progress{display:block;width:100%;height:6px;appearance:none;border:0;border-radius:8px;background:#31454d;overflow:hidden;accent-color:var(--gold)}
+progress::-webkit-progress-bar{background:#31454d}
+progress::-webkit-progress-value{background:var(--gold)}
+progress::-moz-progress-bar{background:var(--gold)}
+.transport{display:flex;gap:8px;align-items:center}
+#population-pause{min-width:76px}
+.speeds{gap:3px}
+.speeds button{min-width:39px;padding-inline:7px}
+.round-actions{display:flex;align-items:center;gap:8px;white-space:nowrap}
+#generation-jump{color:var(--gold);border-color:#80683d}
+#next-round{color:#082024;border-color:#8de6d4;background:#65dec6;min-width:132px}
+#next-round:hover:not(:disabled){background:#92f0dc}
+#next-round.stopping{background:var(--gold);border-color:#ffedc1}
+#next-round.stopping:hover:not(:disabled){background:#ffe6af}
+#generation-run{grid-template-columns:1fr}
+.generation-panel{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 12px;padding:9px 11px;border:1px solid #80683d;border-radius:8px;background:#192a34}
+.generation-field,.generation-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#generation-entry label,#generation-run-label{font-weight:800}
+#generation-number{width:calc(8ch + 14px);min-height:42px;padding:6px;border:1px solid #678591;border-radius:6px;background:#091721;color:var(--snow);font:700 16px var(--numbers)}
+#generation-number[aria-invalid=true]{border-color:var(--red)}
+#generation-entry-hint,#generation-error{margin-top:4px;font-size:12px;color:var(--quiet)}
+#generation-error{color:var(--red)}
+#generation-error:empty{margin:0}
+#generation-run-position{color:var(--gold);font-variant-numeric:tabular-nums}
+.screen-reader{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.focus-panel,.court-list,.metrics,.history-panel{min-width:0;background:#10212d;border:1px solid var(--line);border-radius:12px}
+.focus-panel,.court-list{padding:12px}
+.detail-head{justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin-bottom:10px}
+.detail-head h2{margin-right:auto}
+.badge{font:700 11px var(--numbers);color:var(--gold);border:1px solid #80683d;border-radius:5px;padding:4px 7px}
+#focus-court,#duel-arena{background:#09131f;aspect-ratio:16/9}
+.focus-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(230px,28%);gap:10px;align-items:start}
+#focus-court{border-radius:8px}
+.focus-details{display:grid;gap:8px}
+.player{min-width:0;padding:10px 12px;border:1px solid var(--line);border-left:3px solid currentColor;border-radius:8px;background:#122633}
+.player-head{display:flex;justify-content:space-between;align-items:baseline;gap:6px}
+.player-score{font:850 25px/1 var(--numbers)}
+.focus-fitness{color:var(--snow);font-size:13px;font-weight:800;margin-top:5px}
+.player-meta{color:var(--quiet);font-size:12px}
+.court-list-header{display:flex;align-items:center;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;margin-bottom:10px}
+.court-list-header p{color:var(--quiet);font-size:12px;margin-top:2px}
+.batch-label{color:var(--quiet);font:700 12px var(--numbers);white-space:nowrap}
+.pager button{min-width:42px;padding:0 6px;font-size:20px}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.tile{container-type:inline-size;position:relative;display:block;text-align:left;width:100%;padding:4px;border:1px solid #405965;overflow:hidden;min-width:0;background:#122633}
+.tile:hover:not(:disabled){border-color:#c89d50}
+.tile canvas{background:#09131f;border-radius:4px;aspect-ratio:16/9;pointer-events:none}
+.tile-copy{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:4px;padding:6px 3px 2px;text-align:center}
+.slot{font-size:clamp(10px,1.25vw,13px);font-weight:850;white-space:nowrap}
+.slot.sky::before{content:"Blue "}
+.slot.fire::before{content:"Red "}
+@container(max-width:155px){
+  .slot.sky::before{content:"B"}
+  .slot.fire::before{content:"R"}
+  .tile-copy{gap:2px;padding-inline:0}
+  .tile-copy .tile-score{padding-inline:3px}
+}
+.tile-score{font:850 clamp(12px,1.45vw,17px)/1 var(--numbers);background:#091721;padding:4px 6px;border-radius:5px;white-space:nowrap}
+.tile-state{position:absolute;top:9px;left:9px;background:#081822e8;color:var(--quiet);border-radius:4px;padding:2px 4px;font:750 10px var(--numbers);white-space:nowrap}
+.tile-state[data-ended="true"]{color:var(--gold)}
+.champions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.champions button{padding-inline:8px;font-size:12px}
+.court-toolbar{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap}
+.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:12px 0}
+.metrics div{padding:10px 12px}
+.metrics div+div{border-left:1px solid var(--line)}
+.metrics strong{display:block;color:var(--gold);font:750 clamp(18px,3vw,29px)/1.1 var(--numbers);letter-spacing:-.06em}
+.metrics span{display:block;font-size:12px;color:var(--quiet);margin-top:4px}
+.history-panel{padding:12px}
+.history-head{display:flex;align-items:baseline;justify-content:space-between;gap:4px 12px;flex-wrap:wrap;margin-bottom:8px}
+.history-head p,#history-empty{font-size:12px;color:var(--quiet)}
+.trends{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.trends figure{border:1px solid #304957;border-radius:8px;padding:8px;background:#0b1a24}
+.trends figcaption{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:2px 7px;font-size:12px;font-weight:800}
+.chart-key{font-size:11px;font-weight:650;color:var(--quiet)}
+.trends canvas{aspect-ratio:4/1}
+#history-data{margin-top:8px;color:var(--quiet);font-size:12px}
+#history-data summary{width:fit-content}
+.table-scroll{max-height:235px;overflow:auto;margin-top:8px}
+table{width:100%;border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums}
+td,th{padding:5px 7px;border-bottom:1px solid var(--line)}
+th{color:var(--snow)}
+#duel-arena{position:relative;border-radius:12px;overflow:hidden;isolation:isolate}
+#court{touch-action:none;cursor:crosshair}
+.challenge-bar{justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin-bottom:10px}
+.match-format{color:var(--quiet);font-size:12px;margin-top:2px}
+.score{font-weight:850;gap:clamp(10px,2vw,23px)}
+.score output{margin-inline:5px;font-size:25px;vertical-align:middle}
+.clock{font:750 14px var(--numbers);color:var(--quiet)}
+.clock.hurry{color:var(--gold)}
+#veil{position:absolute;inset:0;background:#04101fc7;display:grid;align-content:center;justify-items:center;text-align:center;gap:8px;padding:8px}
+#message{font-size:clamp(22px,5vw,49px);font-style:italic;font-weight:950;letter-spacing:-.05em;line-height:1.1}
+#result{font-size:clamp(11px,2vw,15px)}
+.challenge-footer{display:flex;align-items:center;justify-content:space-between;gap:9px 14px;flex-wrap:wrap;margin-top:10px}
+#state{font-weight:800}
+#training,.move-help{color:var(--quiet);font-size:12px}
+.move-help{margin-top:8px}
+.challenge-actions button{min-width:100px;min-height:46px;touch-action:none;font-size:14px}
+#snap{color:#081d26;background:#84e4ff}
+#peg{color:var(--gold);background:#3a3025;border-color:#997b4a}
+kbd{border:1px solid currentColor;border-radius:4px;padding:2px 4px;font:650 11px system-ui;margin-left:4px}
+dialog{width:min(530px,calc(100% - 24px));background:#102533;color:var(--snow);border:1px solid #678591;border-radius:14px;padding:20px;max-height:90%;overflow:auto}
+dialog::backdrop{background:#030c16db}
+dialog h2{font-size:20px;color:var(--gold)}
+dialog p{margin:9px 0 13px}
+dialog p:last-of-type{margin-bottom:15px}
+dialog button{width:100%}
+@media(max-width:850px){
+  .focus-layout{grid-template-columns:1fr}
+  .focus-details{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:920px){
+  .control-deck{grid-template-columns:minmax(0,1fr) auto max-content;gap:9px;padding:10px}
+  .heat{grid-column:1/3;grid-row:2}
+  .transport{grid-column:2/-1;grid-row:1;justify-self:end}
+  .round-actions{grid-column:3;grid-row:2}
+}
+@media(max-width:640px){
+  #cabinet{border-radius:14px}
+  #generation-entry{grid-template-columns:minmax(0,1fr)}
+  .tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .focus-panel,.court-list{padding:8px}
+  .metrics div{padding:7px 5px;text-align:center}
+  .metrics span{font-size:10px}
+}
+@media(max-width:560px){
+  .control-deck{grid-template-columns:minmax(0,1fr) auto}
+  .heat{grid-column:1/-1}
+  .round-actions{grid-column:1/-1;grid-row:3}
+  .round-actions button{flex:1;padding-inline:6px}
+  #next-round{min-width:0}
+}
+@media(max-width:400px){
+  button{min-height:38px}
+  .tools{gap:5px}
+  .tools button{padding-inline:7px}
+  .control-deck{gap:7px;padding:8px}
+  .heat-label{flex-wrap:wrap;gap:2px 7px}
+  .transport{gap:4px}
+  #population-pause{min-width:62px;padding-inline:7px}
+  .speeds button{min-width:32px;padding-inline:4px}
+  .tile-copy{gap:2px;padding-inline:0}
+  .tile-score{padding-inline:4px}
+  .focus-details{grid-template-columns:1fr}
+  .trends{grid-template-columns:1fr}
+}
+@media(pointer:coarse){
+  kbd{display:none}
+  .round-actions button,.generation-panel button,#generation-number{min-height:44px}
+}
+#film{width:min(820px,94%)}
+#film .tools button{flex:1}
+#film-info{font:13px var(--numbers);color:var(--gold)}
+#film-score{margin-bottom:8px}
+#replays{margin:8px 0}
+#replays button,#season{min-height:36px;font-size:12px}
+#season{border:1px solid var(--line);border-radius:7px;color:var(--snow);padding:6px;background:var(--ink)}
+.brain{font:11px/1.5 var(--numbers);color:var(--quiet);margin-top:7px;padding-top:6px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+{{STANDALONE}}
+</style>
+</head>
+<body>
+<main id="cabinet">
+<header id="mast">
+  <div><h1 class="brand">KNOT<span>BALL</span></h1><p class="cup">Evolution league</p></div>
+  <div class="tools">
+    <button id="help">Guide</button>
+    <button id="challenge" class="primary" disabled>Challenge red champion</button>
+    <button id="return" hidden>Return to population</button>
+  </div>
+</header>
+<p id="load-state" role="status">Opening the population…</p>
+<section id="population" aria-label="Evolution spectator" hidden>
+  <div class="control-deck">
+    <div>
+      <p class="live-label"><span id="run-dot" aria-hidden="true"></span><span id="run-state">Population live</span></p>
+      <p id="gen">Generation 1</p>
+    </div>
+    <div class="heat">
+      <div class="heat-label"><span id="heat-label">Heat 1 of 3 · Inherited</span><span class="time" id="heat-time">00:00 / 01:30</span></div>
+      <progress id="heat-progress" aria-label="Heat time elapsed" max="5400" value="0"></progress>
+    </div>
+    <div class="transport">
+      <button id="population-pause">Pause</button>
+      <div class="speeds" aria-label="Simulation speed" role="group">
+        <button type="button" data-speed="1" aria-pressed="true" aria-label="1 times speed">1×</button>
+        <button type="button" data-speed="4" aria-pressed="false" aria-label="4 times speed">4×</button>
+        <button type="button" data-speed="8" aria-pressed="false" aria-label="8 times speed">8×</button>
+      </div>
+    </div>
+    <div class="round-actions">
+      <button type="button" id="generation-jump" aria-keyshortcuts="G" aria-controls="generation-entry" aria-expanded="false">Go to gen <kbd aria-hidden="true">G</kbd></button>
+      <button type="button" id="next-round" aria-keyshortcuts="E" title="Fast-forward to the next generation"><span id="round-label">Next round</span> <kbd aria-hidden="true">E</kbd></button>
+    </div>
+    <form id="generation-entry" class="generation-panel" hidden novalidate>
+      <div>
+        <div class="generation-field">
+          <label for="generation-number">Target generation</label>
+          <input type="text" id="generation-number" name="generation" inputmode="numeric" enterkeyhint="go" autocomplete="off" spellcheck="false" aria-describedby="generation-entry-hint generation-error">
+        </div>
+        <p id="generation-entry-hint">Enter a future generation up to 9,999,999.</p>
+        <p id="generation-error" role="alert"></p>
+      </div>
+      <div class="generation-actions">
+        <button type="submit" class="primary">Fast-forward</button>
+        <button type="button" id="generation-entry-cancel" aria-keyshortcuts="Escape">Cancel</button>
+      </div>
+    </form>
+    <div id="generation-run" class="generation-panel" hidden>
+      <div>
+        <div class="heat-label"><span id="generation-run-label"></span><span id="generation-run-position"></span></div>
+        <progress id="generation-progress" aria-labelledby="generation-run-label" max="1" value="0"></progress>
+      </div>
+    </div>
+    <p id="generation-announcement" class="screen-reader" role="status"></p>
+  </div>
+  <section class="court-list" id="court-list" aria-labelledby="courts-label">
+    <div class="court-list-header">
+      <div><h2 id="courts-label">Live courts</h2><p id="court-range">Courts 01–16 of 64 · 128 players</p></div>
+      <div class="court-toolbar">
+        <div class="champions" aria-label="Inspect current heat leaders" role="group">
+          <button id="blue-leader" class="sky">Blue heat leader</button>
+          <button id="red-leader" class="fire">Red heat leader</button>
+        </div>
+        <div class="pager">
+          <button id="previous-batch" aria-label="Previous page">‹</button>
+          <span class="batch-label" id="batch-label" aria-live="polite">1 / 4</span>
+          <button id="next-batch" aria-label="Next page">›</button>
+        </div>
+      </div>
+    </div>
+    <div class="tiles" id="tiles"></div>
+  </section>
+  <section class="focus-panel" id="focus-panel" aria-labelledby="focus-title" hidden>
+    <div class="detail-head">
+      <button id="back-to-courts" aria-keyshortcuts="Escape">‹ All courts</button>
+      <h2 id="focus-title">Court 01</h2>
+      <span class="badge" id="focus-result">In play</span>
+    </div>
+    <div class="focus-layout">
+      <canvas id="focus-court" width="1440" height="810" role="img" aria-labelledby="focus-title" aria-describedby="focus-result"></canvas>
+      <div class="focus-details">
+        <section class="player sky" id="focus-blue" aria-labelledby="focus-blue-name">
+          <div class="player-head"><h2 id="focus-blue-name">Blue</h2><output class="player-score" id="focus-blue-score" aria-label="Blue goals" aria-live="off">0</output></div>
+          <p class="focus-fitness" id="focus-blue-fitness"></p>
+          <p class="player-meta" id="focus-blue-body"></p>
+          <p class="brain" id="focus-blue-signals"></p>
+        </section>
+        <section class="player fire" id="focus-red" aria-labelledby="focus-red-name">
+          <div class="player-head"><h2 id="focus-red-name">Red</h2><output class="player-score" id="focus-red-score" aria-label="Red goals" aria-live="off">0</output></div>
+          <p class="focus-fitness" id="focus-red-fitness"></p>
+          <p class="player-meta" id="focus-red-body"></p>
+          <p class="brain" id="focus-red-signals"></p>
+        </section>
+      </div>
+    </div>
+  </section>
+  <div class="metrics" aria-label="Live heat totals">
+    <div><strong id="heat-goals">0</strong><span>Goals this heat</span></div>
+    <div><strong id="hooks">0</strong><span>Hooked at least once</span></div>
+    <div><strong id="snaps">0</strong><span>Snaps</span></div>
+    <div><strong id="braces">0</strong><span>Braces</span></div>
+  </div>
+  <section class="history-panel" aria-labelledby="history-title">
+    <div class="history-head"><h2 id="history-title">Generation history</h2><p id="history-range"></p></div>
+    <p id="history-empty">Finish all three heats to see history and replay the champions.</p>
+    <div id="replays" class="tools" hidden>
+      <select id="season" aria-label="Replay generation"></select>
+      <button id="replay-blue" class="sky">Replay blue</button>
+      <button id="replay-red" class="fire">Replay red</button>
+    </div>
+    <div class="trends" id="trends" hidden>
+      <figure>
+        <figcaption>Champion fitness <span class="chart-key"><span class="sky">Blue</span> · <span class="fire">Red</span></span></figcaption>
+        <canvas id="fitness-chart" width="520" height="130" aria-hidden="true"></canvas>
+      </figure>
+      <figure>
+        <figcaption>Hooked at least once <span class="chart-key">% of slots</span></figcaption>
+        <canvas id="hook-chart" width="520" height="130" aria-hidden="true"></canvas>
+      </figure>
+      <figure>
+        <figcaption>Actions <span class="chart-key"><span class="sky">Snaps</span> · <span style="color:var(--gold)">Braces</span></span></figcaption>
+        <canvas id="action-chart" width="520" height="130" aria-hidden="true"></canvas>
+      </figure>
+    </div>
+    <details id="history-data" hidden>
+      <summary>View generation data</summary>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Generation results">
+        <table>
+          <thead><tr><th>Gen.</th><th>Blue fitness</th><th>Red fitness</th><th>Hooked (%)</th><th>Snaps</th><th>Braces</th></tr></thead>
+          <tbody id="history-rows"></tbody>
+        </table>
+      </div>
+    </details>
+  </section>
+</section>
+<section id="duel" aria-label="Champion challenge" hidden>
+  <div class="challenge-bar">
+    <div>
+      <div class="score" aria-label="Match score">
+        <span class="sky">You <output id="blue" aria-live="off">0</output></span>
+        <span class="clock" id="clock">01:30</span>
+        <span class="fire"><output id="red" aria-live="off">0</output> <span id="rival-name">Red champion</span></span>
+      </div>
+      <p class="match-format">First to three · 90 seconds per rally</p>
+    </div>
+    <div class="tools"><button id="sound" aria-pressed="false">Sound off</button><button id="pause" aria-keyshortcuts="P">Pause</button></div>
+  </div>
+  <div id="duel-arena">
+    <canvas id="court" width="1440" height="810" aria-label="Knotball challenge. You are blue. Hook the gold ring and pull it into the left goal." tabindex="0"></canvas>
+    <div id="veil" hidden>
+      <strong id="message"></strong><div id="result"></div>
+      <div class="challenge-actions"><button id="go" class="primary">Play</button><button id="restart">Rematch</button></div>
+    </div>
+  </div>
+  <div class="challenge-footer">
+    <div><p id="state" role="status"></p><p id="training"></p></div>
+    <div class="challenge-actions"><button id="peg"><span>Brace</span> <kbd>E</kbd></button><button id="snap"><span>Snap</span> <kbd>Space</kbd></button></div>
+  </div>
+  <p class="move-help">Steer with WASD, arrow keys or drag.</p>
+</section>
+<dialog id="film" aria-labelledby="film-title">
+  <h2 id="film-title"></h2>
+  <p>Original court and opponent · Live evolution paused</p>
+  <div class="score" id="film-score" aria-label="Replay score">
+    <span class="sky">Blue <output id="film-blue-score" aria-live="off">0</output></span>
+    <span class="clock" id="film-time">00:00</span>
+    <span class="fire"><output id="film-red-score" aria-live="off">0</output> Red</span>
+  </div>
+  <canvas id="past" width="1440" height="810"></canvas>
+  <p id="film-info"></p>
+  <div class="tools"><button id="film-pause">Pause</button><button id="film-end">Back to live</button></div>
+</dialog>
+<dialog id="rules" aria-labelledby="rules-title">
+  <h2 id="rules-title">How the population evolves</h2>
+  <p>All 64 courts run together. Each pairs one blue player with one red player, using all 128 players exactly once. Opponents rotate each generation. Select a court to see both players’ fitness and neural signals.</p>
+  <p>Choose <b>Go to gen</b> or press <b>G</b>, type a future generation, then press <b>Enter</b> to fast-forward. Use <b>Backspace</b> to edit or <b>Esc</b> to cancel entry or fast-forward. Click <b>Next round</b> or press <b>E</b> to fast-forward through the remaining heats to the next generation. Click <b>Stop</b> or press <b>E</b> again to cancel. Press <b>N</b> to cancel a run and reset the speed to 1×. You can fast-forward while the population is paused.</p>
+  <p>Each court uses the same opening layout for three 90-second heats. Both players use inherited networks in heat 1, only blue varies in heat 2, and only red varies in heat 3. Each player keeps the better of its two trials against the inherited opponent.</p>
+  <p>After every goal, play resumes with a new peg layout. The team with more goals at the buzzer wins. If goals are tied, the ring’s side decides the winner. A centered ring makes it a draw.</p>
+  <p>Fitness rewards goals, wins, ring progress, grip and proximity. Players who never catch the ring can only earn proximity points. Fluffy Penguin retains the better weights for each slot, evolves the network topology and picks new champions. History shows completed generations and counts actions from the retained trial for each slot. Early generations can be messy, and results can rise or fall.</p>
+  <p>Open Generation history to replay either champion’s qualifying run. The last 48 generations are held in memory. <span id="seed"></span></p>
+  <h2>Challenge the champion</h2>
+  <p>Steer blue in a first-to-three match against the red champion while the population is paused. Each rally lasts up to 90 seconds and ends on a goal. Steer with WASD, arrows or drag. Your rope automatically hooks the gold ring when it gets close. Pull it through the left goal. At the buzzer, the ring’s half decides the rally. A centered tie goes to overtime.</p>
+  <p>Press <b>E</b> to brace with a peg once per rally. Press <b>Space</b> to snap while hooked. A full grip or a brace gives the snap more power. After a snap, wait for it to recharge.</p>
+  <button id="close">Close guide</button>
+</dialog>
+</main>
+<script>
+{{GAME}}
+</script>
+</body>
+</html>

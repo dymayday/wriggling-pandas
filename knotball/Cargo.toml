@@ -1,0 +1,19 @@
+[package]
+name = "knotball"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+fluffy-penguin = { git = "https://github.com/dymayday/fluffy-penguin.git", rev = "7c257b9f0a9bee93f07eebddda4f83dbda7d8aab" }
+glam = "0.33.12"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3
+panic = "abort"
+strip = true
