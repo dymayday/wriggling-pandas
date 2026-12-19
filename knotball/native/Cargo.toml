@@ -1,0 +1,15 @@
+[package]
+name = "knotball-native"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+knotball = { path = ".." }
+bevy = { version = "=0.20.1", default-features = false, features = [
+    "std", "default_app", "bevy_winit", "multi_threaded", "x11",
+    "2d_bevy_render", "default_font", "keyboard", "mouse", "audio"
+] }
+
+[profile.release]
+strip = true
